@@ -1,25 +1,26 @@
 import time
 from collections.abc import Callable
-from typing import Literal, Protocol
 
 import Quartz
 
+from dexter_base.mouse import ButtonName, RawMouse
 from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S, DRAG_STEPS, MAX_CLICK_COUNT
 from vla_client.screen import ScreenPoint
 
-ButtonName = Literal["left", "right"]
+__all__ = [
+    "BUTTON_EVENTS",
+    "ButtonName",
+    "MacMouse",
+    "RawMouse",
+    "drag_path",
+    "mouse_event",
+    "post_event",
+]
+
 BUTTON_EVENTS = {
     "left": (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft),
     "right": (Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight),
 }
-
-
-class RawMouse(Protocol):
-    def move(self, to: ScreenPoint) -> None: ...
-
-    def click(self, at: ScreenPoint, button: ButtonName, count: int) -> None: ...
-
-    def drag(self, start: ScreenPoint, end: ScreenPoint) -> None: ...
 
 
 def mouse_event(event_type: int, at: ScreenPoint, button: int, click_state: int = 0):

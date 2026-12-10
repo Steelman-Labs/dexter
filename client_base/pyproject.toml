@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dexter-client-base"
+version = "0.1.0"
+description = "The shared, platform-neutral action player for Dexter desktop clients"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+    "dexter-interfaces",
+    "pillow>=10",
+]
+
+[tool.uv.sources]
+dexter-interfaces = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dexter_base"]
