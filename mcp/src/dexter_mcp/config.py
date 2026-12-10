@@ -16,7 +16,7 @@ THIS_MAC_DONE = (
     "Dexter-1 is set up to run on this Mac. The first act installs the server and downloads the model, about 6 GB. "
     "That can take several minutes. Later starts take seconds."
 )
-LOGGER_NAMES = ("dexter_client", "dexter_mcp", "vla_client")
+LOGGER_NAMES = ("dexter_base", "dexter_client", "dexter_mcp", "vla_client")
 
 SWITCHED_FORM = {
     "type": "object",
