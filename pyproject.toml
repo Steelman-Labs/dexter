@@ -11,20 +11,22 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "ruff==0.15.6",
     "dexter-client",
+    "dexter-client-base",
     "dexter-interfaces[mac]",
     "dexter-mcp",
 ]
 
 [tool.uv.sources]
 dexter-client = { workspace = true }
+dexter-client-base = { workspace = true }
 dexter-interfaces = { workspace = true }
 dexter-mcp = { workspace = true }
 
 [tool.uv.workspace]
-members = ["interfaces", "client_mac", "mcp"]
+members = ["interfaces", "client_mac", "client_base", "mcp"]
 
 [tool.pytest.ini_options]
-testpaths = ["interfaces/tests", "client_mac/tests", "mcp/tests", "tests"]
+testpaths = ["interfaces/tests", "client_mac/tests", "client_base/tests", "mcp/tests", "tests"]
 addopts = "--import-mode=importlib -m 'not integration'"
 pythonpath = ["client_mac/tests", "interfaces/tests"]
 markers = ["integration: installs the package into a fresh environment"]
@@ -58,10 +60,10 @@ ignore = ["SIM105", "UP042", "C408", "PT006", "UP047", "FBT003", "RET504", "C420
 "**/tests/**" = ["SIM300", "PLR2004", "FBT", "ARG001"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["vla_protocol", "vla_client", "dexter_client", "dexter_mcp", "dexter_server", "dexter_model"]
+known-first-party = ["vla_protocol", "vla_client", "dexter_client", "dexter_base", "dexter_mcp", "dexter_server", "dexter_model"]
 
 [tool.importlinter]
-root_packages = ["vla_protocol", "vla_client", "dexter_client", "dexter_mcp"]
+root_packages = ["vla_protocol", "vla_client", "dexter_client", "dexter_base", "dexter_mcp"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]

@@ -9,6 +9,7 @@ description = "Drives Dexter-1 on this Mac: the batch, the session, the saved se
 requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
+    "dexter-client-base",
     "dexter-interfaces[mac]",
     "pillow>=10",
     "keyring>=25,<26",
@@ -18,6 +19,7 @@ dependencies = [
 ]
 
 [tool.uv.sources]
+dexter-client-base = { workspace = true }
 dexter-interfaces = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
