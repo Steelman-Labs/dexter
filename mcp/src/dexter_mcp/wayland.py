@@ -31,6 +31,17 @@ log = logging.getLogger(__name__)
 UINPUT_HINT = (
     "enable /dev/uinput and grant this login access through the input group or a udev rule, then log in again"
 )
+LINUX_TOOL_DEFINITIONS = tuple(
+    tool.model_copy(
+        update={
+            "description": f"{tool.description} Linux Wayland v1 does not detect physical mouse takeover; "
+            "run actions only while the desktop is idle."
+        }
+    )
+    if tool.name == "act"
+    else tool
+    for tool in TOOL_DEFINITIONS
+)
 
 
 class LinuxBackend(Backend, Protocol):
@@ -115,19 +126,19 @@ class WaylandSessionHost:
                 watch = self.backend.watch_user_mouse(self.user_mouse)
                 session = self.backend.new_session()
                 self.wait_ready(session)
-                player = Player(
-                    session,
-                    self.backend.mouse,
-                    self.backend,
-                    lambda state: self.on_ended(session, watch, state),
-                    self.backend.takeover_s,
-                )
+                with self.guard:
+                    self.ended = None
+                    player = Player(
+                        session,
+                        self.backend.mouse,
+                        self.backend,
+                        lambda state: self.on_ended(session, watch, state),
+                        self.backend.takeover_s,
+                    )
+                    self.live = LiveSession(session, watch, player)
             except BaseException:
                 self.free(session, watch)
                 raise
-            with self.guard:
-                self.live = LiveSession(session, watch, player)
-                self.ended = None
             return player
 
     def free(self, session: Session | None, watch: NoopMouseWatch | None, *, release: bool = True) -> None:
@@ -207,7 +218,7 @@ def build_server(app: WaylandApp) -> Server:
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:
-        return list(TOOL_DEFINITIONS)
+        return list(LINUX_TOOL_DEFINITIONS)
 
     @server.call_tool(validate_input=False)
     async def call_tool(name: str, arguments: dict) -> list[types.ContentBlock]:
