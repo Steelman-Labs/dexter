@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DSH Computer Use
+Comment=Desktop control for the DeepSeek Harness (screen capture, input, windows)
+Exec=/home/palyaros02/ai/dexter/client_linux/bin/dshcu-daemon
+Icon=preferences-desktop-remote-desktop
+Terminal=false
+NoDisplay=true
+Categories=Utility;
+StartupNotify=false
+X-DSH-Computer-Use=true

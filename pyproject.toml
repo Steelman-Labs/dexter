@@ -14,6 +14,7 @@ dev = [
     "dexter-client-base",
     "dexter-interfaces[mac]",
     "dexter-mcp",
+    "dexter-client-linux",
 ]
 
 [tool.uv.sources]
@@ -21,12 +22,13 @@ dexter-client = { workspace = true }
 dexter-client-base = { workspace = true }
 dexter-interfaces = { workspace = true }
 dexter-mcp = { workspace = true }
+dexter-client-linux = { workspace = true }
 
 [tool.uv.workspace]
-members = ["interfaces", "client_mac", "client_base", "mcp"]
+members = ["interfaces", "client_mac", "client_base", "client_linux", "mcp"]
 
 [tool.pytest.ini_options]
-testpaths = ["interfaces/tests", "client_mac/tests", "client_base/tests", "mcp/tests", "tests"]
+testpaths = ["interfaces/tests", "client_mac/tests", "client_base/tests", "client_linux/tests", "mcp/tests", "tests"]
 addopts = "--import-mode=importlib -m 'not integration'"
 pythonpath = ["client_mac/tests", "interfaces/tests"]
 markers = ["integration: installs the package into a fresh environment"]
