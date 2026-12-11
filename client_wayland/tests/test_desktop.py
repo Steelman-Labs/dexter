@@ -6,7 +6,8 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from dexter_wayland import desktop
-from vla_client.screen import ScreenPoint
+from vla_client.screen import MouseCommand, ScreenPoint
+from vla_protocol import Rect
 
 
 class FakeDevice:
@@ -142,6 +143,33 @@ def test_uinput_types_shifted_characters_and_releases_chords_in_reverse(monkeypa
         backend.press_keys(["unknown-key"])
 
 
+def test_uinput_press_keys_accepts_shifted_and_punctuation_characters(monkeypatch):
+    backend, device, e = fake_evdev(monkeypatch)
+
+    backend.press_keys(["ctrl", "A", "-"])
+
+    assert device.events == [
+        (e.EV_KEY, e.KEY_LEFTCTRL, 1),
+        (e.EV_KEY, e.KEY_LEFTSHIFT, 1),
+        (e.EV_KEY, e.KEY_A, 1),
+        (e.EV_KEY, e.KEY_MINUS, 1),
+        (e.EV_KEY, e.KEY_MINUS, 0),
+        (e.EV_KEY, e.KEY_A, 0),
+        (e.EV_KEY, e.KEY_LEFTSHIFT, 0),
+        (e.EV_KEY, e.KEY_LEFTCTRL, 0),
+        "syn",
+    ]
+
+
+def test_uinput_rejects_unsupported_text_before_typing_any_prefix(monkeypatch):
+    backend, device, _e = fake_evdev(monkeypatch)
+
+    with pytest.raises(ValueError, match="ASCII text"):
+        backend.type_text("abé")
+
+    assert device.events == []
+
+
 def test_ydotool_uses_supported_move_button_scroll_and_key_commands():
     backend = desktop.YdotoolInput(socket="/tmp/test-ydotool.sock")
     calls = []
@@ -160,6 +188,87 @@ def test_ydotool_uses_supported_move_button_scroll_and_key_commands():
         ("mousemove", "--wheel", "-y", "2"),
         ("key", "29:1", "30:1", "30:0", "29:0"),
     ]
+
+
+def test_ydotool_press_keys_maps_shifted_and_punctuation_characters():
+    backend = desktop.YdotoolInput(socket="/tmp/test-ydotool.sock")
+    calls = []
+    backend.run = lambda *args: calls.append(args)
+
+    backend.press_keys(["A", "-"])
+
+    assert calls == [("key", "42:1", "30:1", "12:1", "12:0", "30:0", "42:0")]
+
+
+def test_ydotool_commands_have_a_timeout(monkeypatch):
+    calls = []
+    monkeypatch.setattr(desktop.subprocess, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    desktop.YdotoolInput().run("type", "hello")
+
+    assert calls[0][1]["timeout"] == 10
+
+
+def test_wayland_environment_variable_selects_wayland_defaults(monkeypatch):
+    monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
+    monkeypatch.delenv("DEXTER_LINUX_INPUT", raising=False)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+
+    assert desktop.input_kind() == "uinput"
+    assert desktop.capture_command() == "spectacle -b -n -o {path}"
+
+
+def test_display_rects_prefers_primary_and_fails_instead_of_guessing(monkeypatch):
+    monkeypatch.delenv("DEXTER_DISPLAY", raising=False)
+    monkeypatch.setattr(
+        desktop.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            stdout="DP-1 connected 1280x720+0+0\nDP-2 connected primary 1920x1080+1280+0\n"
+        ),
+    )
+
+    assert desktop.display_rects() == (Rect(1280, 0, 1920, 1080),)
+
+    def missing_xrandr(*_args, **_kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(desktop.subprocess, "run", missing_xrandr)
+    with pytest.raises(RuntimeError, match="DEXTER_DISPLAY=x,y,width,height"):
+        desktop.display_rects()
+
+
+def test_linux_desktop_always_moves_before_clicking_even_at_cached_position():
+    class RecordingInput:
+        def __init__(self):
+            self.moves = []
+
+        def move(self, point):
+            self.moves.append(point)
+
+        def down(self, _button):
+            return None
+
+        def up(self, _button):
+            return None
+
+        def scroll(self, _ticks):
+            return None
+
+        def type_text(self, _text):
+            return None
+
+        def press_keys(self, _keys):
+            return None
+
+    point = ScreenPoint(0, 0)
+    input_backend = RecordingInput()
+    machine = desktop.LinuxDesktop(input_backend, (Rect(0, 0, 100, 80),))
+
+    machine.apply(MouseCommand(point, False, False, 0))
+    machine.apply(MouseCommand(point, True, False, 0))
+
+    assert input_backend.moves == [point, point]
 
 
 def test_evdev_is_not_imported_when_the_wayland_package_loads():
