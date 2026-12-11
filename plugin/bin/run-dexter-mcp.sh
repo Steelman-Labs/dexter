@@ -4,7 +4,7 @@ set -eu
 UV_VERSION=0.13.13
 PYTHON_VERSION=3.13
 DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@v0.1.0#subdirectory=mcp"
-LINUX_SOURCE="git+https://github.com/palyaros02/dexter@linux-kde-wayland#subdirectory=client_linux"
+LINUX_SOURCE="${DEXTER_LINUX_SOURCE:-git+https://github.com/Steelman-Labs/dexter@main#subdirectory=client_linux}"
 
 fail() {
     echo "dexter: $1" >&2
