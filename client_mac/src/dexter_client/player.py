@@ -414,7 +414,7 @@ class Player:
                 self.cond.wait(min(left, PLAYER_POLL_S))
                 self.observe_state()
 
-    def take_report(self, watch: View | None = None) -> Report:
+    def take_report(self, watch: View | None = None, *, with_frame: bool = True) -> Report:
         with self.report_lock:
             with self.cond:
                 self.observe_state()
@@ -423,7 +423,7 @@ class Player:
                 queue = tuple(step.shown() for step in self.queue)
                 held = self.held
             live = state.phase in LIVE_PHASES
-            shown, frame_error = self.frame(watch) if live else (None, None)
+            shown, frame_error = self.frame(watch) if live and with_frame else (None, None)
             with self.cond:
                 del self.news[: len(news)]
                 if shown is not None:

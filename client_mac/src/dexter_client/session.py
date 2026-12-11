@@ -54,13 +54,12 @@ class Holder:
 class ScreenBusy(Exception):
 
     def __init__(self, holder: Holder | None) -> None:
-        if holder is None:
-            super().__init__("Another VLA session holds the screen. Its holder did not write its process id yet.")
-        else:
-            super().__init__(
-                f"Another VLA session holds the screen: process {holder.pid}, started {holder.started_at}. "
-                "Close that session first."
-            )
+        owner = f": process {holder.pid}, started {holder.started_at}" if holder else ""
+        super().__init__(
+            f"Another VLA session holds the screen{owner}. No action was sent. "
+            "Do not close its session or use another input tool. For unattended work, schedule one delayed retry. "
+            "Check the intended window is still in front before opening your session. Stop on user takeover."
+        )
 
 
 def read_holder(fd: int) -> Holder | None:

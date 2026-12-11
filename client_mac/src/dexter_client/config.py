@@ -23,6 +23,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="DEXTER_", extra="ignore")
 
+    status_only: bool = False
     server_url: str | None = None
     api_key: str | None = None
     takeover_s: float = Field(default=1.0, gt=0)

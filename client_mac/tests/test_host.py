@@ -162,6 +162,8 @@ def test_the_lock_is_free_after_kill_9_of_the_holder(tmp_path):
     with pytest.raises(ScreenBusy) as refusal:
         ScreenLock(tmp_path).acquire()
     assert f"process {holder.pid}, started " in str(refusal.value)
+    assert "No action was sent" in str(refusal.value)
+    assert "Do not close its session or use another input tool" in str(refusal.value)
     holder.send_signal(signal.SIGKILL)
     holder.wait(timeout=10)
     ScreenLock(tmp_path).acquire()

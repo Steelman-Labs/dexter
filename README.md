@@ -42,6 +42,12 @@ pi mcp add dexter --env DEXTER_SERVER_URL=ws://127.0.0.1:8765/ws -- sh ~/.pi/age
 
 Add `--env DEXTER_API_KEY=<key>` when a key is required.
 
+### Status-only mouse control
+
+Set `DEXTER_STATUS_ONLY=1` in the MCP environment when another tool identifies targets and verifies the result. The MCP then returns session and queue status instead of screenshots, display details, and window lists. This setting changes MCP replies; it does not change where inference runs. Use the local MLX server to keep model input on the Mac.
+
+Open with `act({})`. When ready, send a `pointer` action with a window number as `view`. If busy, wait with an empty `act`; do not submit the action again. Check the target application's state independently, and call `close` before switching input tools. The default interactive mode is unchanged.
+
 ## Running the server
 
 Serving Dexter-1 requires a server producing model predictions and a special client.

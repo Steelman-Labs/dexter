@@ -57,7 +57,7 @@ def main() -> None:
             address = ServerAddress(settings.server_url, settings.api_key)
         except ValueError as error:
             raise SystemExit(str(error)) from error
-        app = App(make_backend, app_support_dir(), logs_dir(), address, saved=None)
+        app = App(make_backend, app_support_dir(), logs_dir(), address, saved=None, status_only=settings.status_only)
     else:
         saved = SavedSetup(app_support_dir())
         setup_note = None
@@ -72,6 +72,7 @@ def main() -> None:
             logs_dir(),
             address,
             saved=saved,
+            status_only=settings.status_only,
             setup_note=setup_note,
             make_local=make_local if runs_mlx() else None,
             local_start_s=settings.local_start_s,

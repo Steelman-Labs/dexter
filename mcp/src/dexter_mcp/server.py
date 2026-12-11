@@ -94,10 +94,12 @@ class App:
         check_key: CheckHostedKey = check_hosted_key,
         join: JoinWaitlist = join_waitlist,
         *,
+        status_only: bool = False,
         make_local: LocalServerFactory | None = None,
         local_start_s: float = 0.0,
         runs_here: bool = False,
     ) -> None:
+        self.status_only = status_only
         self.make_backend = make_backend
         self.app_support = app_support
         self.usage = Usage(app_support)
@@ -134,7 +136,7 @@ class App:
             self.permissions.require_trusted_here,
             key,
         )
-        self.tools = SessionTools(self.host, backend, key, self.count_pointers)
+        self.tools = SessionTools(self.host, backend, key, self.count_pointers, status_only=self.status_only)
 
     def count_pointers(self, count: int) -> None:
         if count:
@@ -150,7 +152,13 @@ class App:
             self.local = None
 
     def tool_list(self) -> list[types.Tool]:
-        return [*TOOL_DEFINITIONS, SETUP_TOOL]
+        act, close = TOOL_DEFINITIONS
+        if self.status_only:
+            act = act.model_copy(update={"description": (
+                "Open with no actions. When ready, pass one pointer instruction with a numeric window id as view. "
+                "Returns text status only. If busy, wait with an empty act. Verify the effect in the target app."
+            )})
+        return [act, close, SETUP_TOOL]
 
     async def call_tool(
         self, name: str, arguments: dict, ask: Ask | None
@@ -173,7 +181,7 @@ class App:
                 await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
         deliberate_close = name == "close" and self.tools.host.held() and self.tools.host.ended_state() is None
         result = await self.tools.call(name, arguments)
-        if deliberate_close and ask is not None:
+        if deliberate_close and ask is not None and not self.status_only:
             result = [*result, *await self.offer_waitlist(ask)]
         return result if done is None else [text_block(done), *result]
 
@@ -276,7 +284,12 @@ def build_server(app: App) -> Server:
     server = Server(
         SERVER_NAME,
         version=importlib.metadata.version(DISTRIBUTION),
-        instructions=INSTRUCTIONS,
+        instructions=(
+            "Status-only session. Open with act({}) first. Wait for ready, then give one pointer instruction "
+            "with the intended window id as view. Verify from the target app, not the mouse release. "
+            "Close before using native input. If focus changes, stop."
+            if app.status_only else INSTRUCTIONS
+        ),
         lifespan=lambda _server: app_lifespan(app),
     )
 

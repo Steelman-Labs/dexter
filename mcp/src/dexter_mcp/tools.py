@@ -233,9 +233,23 @@ def build_content(report: Report, extra: str | None = None) -> list[types.Conten
     return blocks
 
 
-async def await_report(player: Player, wait_s: float, watch: View | None) -> Report:
+def status_content(report: Report) -> list[types.ContentBlock]:
+    # Free-form news and error details can contain titles of unrelated windows.
+    state = report.state.phase.value
+    if report.state.phase not in LIVE_PHASES:
+        return [text_block(f"session {state}; stop and check focus. No further input.")]
+    if report.held:
+        work = "held; close and verify the outcome before fallback"
+    elif report.playing or report.queue:
+        work = "busy; wait with an empty act, do not repeat the action"
+    else:
+        work = "idle; verify the target state before further input"
+    return [text_block(f"session {state}; {work}")]
+
+
+async def await_report(player: Player, wait_s: float, watch: View | None, *, with_frame: bool = True) -> Report:
     await anyio.to_thread.run_sync(player.wait_news, wait_s, abandon_on_cancel=True)
-    return await anyio.to_thread.run_sync(player.take_report, watch)
+    return await anyio.to_thread.run_sync(lambda: player.take_report(watch, with_frame=with_frame))
 
 
 def tool_definition(name: str, description: str, args: type[BaseModel], *, read_only: bool) -> types.Tool:
@@ -270,7 +284,8 @@ SETUP_TOOL = tool_definition(
 
 
 class SessionTools:
-    def __init__(self, host: SessionHost, backend: Backend, key: KeyStatus, on_closed: Callable[[int], None]) -> None:
+    def __init__(self, host: SessionHost, backend: Backend, key: KeyStatus, on_closed: Callable[[int], None], *, status_only: bool = False) -> None:
+        self.status_only = status_only
         self.host = host
         self.backend = backend
         self.key = key
@@ -289,14 +304,23 @@ class SessionTools:
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
         require_wait(args.wait_s)
+        if self.status_only and any(not isinstance(a, PointerSpec) or not isinstance(a.view, int) for a in args.actions):
+            raise Refused("Status-only sessions accept pointer actions with an explicit window id as view.")
         if not self.host.held() and args.actions:
-            raise Refused(OPENING_TAKES_NO_ACTIONS)
-        player, opened = await anyio.to_thread.run_sync(self.host.player_for_act)
+            raise Refused("Open with an empty act first; no action ran." if self.status_only else OPENING_TAKES_NO_ACTIONS)
+        try:
+            player, opened = await anyio.to_thread.run_sync(self.host.player_for_act)
+        except Refused:
+            if not self.status_only:
+                raise
+            raise Refused("Could not open or continue. Stop, close, and check the target and focus.") from None
         place = player.last_place()
         change = Change(tuple(spec.step(place) for spec in args.actions), tuple(args.remove))
         if change or args.stop:
             player.steer(change, stop=args.stop)
-        report = await await_report(player, args.wait_s, as_view(args.watch))
+        report = await await_report(player, args.wait_s, as_view(args.watch), with_frame=not self.status_only)
+        if self.status_only:
+            return status_content(report)
         if not opened:
             return build_content(report)
         displays = await anyio.to_thread.run_sync(self.backend.displays)
@@ -310,5 +334,5 @@ class SessionTools:
         if played is None:
             return [text_block("no session was open")]
         await anyio.to_thread.run_sync(self.on_closed, played)
-        suffix = "" if ended is None else f" ({ended.shown()})"
+        suffix = "" if ended is None or self.status_only else f" ({ended.shown()})"
         return [text_block(f"session closed{suffix}")]

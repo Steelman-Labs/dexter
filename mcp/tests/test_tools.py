@@ -58,6 +58,31 @@ def test_the_instructions_name_the_tool_surface():
     assert [tool.name for tool in TOOL_DEFINITIONS] == ["act", "close"]
 
 
+def test_status_only_keeps_frames_titles_and_errors_local(tools, backend):
+    tools.status_only = True
+    blocks = act(tools, watch=999)
+    assert text_of(blocks) == "session opening; idle; verify the target state before further input"
+    assert not images_of(blocks)
+    session = backend.sessions[0]
+    session.ready()
+    act(tools, actions=[{"id": "p", "tool": "pointer", "view": 7, "instruction": "Click Save"}])
+    assert wait_until(lambda: "pointer:Click Save" in session.calls)
+    assert not session.frame_views
+    session.set_state(SessionState(Phase.FAILED, "private window title"))
+    assert wait_until(lambda: tools.host.ended_state() is not None)
+    with pytest.raises(Refused, match="check the target and focus"):
+        act(tools)
+    assert text_of(call(tools, "close")) == "session closed"
+
+
+@pytest.mark.parametrize("spec", [{"tool": "pointer", "instruction": "Click Save"}, {"tool": "key", "keys": ["enter"]}])
+def test_status_only_rejects_untargeted_input_before_open(tools, backend, spec):
+    tools.status_only = True
+    with pytest.raises(Refused, match="explicit window id"):
+        act(tools, actions=[{"id": "p", **spec}])
+    assert not backend.sessions
+
+
 def test_the_first_act_opens_a_session_and_lists_the_targets_once(tools, backend):
     blocks = act(tools)
     text = text_of(blocks)
