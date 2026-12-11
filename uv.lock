@@ -17,6 +17,7 @@ resolution-markers = [
 members = [
     "dexter-client",
     "dexter-client-base",
+    "dexter-client-wayland",
     "dexter-interfaces",
     "dexter-mcp",
     "dexter-workspace",
@@ -300,6 +301,27 @@ requires-dist = [
 ]
 
 [[package]]
+name = "dexter-client-wayland"
+version = "0.1.0"
+source = { editable = "client_wayland" }
+dependencies = [
+    { name = "dexter-client-base" },
+    { name = "dexter-interfaces" },
+    { name = "evdev" },
+    { name = "pillow" },
+    { name = "pynput" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dexter-client-base", editable = "client_base" },
+    { name = "dexter-interfaces", editable = "interfaces" },
+    { name = "evdev", specifier = ">=1.7" },
+    { name = "pillow", specifier = ">=10" },
+    { name = "pynput", specifier = ">=1.7" },
+]
+
+[[package]]
 name = "dexter-interfaces"
 version = "0.1.0"
 source = { editable = "interfaces" }
@@ -345,13 +367,15 @@ name = "dexter-mcp"
 version = "0.1.0"
 source = { editable = "mcp" }
 dependencies = [
-    { name = "dexter-client" },
+    { name = "dexter-client", marker = "sys_platform == 'darwin'" },
+    { name = "dexter-client-wayland", marker = "sys_platform == 'linux'" },
     { name = "mcp" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "dexter-client", editable = "client_mac" },
+    { name = "dexter-client", marker = "sys_platform == 'darwin'", editable = "client_mac" },
+    { name = "dexter-client-wayland", marker = "sys_platform == 'linux'", editable = "client_wayland" },
     { name = "mcp", specifier = ">=1.26,<2" },
 ]
 
@@ -364,6 +388,7 @@ source = { virtual = "." }
 dev = [
     { name = "dexter-client" },
     { name = "dexter-client-base" },
+    { name = "dexter-client-wayland" },
     { name = "dexter-interfaces", extra = ["mac"] },
     { name = "dexter-mcp" },
     { name = "import-linter" },
@@ -378,6 +403,7 @@ dev = [
 dev = [
     { name = "dexter-client", editable = "client_mac" },
     { name = "dexter-client-base", editable = "client_base" },
+    { name = "dexter-client-wayland", editable = "client_wayland" },
     { name = "dexter-interfaces", extras = ["mac"], editable = "interfaces" },
     { name = "dexter-mcp", editable = "mcp" },
     { name = "import-linter" },

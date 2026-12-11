@@ -61,6 +61,45 @@ uv run dexter-server serve --host 127.0.0.1 --port 8765 --device mlx
 
 The MLX path produces 700ms+ of round-trip latency, which the model was not trained to deal with. Some gestures might fail and overall quality is not great. But it's enough to try.
 
+### Linux Wayland
+
+Start the server on a CUDA machine:
+
+```sh
+cd server
+uv sync
+uv run dexter-server serve --host 127.0.0.1 --port 8765 --device cuda:0
+```
+
+Add the Linux MCP to your client configuration. Pass a writable data folder and the plugin folder to its launcher:
+
+```json
+{
+  "mcpServers": {
+    "dexter": {
+      "command": "/path/to/plugin/bin/run-dexter-mcp-linux.sh",
+      "args": ["/path/to/dexter-data", "/path/to/plugin"],
+      "env": {
+        "DEXTER_SERVER_URL": "ws://127.0.0.1:8765/ws"
+      }
+    }
+  }
+}
+```
+
+The server URL defaults to `ws://127.0.0.1:8765/ws`. Linux setup reads the server URL and optional key from the MCP environment; it does not use setup forms, the macOS Keychain, the hosted API or the waitlist. On Wayland, the primary input backend is one persistent evdev UInput device. The launcher checks screenshot capture and `/dev/uinput` access before it starts.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DEXTER_SERVER_URL` | `ws://127.0.0.1:8765/ws` | Dexter server WebSocket URL (`ws://` or `wss://`). |
+| `DEXTER_SERVER_KEY` | unset | Optional key for a server that requires one. |
+| `DEXTER_LINUX_INPUT` | `auto` | `auto`, `uinput`, `ydotool` or `pynput`; `auto` selects UInput on Wayland and pynput on X11. |
+| `DEXTER_CAPTURE_COMMAND` | `spectacle -b -n -o {path}` on Wayland; `import -window root {path}` on X11 | Command that writes a PNG at `{path}`. |
+| `DEXTER_DISPLAY` | detected display | Override geometry as `x,y,width,height`; UInput maps one output. |
+| `YDOTOOL_SOCKET` | `/tmp/.ydotool_socket` | Socket used by the optional ydotool input fallback. |
+
+Linux v1 reports an empty window list and does not detect when the user takes control of the mouse. UInput absolute coordinates map one display. The ydotool fallback can drift on KDE Wayland, so use it only when the UInput backend is unavailable. The MCP's first `act` call must have no actions so it can open a session and return a frame; use pixels from that frame for later coordinates, then call `close` when done.
+
 ### GPU on RunPod
 
 Run the pytorch server on any 4090-class GPU.
