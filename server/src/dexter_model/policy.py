@@ -15,6 +15,7 @@ from torch import Tensor, nn
 from lerobot.configs.policies import PreTrainedConfig
 from lerobot.configs.types import FeatureType, NormalizationMode, PolicyFeature
 from lerobot.policies.pretrained import PreTrainedPolicy
+from transformers.initialization import no_init_weights
 from lerobot.utils.constants import ACTION, OBS_STATE
 from safetensors.torch import load_file as load_safetensors
 
@@ -588,7 +589,11 @@ class GuiVLAConfig(AuxiliaryHeadFields, VisionFields, PreTrainedConfig):
         raw = json.loads((Path(pretrained_name_or_path) / "config.json").read_text())
         known = {item.name for item in fields(cls)}
         kept = {key: value for key, value in raw.items() if key in known}
-        with tempfile.NamedTemporaryFile("w+", suffix=".json") as f:
+        # Windows opens a temporary file a second time only when it is not
+        # deleted on close.
+        with tempfile.NamedTemporaryFile(
+            "w+", suffix=".json", delete_on_close=False
+        ) as f:
             json.dump(kept, f)
             f.flush()
             with draccus.config_type("json"):
@@ -712,7 +717,13 @@ class GuiVLAPolicy(PreTrainedPolicy):
     def from_pretrained(cls, pretrained_name_or_path, *, config=None, **kwargs):
         if config is None:
             config = GuiVLAConfig.from_pretrained(Path(pretrained_name_or_path))
-        return super().from_pretrained(pretrained_name_or_path, config=config, **kwargs)
+        # Building the model draws every weight at random, which takes over a
+        # minute for 0.8B on one thread. _load_as_safetensor then overwrites
+        # all of them, and refuses a checkpoint that lacks any.
+        with no_init_weights():
+            return super().from_pretrained(
+                pretrained_name_or_path, config=config, **kwargs
+            )
 
     @classmethod
     def _load_as_safetensor(
