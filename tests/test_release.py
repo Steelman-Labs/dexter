@@ -93,11 +93,11 @@ def test_the_launcher_installs_the_release_of_the_plugin_version():
     assert launcher_version == plugin_version == mcp_version
 
 
-def test_the_linux_launcher_uses_the_canonical_source_and_detects_wayland():
+def test_the_linux_launcher_pins_the_canonical_source_and_detects_wayland():
     source = LINUX_LAUNCHER.read_text()
 
     assert re.search(
-        r'^DEXTER_SOURCE="git\+https://github\.com/Steelman-Labs/dexter@main#subdirectory=mcp"$',
+        r'^DEXTER_SOURCE="git\+https://github\.com/Steelman-Labs/dexter@[0-9a-f]{40}#subdirectory=mcp"$',
         source,
         re.MULTILINE,
     )
