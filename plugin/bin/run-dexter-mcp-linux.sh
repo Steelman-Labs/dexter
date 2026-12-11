@@ -3,7 +3,7 @@ set -eu
 
 UV_VERSION=0.13.13
 PYTHON_VERSION=3.13
-DEXTER_SOURCE="git+https://github.com/eequaled/dexter@wayland-client#subdirectory=mcp"
+DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@main#subdirectory=mcp"
 
 fail() {
     echo "dexter: $1" >&2
@@ -30,7 +30,7 @@ esac
 
 if [ -n "${DEXTER_CAPTURE_COMMAND:-}" ]; then
     capture_command=$DEXTER_CAPTURE_COMMAND
-elif [ "${XDG_SESSION_TYPE:-}" = wayland ]; then
+elif [ "${XDG_SESSION_TYPE:-}" = wayland ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
     capture_command='spectacle -b -n -o {path}'
 else
     capture_command='import -window root {path}'
@@ -52,7 +52,9 @@ input_mode=${DEXTER_LINUX_INPUT:-auto}
 case "$input_mode" in
     auto)
         use_uinput=0
-        [ "${XDG_SESSION_TYPE:-}" = wayland ] && use_uinput=1
+        if [ "${XDG_SESSION_TYPE:-}" = wayland ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+            use_uinput=1
+        fi
         ;;
     uinput) use_uinput=1 ;;
     ydotool)

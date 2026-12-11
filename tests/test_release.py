@@ -56,6 +56,7 @@ def test_the_codex_mcp_runs_a_script_inside_the_plugin():
 
 PLUGIN_DIR = ROOT / "plugin"
 LAUNCHER = PLUGIN_DIR / "bin" / "run-dexter-mcp.sh"
+LINUX_LAUNCHER = PLUGIN_DIR / "bin" / "run-dexter-mcp-linux.sh"
 PLAYGROUND = PLUGIN_DIR / "playground.html"
 UV_VERSION_LINE = re.compile(r"^UV_VERSION=(?P<version>\S+)$", re.MULTILINE)
 SOURCE_LINE = re.compile(
@@ -90,6 +91,17 @@ def test_the_launcher_installs_the_release_of_the_plugin_version():
         "project"
     ]["version"]
     assert launcher_version == plugin_version == mcp_version
+
+
+def test_the_linux_launcher_uses_the_canonical_source_and_detects_wayland():
+    source = LINUX_LAUNCHER.read_text()
+
+    assert re.search(
+        r'^DEXTER_SOURCE="git\+https://github\.com/Steelman-Labs/dexter@main#subdirectory=mcp"$',
+        source,
+        re.MULTILINE,
+    )
+    assert '"${WAYLAND_DISPLAY:-}"' in source
 
 
 def test_the_launcher_refuses_a_missing_data_folder():
