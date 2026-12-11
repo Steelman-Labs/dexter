@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from dexter_base.mouse import RawMouse
@@ -16,6 +17,8 @@ from vla_client.session import FixedEndpoint, Phase, ThinSession
 from vla_protocol import Platform, Rect
 
 READY_TIMEOUT_S = 60.0
+
+
 def server_url() -> str:
     url = os.environ.get("DEXTER_SERVER_URL", "ws://127.0.0.1:8765/ws").strip()
     try:
@@ -55,13 +58,6 @@ def open_and_wait(session: ThinSession, timeout_s: float = READY_TIMEOUT_S) -> N
     raise TimeoutError(f"the Dexter-1 session was not ready within {timeout_s:g}s")
 
 
-class NoopMouseWatch:
-    """Wayland does not provide a portable user-mouse watcher for v1."""
-
-    def stop(self) -> None:
-        return None
-
-
 class WaylandBackend:
     """Backend consumed by the shared dexter_base.Player and ThinSession."""
 
@@ -79,8 +75,7 @@ class WaylandBackend:
         return self.desktop.display_rects()
 
     def windows(self) -> tuple[WindowInfo, ...]:
-        # shortcut: window discovery is unavailable in v1, add a compositor API when one is stable.
-        return ()
+        return self.desktop.list_windows()
 
     def release_all(self) -> None:
         self.desktop.release_all()
@@ -88,7 +83,7 @@ class WaylandBackend:
     def new_session(self) -> ThinSession:
         return build_session(self.desktop, self.frames)
 
-    def watch_user_mouse(self, on_user_mouse: Callable[[float], None]) -> NoopMouseWatch:
+    def watch_user_mouse(self, on_user_mouse: Callable[[float], None]) -> SimpleNamespace:
         # shortcut: no compositor-neutral mouse watch exists, add one when Wayland standardizes it.
         del on_user_mouse
-        return NoopMouseWatch()
+        return SimpleNamespace(stop=lambda: None)

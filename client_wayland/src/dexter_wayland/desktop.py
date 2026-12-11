@@ -19,133 +19,48 @@ from vla_protocol import Rect
 Button = Literal["left", "right"]
 DISPLAY_FIELDS = 4
 
-KEY_ALIASES = {
-    "control": "ctrl",
-    "return": "enter",
-    "escape": "esc",
-    "meta": "super",
-    "cmd": "super",
+_PUNCT = {
+    "minus": ("-", "MINUS"),
+    "equal": ("=", "EQUAL"),
+    "leftbracket": ("[", "LEFTBRACE"),
+    "rightbracket": ("]", "RIGHTBRACE"),
+    "backslash": ("\\", "BACKSLASH"),
+    "semicolon": (";", "SEMICOLON"),
+    "apostrophe": ("'", "APOSTROPHE"),
+    "grave": ("`", "GRAVE"),
+    "comma": (",", "COMMA"),
+    "dot": (".", "DOT"),
+    "slash": ("/", "SLASH"),
 }
-KEY_NAMES = {
-    "ctrl": "ctrl",
-    "shift": "shift",
-    "alt": "alt",
-    "super": "cmd",
-    "enter": "enter",
-    "esc": "esc",
-    "tab": "tab",
-    "space": "space",
-    "backspace": "backspace",
-    "delete": "delete",
-    "insert": "insert",
-    "up": "up",
-    "down": "down",
-    "left": "left",
-    "right": "right",
-    "home": "home",
-    "end": "end",
-    "pageup": "page_up",
-    "pagedown": "page_down",
-    "capslock": "caps_lock",
-    "numlock": "num_lock",
-    **{f"f{number}": f"f{number}" for number in range(1, 13)},
-}
-
-# Linux input-event codes from linux/input-event-codes.h.
-YDO_KEYCODES = {
-    "ctrl": 29,
-    "shift": 42,
-    "alt": 56,
-    "super": 125,
-    "enter": 28,
-    "esc": 1,
-    "tab": 15,
-    "space": 57,
-    "backspace": 14,
-    "delete": 111,
-    "insert": 110,
-    "up": 103,
-    "down": 108,
-    "left": 105,
-    "right": 106,
-    "home": 102,
-    "end": 107,
-    "pageup": 104,
-    "pagedown": 109,
-    "capslock": 58,
-    "numlock": 69,
-    **{f"f{number}": code for number, code in enumerate(range(59, 69), 1)},
-    "f11": 87,
-    "f12": 88,
-    "minus": 12,
-    "equal": 13,
-    "leftbracket": 26,
-    "rightbracket": 27,
-    "backslash": 43,
-    "semicolon": 39,
-    "apostrophe": 40,
-    "grave": 41,
-    "comma": 51,
-    "dot": 52,
-    "slash": 53,
-}
-YDO_KEYCODES.update(
-    dict(
-        zip(
-            "qwertyuiopasdfghjklzxcvbnm1234567890",
-            [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 36, 37, 38, 44, 45, 46, 47, 48, 49, 50]
-            + list(range(2, 11))
-            + [11],
-            strict=True,
-        )
+_PUNCT_CHARS = {name: char for name, (char, _) in _PUNCT.items()}
+_PUNCT_EVDEV = {" ": "SPACE", **{char: code for _, (char, code) in _PUNCT.items()}}
+_SHIFTED = dict(
+    zip(
+        '!"#$%&()*+:<>?@^_{|}~',
+        [
+            "1", "APOSTROPHE", "3", "4", "5", "7", "9", "0", "8", "EQUAL", "SEMICOLON", "COMMA", "DOT",
+            "SLASH", "2", "6", "MINUS", "LEFTBRACE", "BACKSLASH", "RIGHTBRACE", "GRAVE",
+        ],
+        strict=True,
     )
 )
-YDO_CHARCODES = {char: (code,) for char, code in YDO_KEYCODES.items() if len(char) == 1}
-YDO_CHARCODES.update(
-    {
-        " ": (YDO_KEYCODES["space"],),
-        "\n": (YDO_KEYCODES["enter"],),
-        "\r": (YDO_KEYCODES["enter"],),
-        "\t": (YDO_KEYCODES["tab"],),
-        "\b": (YDO_KEYCODES["backspace"],),
-        "'": (YDO_KEYCODES["apostrophe"],),
-        ",": (YDO_KEYCODES["comma"],),
-        "-": (YDO_KEYCODES["minus"],),
-        ".": (YDO_KEYCODES["dot"],),
-        "/": (YDO_KEYCODES["slash"],),
-        ";": (YDO_KEYCODES["semicolon"],),
-        "=": (YDO_KEYCODES["equal"],),
-        "[": (YDO_KEYCODES["leftbracket"],),
-        "]": (YDO_KEYCODES["rightbracket"],),
-        "\\": (YDO_KEYCODES["backslash"],),
-        "`": (YDO_KEYCODES["grave"],),
-    }
-)
-YDO_CHARCODES.update({char.upper(): (42, code) for char, (code,) in YDO_CHARCODES.copy().items() if char.isalpha()})
-YDO_SHIFTED_CHARACTERS = {
-    "!": "1",
-    '"': "apostrophe",
-    "#": "3",
-    "$": "4",
-    "%": "5",
-    "&": "7",
-    "(": "9",
-    ")": "0",
-    "*": "8",
-    "+": "equal",
-    ":": "semicolon",
-    "<": "comma",
-    ">": "dot",
-    "?": "slash",
-    "@": "2",
-    "^": "6",
-    "_": "minus",
-    "{": "leftbracket",
-    "|": "backslash",
-    "}": "rightbracket",
-    "~": "grave",
+_KEY_ALIASES = {
+    "control": "ctrl", "return": "enter", "escape": "esc", "meta": "super", "cmd": "super",
+    "cmd_l": "super", "cmd_r": "super_r", "super_l": "super", "ctrl_r": "ctrl_r",
+    "shift_r": "shift_r", "alt_r": "alt_r", "page_up": "pageup", "page_down": "pagedown",
+    "caps_lock": "capslock", "num_lock": "numlock",
+    **{f"{side}_l": side for side in ("ctrl", "shift", "alt")},
+    **_PUNCT_CHARS,
 }
-YDO_CHARCODES.update({char: (42, YDO_KEYCODES[name]) for char, name in YDO_SHIFTED_CHARACTERS.items()})
+_PYNPUT_KEYS = {
+    "super": "cmd", "super_r": "cmd_r", "pageup": "page_up",
+    "pagedown": "page_down", "capslock": "caps_lock", "numlock": "num_lock",
+}
+
+
+def _normalize_key(key: str) -> str:
+    lowered = key if len(key) == 1 else key.lower()
+    return _KEY_ALIASES.get(lowered, lowered)
 
 
 class InputBackend(Protocol):
@@ -205,63 +120,13 @@ class PynputInput:
                 self._keyboard.release(target)
 
     def _resolve_key(self, key: str):
-        name = KEY_ALIASES.get(key.lower(), key if len(key) == 1 else key.lower())
+        name = _normalize_key(key)
         if len(name) == 1:
             return name
-        target = getattr(self._key, KEY_NAMES.get(name, name), None)
+        target = getattr(self._key, _PYNPUT_KEYS.get(name, name), None)
         if target is None:
             raise ValueError(f"pynput has no key mapping for {key!r}")
         return target
-
-
-class YdotoolInput:
-    """Fallback input through the user's ydotool daemon."""
-
-    def __init__(self, socket: str | None = None) -> None:
-        self.socket = socket or os.environ.get("YDOTOOL_SOCKET", "/tmp/.ydotool_socket")
-        self.held: set[Button] = set()
-
-    def run(self, *args: str) -> None:
-        env = dict(os.environ, YDOTOOL_SOCKET=self.socket)
-        subprocess.run(["ydotool", *args], env=env, check=True, stdout=subprocess.DEVNULL, timeout=10)
-
-    def move(self, to: ScreenPoint) -> None:
-        self.run("mousemove", "--absolute", "-x", str(to.x), "-y", str(to.y))
-
-    def down(self, button: Button) -> None:
-        if button not in self.held:
-            self.run("click", "0x40" if button == "left" else "0x41")
-            self.held.add(button)
-
-    def up(self, button: Button) -> None:
-        if button in self.held:
-            self.run("click", "0x80" if button == "left" else "0x81")
-            self.held.discard(button)
-
-    def scroll(self, ticks: int) -> None:
-        if ticks:
-            self.run("mousemove", "--wheel", "-y", str(int(ticks)))
-
-    def type_text(self, text: str) -> None:
-        if text:
-            self.run("type", "-d", "12", "--", text)
-
-    def press_keys(self, keys: Sequence[str]) -> None:
-        codes: list[int] = []
-        for key in keys:
-            name = KEY_ALIASES.get(key.lower(), key if len(key) == 1 else key.lower())
-            mapped = YDO_CHARCODES.get(name) if len(name) == 1 else None
-            if mapped is not None:
-                codes.extend(code for code in mapped if code not in codes)
-            elif name not in YDO_KEYCODES:
-                raise ValueError(f"ydotool has no keycode mapping for {key!r}")
-            else:
-                code = YDO_KEYCODES[name]
-                if code not in codes:
-                    codes.append(code)
-        events = [f"{code}:1" for code in codes] + [f"{code}:0" for code in reversed(codes)]
-        if events:
-            self.run("key", *events)
 
 
 class UInputAbsoluteInput:
@@ -290,7 +155,7 @@ class UInputAbsoluteInput:
         caps = {
             e.EV_ABS: [(e.ABS_X, AbsInfo(0, 0, width - 1, 0, 0, 0)), (e.ABS_Y, AbsInfo(0, 0, height - 1, 0, 0, 0))],
             e.EV_REL: [e.REL_WHEEL],
-            e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE, *all_keys],
+            e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, *all_keys],
         }
         try:
             self._dev = UInput(caps, name=name, phys="dexter-abs-input")
@@ -310,48 +175,10 @@ class UInputAbsoluteInput:
 
     @staticmethod
     def _build_charmap(e) -> dict[str, list[int]]:
-        charmap = {ch: [getattr(e, f"KEY_{ch.upper()}")] for ch in "abcdefghijklmnopqrstuvwxyz"}
+        charmap = {ch: [getattr(e, f"KEY_{ch.upper()}")] for ch in "abcdefghijklmnopqrstuvwxyz0123456789"}
         charmap.update({ch: [e.KEY_LEFTSHIFT, getattr(e, f"KEY_{ch}")] for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"})
-        charmap.update({ch: [getattr(e, f"KEY_{ch}")] for ch in "0123456789"})
-        pairs = {
-            " ": "SPACE",
-            "'": "APOSTROPHE",
-            ",": "COMMA",
-            "-": "MINUS",
-            ".": "DOT",
-            "/": "SLASH",
-            ";": "SEMICOLON",
-            "=": "EQUAL",
-            "[": "LEFTBRACE",
-            "]": "RIGHTBRACE",
-            "\\": "BACKSLASH",
-            "`": "GRAVE",
-        }
-        charmap.update({ch: [getattr(e, f"KEY_{code}")] for ch, code in pairs.items()})
-        shifted = {
-            "!": "1",
-            '"': "APOSTROPHE",
-            "#": "3",
-            "$": "4",
-            "%": "5",
-            "&": "7",
-            "(": "9",
-            ")": "0",
-            "*": "8",
-            "+": "EQUAL",
-            ":": "SEMICOLON",
-            "<": "COMMA",
-            ">": "DOT",
-            "?": "SLASH",
-            "@": "2",
-            "^": "6",
-            "_": "MINUS",
-            "{": "LEFTBRACE",
-            "|": "BACKSLASH",
-            "}": "RIGHTBRACE",
-            "~": "GRAVE",
-        }
-        charmap.update({ch: [e.KEY_LEFTSHIFT, getattr(e, f"KEY_{code}")] for ch, code in shifted.items()})
+        charmap.update({ch: [getattr(e, f"KEY_{code}")] for ch, code in _PUNCT_EVDEV.items()})
+        charmap.update({ch: [e.KEY_LEFTSHIFT, getattr(e, f"KEY_{code}")] for ch, code in _SHIFTED.items()})
         charmap.update({"\n": [e.KEY_ENTER], "\r": [e.KEY_ENTER], "\t": [e.KEY_TAB], "\b": [e.KEY_BACKSPACE]})
         return charmap
 
@@ -359,9 +186,13 @@ class UInputAbsoluteInput:
     def _build_keymap(e) -> dict[str, int]:
         names = {
             "ctrl": "LEFTCTRL",
+            "ctrl_r": "RIGHTCTRL",
             "shift": "LEFTSHIFT",
+            "shift_r": "RIGHTSHIFT",
             "alt": "LEFTALT",
+            "alt_r": "RIGHTALT",
             "super": "LEFTMETA",
+            "super_r": "RIGHTMETA",
             "enter": "ENTER",
             "esc": "ESC",
             "tab": "TAB",
@@ -379,26 +210,9 @@ class UInputAbsoluteInput:
             "pagedown": "PAGEDOWN",
             "capslock": "CAPSLOCK",
             "numlock": "NUMLOCK",
+            **{f"f{n}": f"F{n}" for n in range(1, 13)},
         }
-        keymap = {name: getattr(e, f"KEY_{code}") for name, code in names.items()}
-        keymap.update({f"f{number}": getattr(e, f"KEY_F{number}") for number in range(1, 13)})
-        for ch in "abcdefghijklmnopqrstuvwxyz0123456789":
-            keymap[ch] = getattr(e, f"KEY_{ch.upper()}")
-        for name, code in {
-            "minus": "MINUS",
-            "equal": "EQUAL",
-            "leftbracket": "LEFTBRACE",
-            "rightbracket": "RIGHTBRACE",
-            "backslash": "BACKSLASH",
-            "semicolon": "SEMICOLON",
-            "apostrophe": "APOSTROPHE",
-            "grave": "GRAVE",
-            "comma": "COMMA",
-            "dot": "DOT",
-            "slash": "SLASH",
-        }.items():
-            keymap[name] = getattr(e, f"KEY_{code}")
-        return keymap
+        return {name: getattr(e, f"KEY_{code}") for name, code in names.items()}
 
     def close(self) -> None:
         with self._lock:
@@ -423,14 +237,11 @@ class UInputAbsoluteInput:
         y = max(0, min(self._h - 1, int(to.y) - self._origin_y))
         self._send([(self._e.EV_ABS, self._e.ABS_X, x), (self._e.EV_ABS, self._e.ABS_Y, y)])
 
-    def _button(self, button: Button) -> int:
-        return {"left": self._e.BTN_LEFT, "right": self._e.BTN_RIGHT, "middle": self._e.BTN_MIDDLE}[button]
-
     def down(self, button: Button) -> None:
-        self._send([(self._e.EV_KEY, self._button(button), 1)])
+        self._send([(self._e.EV_KEY, self._e.BTN_LEFT if button == "left" else self._e.BTN_RIGHT, 1)])
 
     def up(self, button: Button) -> None:
-        self._send([(self._e.EV_KEY, self._button(button), 0)])
+        self._send([(self._e.EV_KEY, self._e.BTN_LEFT if button == "left" else self._e.BTN_RIGHT, 0)])
 
     def scroll(self, ticks: int) -> None:
         for _ in range(abs(int(ticks))):
@@ -451,7 +262,7 @@ class UInputAbsoluteInput:
     def press_keys(self, keys: Sequence[str]) -> None:
         codes = []
         for key in keys:
-            name = KEY_ALIASES.get(key.lower(), key if len(key) == 1 else key.lower())
+            name = _normalize_key(key)
             mapped = self._charmap.get(name) if len(name) == 1 else None
             if mapped is None:
                 code = self._keymap.get(name)
@@ -473,14 +284,14 @@ def display_rects() -> tuple[Rect, ...]:
             raise ValueError("DEXTER_DISPLAY must be x,y,width,height with positive width and height")
         return (Rect(*values),)
     try:
-        output = subprocess.run(["xrandr", "--current"], check=True, capture_output=True, text=True).stdout
-    except (OSError, subprocess.CalledProcessError):
+        output = subprocess.run(["xrandr", "--current"], check=True, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         raise RuntimeError("could not detect display geometry; set DEXTER_DISPLAY=x,y,width,height") from None
     displays = []
     for line in output.splitlines():
         if " connected " not in line:
             continue
-        match = re.search(r"(\d+)x(\d+)\+(\d+)\+(\d+)", line)
+        match = re.search(r"(\d+)x(\d+)([+-]\d+)([+-]\d+)", line)
         if match:
             width, height, x, y = (int(part) for part in match.groups())
             displays.append((" primary " in f" {line} ", Rect(x, y, width, height)))
@@ -495,28 +306,24 @@ def is_wayland() -> bool:
 
 
 def input_kind(kind: str | None = None) -> str:
-    chosen = kind or os.environ.get("DEXTER_LINUX_INPUT", "auto")
+    chosen = kind if kind is not None else (os.environ.get("DEXTER_LINUX_INPUT") or "auto")
     if chosen == "auto":
         return "uinput" if is_wayland() else "pynput"
-    if chosen not in {"uinput", "ydotool", "pynput"}:
-        raise ValueError(f"unknown Linux input backend {chosen!r}; use uinput, ydotool or pynput")
+    if chosen not in {"uinput", "pynput"}:
+        raise ValueError(f"unknown Linux input backend {chosen!r}; use uinput or pynput")
     return chosen
 
 
 def make_input(kind: str | None = None, rect: Rect | None = None) -> InputBackend:
-    chosen = input_kind(kind)
-    if chosen == "uinput":
+    if input_kind(kind) == "uinput":
         display = rect or display_rects()[0]
         return UInputAbsoluteInput(display.w, display.h, origin_x=display.x, origin_y=display.y)
-    if chosen == "ydotool":
-        return YdotoolInput()
     return PynputInput()
 
 
 def capture_command() -> str:
-    return os.environ.get(
-        "DEXTER_CAPTURE_COMMAND",
-        "spectacle -b -n -o {path}" if is_wayland() else "import -window root {path}",
+    return os.environ.get("DEXTER_CAPTURE_COMMAND") or (
+        "spectacle -b -n -o {path}" if is_wayland() else "import -window root {path}"
     )
 
 
