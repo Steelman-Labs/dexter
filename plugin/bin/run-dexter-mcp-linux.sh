@@ -3,7 +3,7 @@ set -eu
 
 UV_VERSION=0.13.13
 PYTHON_VERSION=3.13
-DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@2cd727a2f897d87336b4df2327a0be066f3a9159#subdirectory=mcp"
+DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@124c3b8fd5b7d93ad87aa9dd97d14667190b4835#subdirectory=mcp"
 
 fail() {
     echo "dexter: $1" >&2
