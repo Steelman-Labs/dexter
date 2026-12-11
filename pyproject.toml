@@ -70,19 +70,19 @@ include_external_packages = true
 name = "The protocol imports no other package of this repo"
 type = "forbidden"
 source_modules = ["vla_protocol"]
-forbidden_modules = ["vla_client", "dexter_client", "dexter_mcp", "dexter_server", "dexter_model"]
+forbidden_modules = ["vla_client", "dexter_client", "dexter_base", "dexter_mcp", "dexter_server", "dexter_model"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "The light packages never import the server, the model code or a model library"
 type = "forbidden"
-source_modules = ["vla_protocol", "vla_client", "dexter_client", "dexter_mcp"]
+source_modules = ["vla_protocol", "vla_client", "dexter_client", "dexter_base", "dexter_mcp"]
 forbidden_modules = ["dexter_server", "dexter_model", "torch", "transformers", "lerobot", "peft"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "The client never imports the MCP"
 type = "forbidden"
-source_modules = ["vla_client", "dexter_client"]
+source_modules = ["vla_client", "dexter_client", "dexter_base"]
 forbidden_modules = ["dexter_mcp", "mcp"]
 allow_indirect_imports = true
