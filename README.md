@@ -98,7 +98,7 @@ The server URL defaults to `ws://127.0.0.1:8765/ws`. Linux setup reads the serve
 | `DEXTER_DISPLAY` | detected display | Override geometry as `x,y,width,height`; UInput maps one output. |
 | `YDOTOOL_SOCKET` | `/tmp/.ydotool_socket` | Socket used by the optional ydotool input fallback. |
 
-Linux v1 reports an empty window list and does not detect when the user takes control of the mouse. UInput absolute coordinates map one display. The ydotool fallback can drift on KDE Wayland, so use it only when the UInput backend is unavailable. The MCP's first `act` call must have no actions so it can open a session and return a frame; use pixels from that frame for later coordinates, then call `close` when done.
+Linux v1 reports an empty window list and does not detect when the user takes control of the mouse. Keep the desktop idle while actions run, and call `close` when done. UInput absolute coordinates map one display and assume 100% scaling; set `DEXTER_DISPLAY` to the screenshot's pixel geometry when automatic XRandR detection does not match it. The ydotool fallback can drift on KDE Wayland, so use it only when the UInput backend is unavailable. The MCP's first `act` call must have no actions so it can open a session and return a frame; use pixels from that frame for later coordinates.
 
 ### GPU on RunPod
 

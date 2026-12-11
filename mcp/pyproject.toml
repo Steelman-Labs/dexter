@@ -11,6 +11,7 @@ license = "Apache-2.0"
 dependencies = [
     "dexter-client; sys_platform == 'darwin'",
     "dexter-client-wayland; sys_platform == 'linux'",
+    "dexter-client-base",
     "mcp>=1.26,<2",
 ]
 
@@ -21,6 +22,7 @@ dexter-mcp-linux = "dexter_mcp.wayland:main"
 [tool.uv.sources]
 dexter-client = { workspace = true }
 dexter-client-wayland = { workspace = true }
+dexter-client-base = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/dexter_mcp"]
