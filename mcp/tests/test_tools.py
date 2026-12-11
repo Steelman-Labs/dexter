@@ -17,14 +17,14 @@ from mcp.client.stdio import stdio_client
 from PIL import Image
 
 from dexter_client.config import Settings
-from dexter_client.player import Report
+from dexter_client.player import USER_STOP, Report, StatusRefused
 from dexter_client.session import KeyRefusedError
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
-from dexter_mcp.tools import TOOL_DEFINITIONS, PointerSpec, SessionTools, build_content
+from dexter_mcp.tools import TOOL_DEFINITIONS, PointerSpec, SessionTools, build_content, status_content
 from mcp import ClientSession, StdioServerParameters
 from vla_client.mac import resolve_key
 from vla_client.screen import CaptureRestart
-from vla_client.session import ActionFailed, EndRule, Phase, Refused, SessionState
+from vla_client.session import ActionFailed, EndRule, Phase, PointerHow, Refused, SessionState
 from vla_protocol import Rect
 
 SKILL = Path(__file__).parents[2] / "plugin" / "skills" / "plan-with-the-vla" / "SKILL.md"
@@ -58,10 +58,55 @@ def test_the_instructions_name_the_tool_surface():
     assert [tool.name for tool in TOOL_DEFINITIONS] == ["act", "close"]
 
 
+POINTER = {"id": "p", "tool": "pointer", "view": 7, "instruction": "Click Save"}
+
+
+@pytest.mark.parametrize("how", list(PointerHow))
+def test_pointer_outcome_survives_polls_and_no_second_action_runs(tools, backend, how):
+    tools.host.single_pointer = True
+    session = ready_session(tools, backend)
+    session.ends_with = how
+    with pytest.raises(StatusRefused, match="one pointer action"):
+        act(tools, actions=[POINTER, dict(POINTER, id="q")])
+    act(tools, actions=[POINTER])
+    player, _ = tools.host.player_for_act()
+    assert wait_until(lambda: player.take_report(with_frame=False).pointer_end is how)
+    for _ in range(2):
+        blocks = act(tools)
+        assert not images_of(blocks)
+        assert f"pointer {how.value};" in text_of(blocks)
+        if how not in (PointerHow.RELEASED, PointerHow.COMPLETE):
+            assert "effect is unknown" in text_of(blocks)
+        with pytest.raises(StatusRefused, match="No new action admitted"):
+            act(tools, actions=[dict(POINTER, id="q")])
+    call(tools, "close")
+    assert session.calls.count("pointer:Click Save") == 1
+
+
+@pytest.mark.parametrize("during_play", [False, True])
+def test_foreign_mouse_motion_stops_even_after_close(tools, backend, during_play):
+    tools.host.single_pointer = True
+    session = ready_session(tools, backend)
+    player, _ = tools.host.player_for_act()
+    if during_play:
+        session.block_play = True
+        act(tools, actions=[POINTER])
+        assert session.play_started.wait(2)
+    backend.watches[0].on_user_mouse(123.0)
+    assert text_of(status_content(player.take_report(with_frame=False))) == USER_STOP
+    with pytest.raises(StatusRefused, match="User took control"):
+        act(tools, actions=[POINTER])
+    assert text_of(call(tools, "close")) == USER_STOP
+    with pytest.raises(StatusRefused, match="User took control"):
+        act(tools)
+    assert len(backend.sessions) == 1
+    assert session.calls.count("pointer:Click Save") == int(during_play)
+
+
 def test_status_only_keeps_frames_titles_and_errors_local(tools, backend):
-    tools.status_only = True
+    tools.host.single_pointer = True
     blocks = act(tools, watch=999)
-    assert text_of(blocks) == "session opening; idle; verify the target state before further input"
+    assert text_of(blocks) == "session opening; wait with an empty act; do not send input"
     assert not images_of(blocks)
     session = backend.sessions[0]
     session.ready()
@@ -77,7 +122,7 @@ def test_status_only_keeps_frames_titles_and_errors_local(tools, backend):
 
 @pytest.mark.parametrize("spec", [{"tool": "pointer", "instruction": "Click Save"}, {"tool": "key", "keys": ["enter"]}])
 def test_status_only_rejects_untargeted_input_before_open(tools, backend, spec):
-    tools.status_only = True
+    tools.host.single_pointer = True
     with pytest.raises(Refused, match="explicit window id"):
         act(tools, actions=[{"id": "p", **spec}])
     assert not backend.sessions

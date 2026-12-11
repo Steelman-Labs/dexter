@@ -26,7 +26,7 @@ from dexter_client.config import (
     WATCHED_EVENTS,
 )
 from dexter_client.mouse import MacMouse, RawMouse
-from dexter_client.player import Player
+from dexter_client.player import USER_STOP, Player, StatusRefused
 from dexter_client.setup import ServerAddress
 from vla_client.mac import MacDesktop, SckFrameSource
 from vla_client.screen import WindowInfo
@@ -233,7 +233,11 @@ class SessionHost:
         lock: ScreenLock,
         check_permissions: Callable[[], None],
         key: KeyStatus,
+        *,
+        single_pointer: bool = False,
     ) -> None:
+        self.single_pointer = single_pointer
+        self.user_stopped = threading.Event()
         self.backend = backend
         self.lock = lock
         self.check_permissions = check_permissions
@@ -245,6 +249,8 @@ class SessionHost:
 
     def open(self) -> Player:
         with self.lifecycle:
+            if self.user_stopped.is_set():
+                raise StatusRefused(USER_STOP)
             self.key.require()
             if self.held():
                 raise Refused("a session is held; call close first")
@@ -257,21 +263,28 @@ class SessionHost:
                 self.backend,
                 lambda state: self.on_ended(session, watch, state),
                 self.backend.takeover_s,
+                single_pointer=self.single_pointer,
             )
             with self.guard:
                 self.live = Live(session, watch, player)
                 self.ended = None
+                if self.user_stopped.is_set():
+                    player.user_mouse(time.monotonic())
             return player
 
     def held(self) -> bool:
         with self.guard:
             return self.live is not None
 
-    def player_for_act(self) -> tuple[Player, bool]:
+    def player_for_act(self, *, allow_open: bool = True) -> tuple[Player, bool]:
         with self.lifecycle:
             with self.guard:
                 live, ended = self.live, self.ended
+                if self.user_stopped.is_set():
+                    raise StatusRefused(USER_STOP)
             if live is None:
+                if not allow_open:
+                    raise StatusRefused("Open with an empty act first; no action ran.")
                 return self.open(), True
             if ended is not None:
                 news = "".join(f"\nnews: {line}" for line in live.player.unshown_news())
@@ -300,9 +313,10 @@ class SessionHost:
 
     def user_mouse(self, at: float) -> None:
         with self.guard:
-            live = self.live
-        if live is not None:
-            live.player.user_mouse(at)
+            if self.single_pointer:
+                self.user_stopped.set()
+            if self.live is not None:
+                self.live.player.user_mouse(at)
 
     def on_ended(self, session: Session, watch: UserMouseWatch, state: SessionState) -> None:
         with self.guard:

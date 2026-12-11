@@ -15,7 +15,8 @@ from mcp.shared.context import RequestContext
 
 from dexter_client.config import LOG_RETENTION_S
 from dexter_client.permissions import MacPermissions, find_launcher_app
-from dexter_client.session import Backend, KeyStatus, ScreenLock, SessionHost
+from dexter_client.player import USER_STOP, StatusRefused
+from dexter_client.session import Backend, KeyStatus, ScreenBusy, ScreenLock, SessionHost
 from dexter_client.setup import LocalServer, SavedSetup, ServerAddress, Usage
 from dexter_mcp.config import (
     DISTRIBUTION,
@@ -135,8 +136,9 @@ class App:
             ScreenLock(self.app_support),
             self.permissions.require_trusted_here,
             key,
+            single_pointer=self.status_only,
         )
-        self.tools = SessionTools(self.host, backend, key, self.count_pointers, status_only=self.status_only)
+        self.tools = SessionTools(self.host, backend, key, self.count_pointers)
 
     def count_pointers(self, count: int) -> None:
         if count:
@@ -158,9 +160,29 @@ class App:
                 "Open with no actions. When ready, pass one pointer instruction with a numeric window id as view. "
                 "Returns text status only. If busy, wait with an empty act. Verify the effect in the target app."
             )})
+            return [act, close]
         return [act, close, SETUP_TOOL]
 
     async def call_tool(
+        self, name: str, arguments: dict, ask: Ask | None
+    ) -> list[types.ContentBlock] | types.CallToolResult:
+        if not self.status_only:
+            return await self.dispatch(name, arguments, ask)
+        if name not in SESSION_TOOL_NAMES or (self.tools is None and name != "close"):
+            raise StatusRefused("Configure Dexter outside this status-only connection before using the mouse.")
+        if name != "close" and self.host is not None and self.host.user_stopped.is_set():
+            raise StatusRefused(USER_STOP)
+        try:
+            return await self.dispatch(name, arguments, ask)
+        except StatusRefused:
+            raise
+        except ScreenBusy:
+            raise StatusRefused("Another VLA session holds the screen. No action was sent. Do not switch input tools; wait, then recheck focus.") from None
+        except Exception:
+            log.exception("Status-only tool failed")
+            raise StatusRefused("Dexter could not finish. Stop, close, and verify the target; do not retry an uncertain action.") from None
+
+    async def dispatch(
         self, name: str, arguments: dict, ask: Ask | None
     ) -> list[types.ContentBlock] | types.CallToolResult:
         if name == SETUP_TOOL.name:
@@ -286,7 +308,7 @@ def build_server(app: App) -> Server:
         version=importlib.metadata.version(DISTRIBUTION),
         instructions=(
             "Status-only session. Open with act({}) first. Wait for ready, then give one pointer instruction "
-            "with the intended window id as view. Verify from the target app, not the mouse release. "
+            "with the intended window id as view. Only one gesture per session. Verify from the target app, not the mouse release. "
             "Close before using native input. If focus changes, stop."
             if app.status_only else INSTRUCTIONS
         ),

@@ -110,6 +110,7 @@ class Built:
         hosted: HostedApi,
         address: ServerAddress | None = None,
         env_fixed=False,
+        status_only=False,
         waitlist: Waitlist | None = None,
         local: "FakeLocalServer | None" = None,
         runs_here=False,
@@ -131,6 +132,7 @@ class Built:
             make_local=None if local is None else local.made,
             local_start_s=LOCAL_START_S,
             runs_here=runs_here,
+            status_only=status_only,
         )
 
     def make_backend(self, address: ServerAddress, key) -> FakeBackend:
@@ -156,6 +158,32 @@ class Built:
                 return results
 
         return anyio.run(run)
+
+
+def test_status_only_mcp_keeps_takeover_after_close_and_redacts_backend_errors(tmp_path):
+    built = Built(tmp_path, Servers({}), HostedApi(), ServerAddress(DEFAULT_OWN_URL, None), status_only=True)
+    backend = built.backends[0]
+
+    async def run():
+        async with create_connected_server_and_client_session(build_server(built.app)) as client:
+            assert {t.name for t in (await client.list_tools()).tools} == {"act", "close"}
+            assert (await client.call_tool("setup", {})).isError
+            args = {"wait_s": 0}
+            assert not (await client.call_tool("act", args)).isError
+            session = backend.sessions[0]
+            def broken():
+                raise RuntimeError("secret test window title")
+            session.keepalive = broken
+            failure = await client.call_tool("act", args)
+            assert failure.isError
+            assert "secret test window title" not in text_of(failure.content)
+            backend.watches[0].on_user_mouse(123.0)
+            for name in ("act", "close", "act"):
+                reply = await client.call_tool(name, {} if name == "close" else args)
+                assert "User took control" in text_of(reply.content)
+                assert all(isinstance(block, types.TextContent) for block in reply.content)
+            assert len(backend.sessions) == 1
+    anyio.run(run)
 
 
 def server_file(tmp_path) -> dict:

@@ -46,7 +46,9 @@ Add `--env DEXTER_API_KEY=<key>` when a key is required.
 
 Set `DEXTER_STATUS_ONLY=1` in the MCP environment when another tool identifies targets and verifies the result. The MCP then returns session and queue status instead of screenshots, display details, and window lists. This setting changes MCP replies; it does not change where inference runs. Use the local MLX server to keep model input on the Mac.
 
-Open with `act({})`. When ready, send a `pointer` action with a window number as `view`. If busy, wait with an empty `act`; do not submit the action again. Check the target application's state independently, and call `close` before switching input tools. The default interactive mode is unchanged.
+Configure the server before opening this connection; status-only mode does not offer setup. Open with `act({})`. When ready, send one `pointer` with a window number as `view`. This session accepts no second gesture. Poll with an empty `act`. A release or completion still needs verification in the target application. A timeout, refusal, stop, or error does not prove that nothing changed. Close, verify, and never repeat an uncertain submission.
+
+While the session watches the mouse, the first watched event from another process stops input, including while idle. The takeover survives `close`: the same MCP connection cannot reopen the mouse. Stop all input until the user resumes work with a new connection. This is not a lock on other desktop tools and does not monitor the desktop after close. The default interactive mode keeps its batch and takeover behavior.
 
 ## Running the server
 
