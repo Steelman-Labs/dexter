@@ -14,7 +14,7 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.context import RequestContext
 
 from dexter_client.config import LOG_RETENTION_S
-from dexter_client.permissions import MacPermissions, find_launcher_app
+from dexter_client.permissions import Permissions, find_launcher_app
 from dexter_client.session import Backend, KeyStatus, ScreenLock, SessionHost
 from dexter_client.setup import LocalServer, SavedSetup, ServerAddress, Usage
 from dexter_mcp.config import (
@@ -104,7 +104,7 @@ class App:
         self.hosted = False
         self.logs = logs
         self.saved = saved
-        self.permissions = permissions or MacPermissions()
+        self.permissions = permissions or Permissions()
         self.guide = PermissionGuide(self.permissions, find_app or launcher_app)
         self.setup_note = setup_note
         self.probe = probe

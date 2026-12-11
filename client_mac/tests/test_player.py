@@ -1,7 +1,7 @@
 import io
 
 import pytest
-import Quartz
+Quartz = pytest.importorskip("Quartz")
 from fakes import DISPLAY, NOTES, FakeBackend, FakeSession, FakeUserMouse, jpeg_of
 from helpers import wait_until
 from PIL import Image

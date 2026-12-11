@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import time
 
 import anyio
@@ -491,6 +492,7 @@ def test_both_on_asks_nothing_and_opens(tmp_path):
     assert permissions.calls == ["probe"]
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="the macOS permission walk")
 def test_both_off_walks_through_screen_recording_then_accessibility_and_opens(tmp_path):
     permissions = FakeMacPermissions({SCREEN, ACCESS})
     user = PermissionUser(permissions, [(True, SCREEN), (True, ACCESS)])
@@ -512,6 +514,7 @@ def test_both_off_walks_through_screen_recording_then_accessibility_and_opens(tm
     assert "Quit & Reopen" not in user.messages[1]
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="the macOS permission walk")
 def test_no_fails_with_every_permission_still_to_switch_on(tmp_path):
     permissions = FakeMacPermissions({SCREEN, ACCESS})
     user = PermissionUser(permissions, [(False, None)])
@@ -520,6 +523,7 @@ def test_no_fails_with_every_permission_still_to_switch_on(tmp_path):
     assert text_of(result.content).startswith("Screen Recording and Accessibility are off for the app Terminal.")
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="the macOS permission walk")
 def test_a_client_without_forms_hears_every_missing_permission_at_once(tmp_path):
     permissions = FakeMacPermissions({SCREEN, ACCESS})
     result = open_with(tmp_path, permissions, None)

@@ -22,7 +22,10 @@ from dexter_client.session import KeyRefusedError
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
 from dexter_mcp.tools import TOOL_DEFINITIONS, PointerSpec, SessionTools, build_content
 from mcp import ClientSession, StdioServerParameters
-from vla_client.mac import resolve_key
+if sys.platform == "darwin":
+    from vla_client.mac import resolve_key
+else:
+    from vla_client.win import resolve_key
 from vla_client.screen import CaptureRestart
 from vla_client.session import ActionFailed, EndRule, Phase, Refused, SessionState
 from vla_protocol import Rect
@@ -292,6 +295,10 @@ def listening_address(scheme: str) -> tuple[socket.socket, str]:
 
 def start_without_initialize(env: dict[str, str], home) -> subprocess.CompletedProcess:
     full_env = {**env, "HOME": str(home), "PATH": os.environ["PATH"]}
+    if sys.platform == "win32":
+        full_env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        full_env["USERPROFILE"] = str(home)
+        full_env["LOCALAPPDATA"] = str(home)
     return subprocess.run(
         [sys.executable, "-m", "dexter_mcp"],
         env=full_env,

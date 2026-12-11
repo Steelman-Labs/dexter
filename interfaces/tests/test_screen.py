@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+pytest.importorskip("Quartz")
 from interfaces.tests.fake_capture_child import (
     FAILING_STARTS_VARIABLE,
     MODE_VARIABLE,

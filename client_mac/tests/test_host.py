@@ -5,6 +5,8 @@ import sys
 import textwrap
 
 import pytest
+
+pytest.importorskip("Quartz")
 from fakes import FakeBackend
 from helpers import wait_until
 from memory_keyring import memory_keyring

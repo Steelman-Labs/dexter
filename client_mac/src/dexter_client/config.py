@@ -1,6 +1,7 @@
+import os
+import sys
 from pathlib import Path
 
-import Quartz
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -10,12 +11,23 @@ APP_NAME = "Dexter"
 LOG_RETENTION_S = 7 * 24 * 3600
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
+IS_MACOS = sys.platform == "darwin"
+IS_WINDOWS = sys.platform == "win32"
+
+if IS_MACOS:
+    import Quartz
+
 
 def app_support_dir() -> Path:
+    if IS_WINDOWS:
+        root = Path(os.environ.get("LOCALAPPDATA") or Path.home())
+        return root / APP_NAME
     return Path.home() / "Library" / "Application Support" / APP_NAME
 
 
 def logs_dir() -> Path:
+    if IS_WINDOWS:
+        return app_support_dir() / "logs"
     return Path.home() / "Library" / "Logs" / APP_NAME
 
 
@@ -66,21 +78,26 @@ KEY_REFUSED_TEXT = (
     "If DEXTER_API_KEY is set in the environment of the dexter-mcp command, change it there instead and restart the MCP."
 )
 WATCHED_EVENTS = (
-    Quartz.kCGEventMouseMoved,
-    Quartz.kCGEventLeftMouseDown,
-    Quartz.kCGEventLeftMouseUp,
-    Quartz.kCGEventLeftMouseDragged,
-    Quartz.kCGEventRightMouseDown,
-    Quartz.kCGEventRightMouseUp,
-    Quartz.kCGEventRightMouseDragged,
-    Quartz.kCGEventOtherMouseDown,
-    Quartz.kCGEventOtherMouseUp,
-    Quartz.kCGEventOtherMouseDragged,
-    Quartz.kCGEventScrollWheel,
+    (
+        Quartz.kCGEventMouseMoved,
+        Quartz.kCGEventLeftMouseDown,
+        Quartz.kCGEventLeftMouseUp,
+        Quartz.kCGEventLeftMouseDragged,
+        Quartz.kCGEventRightMouseDown,
+        Quartz.kCGEventRightMouseUp,
+        Quartz.kCGEventRightMouseDragged,
+        Quartz.kCGEventOtherMouseDown,
+        Quartz.kCGEventOtherMouseUp,
+        Quartz.kCGEventOtherMouseDragged,
+        Quartz.kCGEventScrollWheel,
+    )
+    if IS_MACOS
+    else ()
 )
 TAP_DISABLED_EVENTS = (
-    Quartz.kCGEventTapDisabledByTimeout,
-    Quartz.kCGEventTapDisabledByUserInput,
+    (Quartz.kCGEventTapDisabledByTimeout, Quartz.kCGEventTapDisabledByUserInput)
+    if IS_MACOS
+    else ()
 )
 START_TIMEOUT_S = 5.0
 STOP_JOIN_S = 5.0

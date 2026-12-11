@@ -1,7 +1,7 @@
-import fcntl
 import importlib.metadata
 import logging
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Protocol
 
 import httpx
-import Quartz
 
 from dexter_client.config import (
     DISTRIBUTION,
@@ -25,10 +24,9 @@ from dexter_client.config import (
     TAP_DISABLED_EVENTS,
     WATCHED_EVENTS,
 )
-from dexter_client.mouse import MacMouse, RawMouse
+from dexter_client.mouse import RawMouse
 from dexter_client.player import Player
 from dexter_client.setup import ServerAddress
-from vla_client.mac import MacDesktop, SckFrameSource
 from vla_client.screen import WindowInfo
 from vla_client.session import (
     HostedApi,
@@ -39,6 +37,21 @@ from vla_client.session import (
     ThinSession,
 )
 from vla_protocol import Platform, Rect
+
+IS_MACOS = sys.platform == "darwin"
+IS_WINDOWS = sys.platform == "win32"
+
+if IS_WINDOWS:
+    import msvcrt
+
+    from dexter_client.mouse import WinMouse
+    from vla_client.win import WinDesktop, WinFrameSource, WinUserMouse
+else:
+    import fcntl
+    import Quartz
+
+    from dexter_client.mouse import MacMouse
+    from vla_client.mac import MacDesktop, SckFrameSource
 
 log = logging.getLogger(__name__)
 
@@ -64,7 +77,14 @@ class ScreenBusy(Exception):
 
 
 def read_holder(fd: int) -> Holder | None:
-    text = os.pread(fd, 256, 0).decode(errors="replace").strip()
+    try:
+        if IS_WINDOWS:
+            os.lseek(fd, 0, os.SEEK_SET)
+            text = os.read(fd, 256).decode(errors="replace").strip()
+        else:
+            text = os.pread(fd, 256, 0).decode(errors="replace").strip()
+    except OSError:
+        return None
     pid, _, started_at = text.partition(HOLDER_SEPARATOR)
     if not pid.isdigit() or not started_at:
         return None
@@ -84,8 +104,12 @@ class ScreenLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            if IS_WINDOWS:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
             holder = read_holder(fd)
             os.close(fd)
             raise ScreenBusy(holder) from None
@@ -97,15 +121,30 @@ class ScreenLock:
 
     def write_holder(self, fd: int) -> None:
         started_at = datetime.now(UTC).isoformat(timespec="seconds")
-        os.ftruncate(fd, 0)
-        os.pwrite(fd, f"{os.getpid()}{HOLDER_SEPARATOR}{started_at}".encode(), 0)
+        text = f"{os.getpid()}{HOLDER_SEPARATOR}{started_at}".encode()
+        if IS_WINDOWS:
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.ftruncate(fd, 0)
+            os.write(fd, text)
+        else:
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, text, 0)
 
     def release(self) -> None:
         with self.guard:
             fd, self.fd = self.fd, None
-        if fd is not None:
+        if fd is None:
+            return
+        if IS_WINDOWS:
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.ftruncate(fd, 0)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        else:
             os.ftruncate(fd, 0)
-            os.close(fd)
+        os.close(fd)
 
 
 class KeyRefusedError(Exception):
@@ -362,8 +401,14 @@ class LiveBackend:
     def __init__(self, address: ServerAddress, key: KeyStatus, takeover_s: float) -> None:
         self.address = address
         self.api = KeyWatchingApi(address.url, address.key, key) if address.hosted else None
-        self.desktop = MacDesktop()
-        self.mouse = MacMouse()
+        if IS_MACOS:
+            self.desktop = MacDesktop()
+            self.mouse = MacMouse()
+            self.platform = Platform.MACOS
+        else:
+            self.desktop = WinDesktop()
+            self.mouse = WinMouse()
+            self.platform = Platform.WINDOWS
         self.key = key
         self.takeover_s = takeover_s
 
@@ -373,16 +418,17 @@ class LiveBackend:
     def windows(self) -> tuple[WindowInfo, ...]:
         return self.desktop.list_windows()
 
-    def watch_user_mouse(self, on_user_mouse: UserMouseHandler) -> MacUserMouse:
-        watch = MacUserMouse(on_user_mouse)
+    def watch_user_mouse(self, on_user_mouse: UserMouseHandler) -> UserMouseWatch:
+        watch = MacUserMouse(on_user_mouse) if IS_MACOS else WinUserMouse(on_user_mouse)
         watch.start()
         return watch
 
     def new_session(self) -> Session:
+        frames = SckFrameSource() if IS_MACOS else WinFrameSource()
         return ThinSession(
             self.address.endpoint(self.api),
             self.desktop,
-            SckFrameSource(),
-            Platform.MACOS,
+            frames,
+            self.platform,
             importlib.metadata.version(DISTRIBUTION),
         )
