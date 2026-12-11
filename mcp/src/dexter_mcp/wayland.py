@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import atexit
 import logging
-import os
-import shlex
-import shutil
 import sys
 import threading
 from collections.abc import Callable
 from contextlib import ExitStack
-from typing import Protocol
+from types import SimpleNamespace
+from typing import NamedTuple, Protocol
 
 import anyio
 from mcp.server.lowlevel import Server
@@ -21,16 +19,12 @@ from dexter_base.mouse import RawMouse
 from dexter_base.player import Player
 from dexter_mcp.tools import SESSION_TOOL_NAMES, TOOL_DEFINITIONS, Backend, SessionHost, SessionTools
 from dexter_wayland import __version__
-from dexter_wayland.desktop import capture_command, display_rects, input_kind
-from dexter_wayland.session import NoopMouseWatch, open_and_wait, server_key, server_url
 from dexter_wayland.session import WaylandBackend as ClientBackend
+from dexter_wayland.session import open_and_wait, server_key, server_url
 from mcp import types
 from vla_client.session import Refused, Session, SessionState
 
 log = logging.getLogger(__name__)
-UINPUT_HINT = (
-    "enable /dev/uinput and grant this login access through the input group or a udev rule, then log in again"
-)
 LINUX_TOOL_DEFINITIONS = tuple(
     tool.model_copy(
         update={
@@ -50,47 +44,15 @@ class LinuxBackend(Backend, Protocol):
 
     def new_session(self) -> Session: ...
 
-    def watch_user_mouse(self, on_user_mouse: Callable[[float], None]) -> NoopMouseWatch: ...
+    def watch_user_mouse(self, on_user_mouse: Callable[[float], None]) -> object: ...
 
     def release_all(self) -> None: ...
 
 
-def validate_capture_command(command: str) -> None:
-    if "{path}" not in command:
-        raise ValueError("DEXTER_CAPTURE_COMMAND must include {path}, where the command writes its PNG")
-    try:
-        args = shlex.split(command)
-    except ValueError as error:
-        raise ValueError(f"DEXTER_CAPTURE_COMMAND is invalid: {error}") from error
-    if not args:
-        raise ValueError("DEXTER_CAPTURE_COMMAND is empty")
-    executable = args[0]
-    if shutil.which(executable) is None:
-        raise ValueError(f"capture command {executable!r} was not found in PATH")
-
-
-def validate_environment() -> None:
-    server_url()
-    server_key()
-    display_rects()
-    validate_capture_command(capture_command())
-    selected = input_kind()
-    if selected == "uinput" and not os.access("/dev/uinput", os.W_OK):
-        raise RuntimeError(f"/dev/uinput is missing or not writable; {UINPUT_HINT}")
-    if selected == "ydotool" and shutil.which("ydotool") is None:
-        raise RuntimeError("DEXTER_LINUX_INPUT=ydotool but ydotool is not installed or missing from PATH")
-
-
-class LinuxKeyStatus:
-    def require(self) -> None:
-        return None
-
-
-class LiveSession:
-    def __init__(self, session: Session, watch: NoopMouseWatch, player: Player) -> None:
-        self.session = session
-        self.watch = watch
-        self.player = player
+class LiveSession(NamedTuple):
+    session: Session
+    watch: object
+    player: Player
 
 
 class WaylandSessionHost:
@@ -98,7 +60,7 @@ class WaylandSessionHost:
         self.backend = backend
         self.wait_ready = wait_ready
         self.lifecycle = threading.RLock()
-        self.guard = threading.Lock()
+        self.guard = threading.RLock()
         self.live: LiveSession | None = None
         self.ended: SessionState | None = None
 
@@ -121,9 +83,9 @@ class WaylandSessionHost:
             if self.held():
                 raise Refused("a session is held; call close first")
             session: Session | None = None
-            watch: NoopMouseWatch | None = None
+            watch: object | None = None
             try:
-                watch = self.backend.watch_user_mouse(self.user_mouse)
+                watch = self.backend.watch_user_mouse(lambda _at: None)
                 session = self.backend.new_session()
                 self.wait_ready(session)
                 with self.guard:
@@ -141,7 +103,7 @@ class WaylandSessionHost:
                 raise
             return player
 
-    def free(self, session: Session | None, watch: NoopMouseWatch | None, *, release: bool = True) -> None:
+    def free(self, session: Session | None, watch: object | None, *, release: bool = True) -> None:
         with ExitStack() as frees:
             if release:
                 frees.callback(self.backend.release_all)
@@ -150,13 +112,7 @@ class WaylandSessionHost:
             if watch is not None:
                 frees.callback(watch.stop)
 
-    def user_mouse(self, at: float) -> None:
-        with self.guard:
-            live = self.live
-        if live is not None:
-            live.player.user_mouse(at)
-
-    def on_ended(self, session: Session, watch: NoopMouseWatch, state: SessionState) -> None:
+    def on_ended(self, session: Session, watch: object, state: SessionState) -> None:
         with self.guard:
             self.ended = state
         log.info("The session ended: %s", state.shown())
@@ -182,25 +138,23 @@ class WaylandSessionHost:
             if live is None:
                 return None
             live.player.request_stop()
-            try:
+            with ExitStack() as teardown:
+                teardown.callback(self._clear_live)
+                teardown.callback(self.backend.release_all)
+                teardown.callback(live.player.shutdown)
                 self.free(live.session, live.watch, release=False)
-            finally:
-                try:
-                    live.player.shutdown()
-                finally:
-                    try:
-                        self.backend.release_all()
-                    finally:
-                        with self.guard:
-                            self.live = None
-                            self.ended = None
             return live.player.played_pointer_count()
+
+    def _clear_live(self) -> None:
+        with self.guard:
+            self.live = None
+            self.ended = None
 
 
 class WaylandApp:
     def __init__(self, backend: LinuxBackend | None = None) -> None:
         self.backend = ClientBackend() if backend is None else backend
-        self.key = LinuxKeyStatus()
+        self.key = SimpleNamespace(require=lambda: None)
         self.host: SessionHost = WaylandSessionHost(self.backend)
         self.tools = SessionTools(self.host, self.backend, self.key, lambda _count: None)
 
@@ -235,9 +189,10 @@ async def serve(server: Server) -> None:
 def main() -> None:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     try:
-        validate_environment()
+        server_url()
+        server_key()
         app = WaylandApp()
-    except (RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         raise SystemExit(str(error)) from error
     atexit.register(app.close)
     anyio.run(serve, build_server(app))
