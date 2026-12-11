@@ -1,13 +1,13 @@
 import base64
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 
 import anyio
 from pydantic import BaseModel, Field
 
-from dexter_client.config import MAX_CLICK_COUNT, MAX_WAIT_S
-from dexter_client.player import (
+from dexter_base.config import MAX_CLICK_COUNT, MAX_WAIT_S
+from dexter_base.player import (
     Action,
     Change,
     Click,
@@ -24,7 +24,6 @@ from dexter_client.player import (
     Wait,
     require_wait,
 )
-from dexter_client.session import Backend, KeyStatus, SessionHost
 from dexter_mcp.config import (
     DEFAULT_WAIT_S,
     ID_PATTERN,
@@ -37,10 +36,32 @@ from dexter_mcp.config import (
 )
 from mcp import types
 from vla_client.screen import WindowInfo
-from vla_client.session import LIVE_PHASES, EndRule, Refused, View
+from vla_client.session import LIVE_PHASES, EndRule, Refused, SessionState, View
 from vla_protocol import Rect
 
 log = logging.getLogger(__name__)
+
+
+class KeyStatus(Protocol):
+    def require(self) -> None: ...
+
+
+class Backend(Protocol):
+    def displays(self) -> tuple[Rect, ...]: ...
+
+    def windows(self) -> tuple[WindowInfo, ...]: ...
+
+
+class SessionHost(Protocol):
+    def held(self) -> bool: ...
+
+    def player_for_act(self) -> tuple[Player, bool]: ...
+
+    def keepalive(self) -> None: ...
+
+    def ended_state(self) -> SessionState | None: ...
+
+    def close(self) -> int | None: ...
 
 
 class Area(BaseModel):
