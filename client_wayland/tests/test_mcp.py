@@ -6,7 +6,7 @@ from PIL import Image
 
 from dexter_mcp import wayland
 from dexter_mcp.tools import TOOL_DEFINITIONS
-from dexter_mcp.wayland import WaylandApp
+from dexter_mcp.wayland import LINUX_TOOL_DEFINITIONS, WaylandApp, WaylandSessionHost
 from mcp import types
 from vla_client.screen import ScreenPoint, WindowInfo
 from vla_client.session import EndRule, Phase, PointerEnd, PointerHow, SessionState
@@ -105,6 +105,7 @@ def test_wayland_reuses_the_existing_mcp_tool_schema():
     assert [tool.name for tool in TOOL_DEFINITIONS] == ["act", "close"]
     assert all(isinstance(tool, types.Tool) for tool in TOOL_DEFINITIONS)
     assert "actions" in TOOL_DEFINITIONS[0].inputSchema["properties"]
+    assert "physical mouse takeover" in LINUX_TOOL_DEFINITIONS[0].description
 
 
 @pytest.mark.asyncio
@@ -127,6 +128,30 @@ async def test_act_opens_fake_session_then_routes_shared_player_actions():
     app.close()
     assert backend.sessions[0].closed
     assert backend.release_calls == 1
+
+
+def test_session_end_during_player_startup_is_not_cleared(monkeypatch):
+    backend = FakeBackend()
+    host = WaylandSessionHost(backend, wait_ready=lambda _session: None)
+    ended = SessionState(Phase.CLOSED)
+    callback_finished = threading.Event()
+
+    def start_player(_session, _mouse, _screen, on_ended, _takeover_s):
+        def end_session():
+            on_ended(ended)
+            callback_finished.set()
+
+        thread = threading.Thread(target=end_session)
+        thread.start()
+        thread.join(timeout=0.02)
+        return object()
+
+    monkeypatch.setattr(wayland, "Player", start_player)
+
+    host.open()
+
+    assert callback_finished.wait(timeout=1)
+    assert host.ended_state() == ended
 
 
 def test_startup_reports_when_capture_command_is_missing(monkeypatch):
