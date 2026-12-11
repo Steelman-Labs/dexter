@@ -307,7 +307,7 @@ source = { editable = "client_wayland" }
 dependencies = [
     { name = "dexter-client-base" },
     { name = "dexter-interfaces" },
-    { name = "evdev" },
+    { name = "evdev", marker = "sys_platform == 'linux'" },
     { name = "pillow" },
     { name = "pynput" },
 ]
@@ -316,7 +316,7 @@ dependencies = [
 requires-dist = [
     { name = "dexter-client-base", editable = "client_base" },
     { name = "dexter-interfaces", editable = "interfaces" },
-    { name = "evdev", specifier = ">=1.7" },
+    { name = "evdev", marker = "sys_platform == 'linux'", specifier = ">=1.7" },
     { name = "pillow", specifier = ">=10" },
     { name = "pynput", specifier = ">=1.7" },
 ]
@@ -368,6 +368,7 @@ version = "0.1.0"
 source = { editable = "mcp" }
 dependencies = [
     { name = "dexter-client", marker = "sys_platform == 'darwin'" },
+    { name = "dexter-client-base" },
     { name = "dexter-client-wayland", marker = "sys_platform == 'linux'" },
     { name = "mcp" },
 ]
@@ -375,6 +376,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "dexter-client", marker = "sys_platform == 'darwin'", editable = "client_mac" },
+    { name = "dexter-client-base", editable = "client_base" },
     { name = "dexter-client-wayland", marker = "sys_platform == 'linux'", editable = "client_wayland" },
     { name = "mcp", specifier = ">=1.26,<2" },
 ]
