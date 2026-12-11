@@ -87,7 +87,7 @@ Add the Linux MCP to your client configuration. Pass a writable data folder and 
 }
 ```
 
-The server URL defaults to `ws://127.0.0.1:8765/ws`. Linux setup reads the server URL and optional key from the MCP environment; it does not use setup forms, the macOS Keychain, the hosted API or the waitlist. On Wayland, input uses one persistent evdev UInput device (ASCII typing only), and the x86_64 launcher checks screenshot capture (`spectacle` on Wayland or ImageMagick `import` on X11) and `/dev/uinput` access before starting.
+The plugin's registered `dexter` MCP uses the macOS-only launcher, so on Linux add the config above and leave that registration disabled. The server URL defaults to `ws://127.0.0.1:8765/ws`. Linux setup reads the server URL and optional key from the MCP environment; it does not use setup forms, the macOS Keychain, the hosted API or the waitlist. On Wayland, input uses one persistent evdev UInput device (ASCII typing only), and the x86_64 launcher checks screenshot capture (`spectacle` on Wayland or ImageMagick `import` on X11) and `/dev/uinput` access before starting. Where no evdev wheel is available, its C extension needs a compiler and Python headers.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

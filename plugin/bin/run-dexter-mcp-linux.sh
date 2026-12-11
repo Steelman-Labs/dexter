@@ -12,6 +12,8 @@ fail() {
 
 [ $# -eq 2 ] || fail "usage: run-dexter-mcp-linux.sh <plugin data folder> <plugin folder>"
 [ -n "$1" ] || fail "the plugin data folder is empty"
+[ -n "$2" ] || fail "the plugin folder is empty"
+[ -d "$2" ] || fail "the plugin folder does not exist: $2"
 data_dir=$1
 mkdir -p "$data_dir"
 
