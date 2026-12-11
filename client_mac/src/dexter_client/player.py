@@ -31,6 +31,7 @@ from vla_client.session import (
     EndRule,
     Phase,
     PointerEnd,
+    PointerHow,
     Refused,
     Session,
     SessionState,
@@ -345,6 +346,14 @@ class Report:
     frame: bytes | None
     frame_error: str | None = None
     frame_place: FramePlace | None = None
+    pointer_end: PointerHow | None = None
+
+
+class StatusRefused(Refused):
+    """Fixed, planner-safe refusal. Never construct from backend or user text."""
+
+
+USER_STOP = "User took control. Stop all input. Do not retry or switch tools. Wait for the user to start a new connection."
 
 
 EndedHandler = Callable[[SessionState], None]
@@ -359,6 +368,8 @@ class Player:
         screen: Screen,
         on_ended: EndedHandler,
         takeover_s: float,
+        *,
+        single_pointer: bool = False,
     ) -> None:
         self.session = session
         self.mouse = mouse
@@ -373,6 +384,8 @@ class Player:
         self.report_lock = threading.Lock()
         self.queue: list[Step] = []
         self.ended: list[Step] = []
+        self.single_pointer = single_pointer
+        self.pointer_end: PointerHow | None = None
         self.pointers_played = 0
         self.news: list[str] = []
         self.playing: Step | None = None
@@ -388,13 +401,26 @@ class Player:
 
     def steer(self, change: Change, *, stop: bool = False) -> None:
         with self.cond:
+            if self.took_control:
+                if self.single_pointer:
+                    raise StatusRefused(USER_STOP)
+                raise Refused(TOOK_CONTROL.shown())
+            if self.single_pointer and change:
+                if (stop or change.remove or len(change.set) != 1 or not isinstance(change.set[0].action, Pointer)
+                    or not isinstance(change.set[0].action.view, int)):
+                    raise StatusRefused("Send one pointer action with an explicit window id. No action admitted.")
+                if (self.quit or self.session.state().phase is not Phase.READY or self.queue or self.playing
+                    or self.ended or self.pointer_end is not None):
+                    raise StatusRefused("No new action admitted. Check session status and verify the previous outcome; do not retry.")
             if stop:
+                if self.single_pointer and not self.ended and not self.playing:
+                    self.pointer_end = PointerHow.STOPPED
                 self.queue.clear()
                 self.stopped.set()
             batch = Batch(tuple(self.queue), self.playing, tuple(self.ended))
             self.queue[:], refused = merge(batch, change)
             self.news += [f"refused: {line}" for line in refused]
-            if stop or change:
+            if (stop or change) and not self.single_pointer:
                 self.held = None
             self.cond.notify_all()
 
@@ -414,23 +440,24 @@ class Player:
                 self.cond.wait(min(left, PLAYER_POLL_S))
                 self.observe_state()
 
-    def take_report(self, watch: View | None = None) -> Report:
+    def take_report(self, watch: View | None = None, *, with_frame: bool = True) -> Report:
         with self.report_lock:
             with self.cond:
                 self.observe_state()
-                news, state = tuple(self.news), self.seen
+                news, state = tuple(self.news), TOOK_CONTROL if self.took_control else self.seen
+                pointer_end = self.pointer_end
                 playing, playing_s = self.playing_now()
                 queue = tuple(step.shown() for step in self.queue)
                 held = self.held
             live = state.phase in LIVE_PHASES
-            shown, frame_error = self.frame(watch) if live else (None, None)
+            shown, frame_error = self.frame(watch) if live and with_frame else (None, None)
             with self.cond:
                 del self.news[: len(news)]
                 if shown is not None:
                     self.place = shown[1]
             if shown is None:
-                return Report(state, news, playing, playing_s, queue, held, None, frame_error)
-            return Report(state, news, playing, playing_s, queue, held, shown[0].jpeg, frame_error, shown[1])
+                return Report(state, news, playing, playing_s, queue, held, None, frame_error, pointer_end=pointer_end)
+            return Report(state, news, playing, playing_s, queue, held, shown[0].jpeg, frame_error, shown[1], pointer_end)
 
     def frame(self, view: View | None) -> tuple[tuple[Shown, FramePlace] | None, str | None]:
         try:
@@ -462,13 +489,13 @@ class Player:
         with self.cond:
             if self.took_control:
                 return
-            if not self.batch_active():
+            if not self.single_pointer and not self.batch_active():
                 self.streak_start = None
                 return
             if self.streak_start is None or at - self.last_user_mouse > HAND_STOPPED_GAP_S:
                 self.streak_start = at
             self.last_user_mouse = at
-            if at - self.streak_start >= self.takeover_s:
+            if self.single_pointer or at - self.streak_start >= self.takeover_s:
                 self.took_control = True
                 self.queue.clear()
                 self.stopped.set()
@@ -542,7 +569,7 @@ class Player:
                 if self.seen.phase in ENDED_PHASES and not self.ended_sent:
                     self.ended_sent = True
                     return self.seen
-                if self.queue and self.held is None and self.seen.phase is Phase.READY:
+                if not self.took_control and self.queue and self.held is None and self.seen.phase is Phase.READY:
                     return self.begin(self.queue.pop(0))
                 self.cond.wait(PLAYER_POLL_S)
         return None
@@ -555,33 +582,34 @@ class Player:
         return step
 
     def play(self, step: Step) -> None:
+        end = None
         try:
             self.session.keepalive()
-            result = self.run_action(step.action)
+            if isinstance(step.action, Pointer):
+                end = step.action.play(self.session, self.stopped)
+                result = pointer_line(end)
+            else:
+                result = step.action.run(self.session, self.mouse, self.stopped)
         except Refused as error:
             self.finish(step, f"refused: {error}", failed=True)
         except Exception as error:  # noqa: BLE001
             self.finish(step, f"failed: {error}", failed=True)
         else:
-            self.finish(step, result, failed=False)
+            self.finish(step, result, failed=False, pointer_end=end.how if end else None)
 
-    def run_action(self, action: Action) -> str:
-        if not isinstance(action, Pointer):
-            return action.run(self.session, self.mouse, self.stopped)
-        end = action.play(self.session, self.stopped)
-        return pointer_line(end)
-
-    def finish(self, step: Step, result: str, *, failed: bool) -> None:
+    def finish(self, step: Step, result: str, *, failed: bool, pointer_end: PointerHow | None = None) -> None:
         log.info("step %s ends: %s", step.id, result)
         with self.cond:
             self.playing = None
+            self.pointer_end = pointer_end
             self.ended.append(step)
             if isinstance(step.action, Pointer) and not failed:
                 self.pointers_played += 1
-            if failed and self.stopped.is_set():
+            if failed and self.stopped.is_set() and not self.single_pointer:
                 result = f"stopped, {result}"
             elif failed:
-                self.queue.insert(0, step)
+                if not self.single_pointer:
+                    self.queue.insert(0, step)
                 self.held = f"{step.id} {result}"
                 result += f"; the batch is held at {step.id}"
             self.news.append(f"{step.shown()}: {result}")

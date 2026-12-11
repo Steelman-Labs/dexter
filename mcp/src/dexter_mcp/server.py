@@ -15,7 +15,8 @@ from mcp.shared.context import RequestContext
 
 from dexter_client.config import LOG_RETENTION_S
 from dexter_client.permissions import MacPermissions, find_launcher_app
-from dexter_client.session import Backend, KeyStatus, ScreenLock, SessionHost
+from dexter_client.player import USER_STOP, StatusRefused
+from dexter_client.session import Backend, KeyStatus, ScreenBusy, ScreenLock, SessionHost
 from dexter_client.setup import LocalServer, SavedSetup, ServerAddress, Usage
 from dexter_mcp.config import (
     DISTRIBUTION,
@@ -94,10 +95,12 @@ class App:
         check_key: CheckHostedKey = check_hosted_key,
         join: JoinWaitlist = join_waitlist,
         *,
+        status_only: bool = False,
         make_local: LocalServerFactory | None = None,
         local_start_s: float = 0.0,
         runs_here: bool = False,
     ) -> None:
+        self.status_only = status_only
         self.make_backend = make_backend
         self.app_support = app_support
         self.usage = Usage(app_support)
@@ -133,6 +136,7 @@ class App:
             ScreenLock(self.app_support),
             self.permissions.require_trusted_here,
             key,
+            single_pointer=self.status_only,
         )
         self.tools = SessionTools(self.host, backend, key, self.count_pointers)
 
@@ -150,9 +154,35 @@ class App:
             self.local = None
 
     def tool_list(self) -> list[types.Tool]:
-        return [*TOOL_DEFINITIONS, SETUP_TOOL]
+        act, close = TOOL_DEFINITIONS
+        if self.status_only:
+            act = act.model_copy(update={"description": (
+                "Open with no actions. When ready, pass one pointer instruction with a numeric window id as view. "
+                "Returns text status only. If busy, wait with an empty act. Verify the effect in the target app."
+            )})
+            return [act, close]
+        return [act, close, SETUP_TOOL]
 
     async def call_tool(
+        self, name: str, arguments: dict, ask: Ask | None
+    ) -> list[types.ContentBlock] | types.CallToolResult:
+        if not self.status_only:
+            return await self.dispatch(name, arguments, ask)
+        if name not in SESSION_TOOL_NAMES or (self.tools is None and name != "close"):
+            raise StatusRefused("Configure Dexter outside this status-only connection before using the mouse.")
+        if name != "close" and self.host is not None and self.host.user_stopped.is_set():
+            raise StatusRefused(USER_STOP)
+        try:
+            return await self.dispatch(name, arguments, ask)
+        except StatusRefused:
+            raise
+        except ScreenBusy:
+            raise StatusRefused("Another VLA session holds the screen. No action was sent. Do not switch input tools; wait, then recheck focus.") from None
+        except Exception:
+            log.exception("Status-only tool failed")
+            raise StatusRefused("Dexter could not finish. Stop, close, and verify the target; do not retry an uncertain action.") from None
+
+    async def dispatch(
         self, name: str, arguments: dict, ask: Ask | None
     ) -> list[types.ContentBlock] | types.CallToolResult:
         if name == SETUP_TOOL.name:
@@ -173,7 +203,7 @@ class App:
                 await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
         deliberate_close = name == "close" and self.tools.host.held() and self.tools.host.ended_state() is None
         result = await self.tools.call(name, arguments)
-        if deliberate_close and ask is not None:
+        if deliberate_close and ask is not None and not self.status_only:
             result = [*result, *await self.offer_waitlist(ask)]
         return result if done is None else [text_block(done), *result]
 
@@ -276,7 +306,12 @@ def build_server(app: App) -> Server:
     server = Server(
         SERVER_NAME,
         version=importlib.metadata.version(DISTRIBUTION),
-        instructions=INSTRUCTIONS,
+        instructions=(
+            "Status-only session. Open with act({}) first. Wait for ready, then give one pointer instruction "
+            "with the intended window id as view. Only one gesture per session. Verify from the target app, not the mouse release. "
+            "Close before using native input. If focus changes, stop."
+            if app.status_only else INSTRUCTIONS
+        ),
         lifespan=lambda _server: app_lifespan(app),
     )
 

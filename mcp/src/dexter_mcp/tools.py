@@ -6,8 +6,9 @@ from typing import Annotated, Literal
 import anyio
 from pydantic import BaseModel, Field
 
-from dexter_client.config import MAX_CLICK_COUNT, MAX_WAIT_S
+from dexter_client.config import MAX_CLICK_COUNT, MAX_WAIT_S, TOOK_CONTROL
 from dexter_client.player import (
+    USER_STOP,
     Action,
     Change,
     Click,
@@ -19,6 +20,7 @@ from dexter_client.player import (
     Pointer,
     Report,
     Scroll,
+    StatusRefused,
     Step,
     Type,
     Wait,
@@ -37,7 +39,7 @@ from dexter_mcp.config import (
 )
 from mcp import types
 from vla_client.screen import WindowInfo
-from vla_client.session import LIVE_PHASES, EndRule, Refused, View
+from vla_client.session import LIVE_PHASES, EndRule, Phase, PointerHow, Refused, View
 from vla_protocol import Rect
 
 log = logging.getLogger(__name__)
@@ -233,9 +235,31 @@ def build_content(report: Report, extra: str | None = None) -> list[types.Conten
     return blocks
 
 
-async def await_report(player: Player, wait_s: float, watch: View | None) -> Report:
+def status_content(report: Report) -> list[types.ContentBlock]:
+    # Free-form news and error details can contain titles of unrelated windows.
+    state = report.state.phase.value
+    if report.state == TOOK_CONTROL:
+        return [text_block(USER_STOP)]
+    if report.state.phase not in LIVE_PHASES:
+        return [text_block(f"session {state}; stop and check focus. No further input.")]
+    if report.pointer_end is not None:
+        outcome = report.pointer_end.value
+        if report.pointer_end in (PointerHow.RELEASED, PointerHow.COMPLETE):
+            work = f"pointer {outcome}; verify the actual target state, then close"
+        else:
+            work = f"pointer {outcome}; stop. The effect is unknown. Close and verify; do not retry"
+    elif report.held:
+        work = "pointer failed; stop. The effect is unknown. Close and verify; do not retry"
+    elif report.playing or report.queue:
+        work = "busy; wait with an empty act, do not repeat the action"
+    else:
+        work = "ready for one gesture" if report.state.phase is Phase.READY else "wait with an empty act; do not send input"
+    return [text_block(f"session {state}; {work}")]
+
+
+async def await_report(player: Player, wait_s: float, watch: View | None, *, with_frame: bool = True) -> Report:
     await anyio.to_thread.run_sync(player.wait_news, wait_s, abandon_on_cancel=True)
-    return await anyio.to_thread.run_sync(player.take_report, watch)
+    return await anyio.to_thread.run_sync(lambda: player.take_report(watch, with_frame=with_frame))
 
 
 def tool_definition(name: str, description: str, args: type[BaseModel], *, read_only: bool) -> types.Tool:
@@ -277,8 +301,14 @@ class SessionTools:
         self.on_closed = on_closed
         self.handlers: dict[str, Handler] = {"act": self.act, "close": self.close_session}
 
+    @property
+    def status_only(self) -> bool:
+        return self.host.single_pointer
+
     async def call(self, name: str, arguments: dict) -> list[types.ContentBlock]:
         if name != "close":
+            if self.host.user_stopped.is_set():
+                raise StatusRefused(USER_STOP)
             self.key.require()
             await anyio.to_thread.run_sync(self.host.keepalive)
         return await self.handlers[name](arguments)
@@ -289,14 +319,25 @@ class SessionTools:
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
         require_wait(args.wait_s)
-        if not self.host.held() and args.actions:
+        if self.status_only and any(not isinstance(a, PointerSpec) or not isinstance(a.view, int) for a in args.actions):
+            raise StatusRefused("Status-only sessions accept pointer actions with an explicit window id as view.")
+        if not self.status_only and not self.host.held() and args.actions:
             raise Refused(OPENING_TAKES_NO_ACTIONS)
-        player, opened = await anyio.to_thread.run_sync(self.host.player_for_act)
+        try:
+            player, opened = await anyio.to_thread.run_sync(lambda: self.host.player_for_act(allow_open=not args.actions))
+        except StatusRefused:
+            raise
+        except Refused:
+            if not self.status_only:
+                raise
+            raise StatusRefused("Could not open or continue. Stop, close, and check the target and focus.") from None
         place = player.last_place()
         change = Change(tuple(spec.step(place) for spec in args.actions), tuple(args.remove))
         if change or args.stop:
             player.steer(change, stop=args.stop)
-        report = await await_report(player, args.wait_s, as_view(args.watch))
+        report = await await_report(player, args.wait_s, as_view(args.watch), with_frame=not self.status_only)
+        if self.status_only:
+            return [text_block(USER_STOP)] if self.host.user_stopped.is_set() else status_content(report)
         if not opened:
             return build_content(report)
         displays = await anyio.to_thread.run_sync(self.backend.displays)
@@ -307,8 +348,11 @@ class SessionTools:
         NoArgs.model_validate(arguments)
         ended = self.host.ended_state()
         played = await anyio.to_thread.run_sync(self.host.close)
+        if played is not None:
+            await anyio.to_thread.run_sync(self.on_closed, played)
+        if self.host.user_stopped.is_set():
+            return [text_block(USER_STOP)]
         if played is None:
             return [text_block("no session was open")]
-        await anyio.to_thread.run_sync(self.on_closed, played)
-        suffix = "" if ended is None else f" ({ended.shown()})"
+        suffix = "" if ended is None or self.status_only else f" ({ended.shown()})"
         return [text_block(f"session closed{suffix}")]
