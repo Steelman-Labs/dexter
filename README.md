@@ -12,7 +12,7 @@ Read the release post for details: [Dexter-1 0.8B](https://steelmanlabs.com/blog
 
 Tell your agent:
 ```
-Please install SteelmanLabs/Dexter-1, I want to try it
+Please install Steelman-Labs/dexter, I want to try it
 ```
 
 ## Installing the MCP and client
