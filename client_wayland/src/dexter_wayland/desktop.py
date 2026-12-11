@@ -100,6 +100,52 @@ YDO_KEYCODES.update(
         )
     )
 )
+YDO_CHARCODES = {char: (code,) for char, code in YDO_KEYCODES.items() if len(char) == 1}
+YDO_CHARCODES.update(
+    {
+        " ": (YDO_KEYCODES["space"],),
+        "\n": (YDO_KEYCODES["enter"],),
+        "\r": (YDO_KEYCODES["enter"],),
+        "\t": (YDO_KEYCODES["tab"],),
+        "\b": (YDO_KEYCODES["backspace"],),
+        "'": (YDO_KEYCODES["apostrophe"],),
+        ",": (YDO_KEYCODES["comma"],),
+        "-": (YDO_KEYCODES["minus"],),
+        ".": (YDO_KEYCODES["dot"],),
+        "/": (YDO_KEYCODES["slash"],),
+        ";": (YDO_KEYCODES["semicolon"],),
+        "=": (YDO_KEYCODES["equal"],),
+        "[": (YDO_KEYCODES["leftbracket"],),
+        "]": (YDO_KEYCODES["rightbracket"],),
+        "\\": (YDO_KEYCODES["backslash"],),
+        "`": (YDO_KEYCODES["grave"],),
+    }
+)
+YDO_CHARCODES.update({char.upper(): (42, code) for char, (code,) in YDO_CHARCODES.copy().items() if char.isalpha()})
+YDO_SHIFTED_CHARACTERS = {
+    "!": "1",
+    '"': "apostrophe",
+    "#": "3",
+    "$": "4",
+    "%": "5",
+    "&": "7",
+    "(": "9",
+    ")": "0",
+    "*": "8",
+    "+": "equal",
+    ":": "semicolon",
+    "<": "comma",
+    ">": "dot",
+    "?": "slash",
+    "@": "2",
+    "^": "6",
+    "_": "minus",
+    "{": "leftbracket",
+    "|": "backslash",
+    "}": "rightbracket",
+    "~": "grave",
+}
+YDO_CHARCODES.update({char: (42, YDO_KEYCODES[name]) for char, name in YDO_SHIFTED_CHARACTERS.items()})
 
 
 class InputBackend(Protocol):
@@ -159,7 +205,7 @@ class PynputInput:
                 self._keyboard.release(target)
 
     def _resolve_key(self, key: str):
-        name = KEY_ALIASES.get(key.lower(), key.lower())
+        name = KEY_ALIASES.get(key.lower(), key if len(key) == 1 else key.lower())
         if len(name) == 1:
             return name
         target = getattr(self._key, KEY_NAMES.get(name, name), None)
@@ -177,7 +223,7 @@ class YdotoolInput:
 
     def run(self, *args: str) -> None:
         env = dict(os.environ, YDOTOOL_SOCKET=self.socket)
-        subprocess.run(["ydotool", *args], env=env, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["ydotool", *args], env=env, check=True, stdout=subprocess.DEVNULL, timeout=10)
 
     def move(self, to: ScreenPoint) -> None:
         self.run("mousemove", "--absolute", "-x", str(to.x), "-y", str(to.y))
@@ -201,15 +247,18 @@ class YdotoolInput:
             self.run("type", "-d", "12", "--", text)
 
     def press_keys(self, keys: Sequence[str]) -> None:
-        codes = []
+        codes: list[int] = []
         for key in keys:
-            name = KEY_ALIASES.get(key.lower(), key.lower())
-            if len(name) == 1 and name in YDO_KEYCODES:
-                codes.append(YDO_KEYCODES[name])
+            name = KEY_ALIASES.get(key.lower(), key if len(key) == 1 else key.lower())
+            mapped = YDO_CHARCODES.get(name) if len(name) == 1 else None
+            if mapped is not None:
+                codes.extend(code for code in mapped if code not in codes)
             elif name not in YDO_KEYCODES:
                 raise ValueError(f"ydotool has no keycode mapping for {key!r}")
             else:
-                codes.append(YDO_KEYCODES[name])
+                code = YDO_KEYCODES[name]
+                if code not in codes:
+                    codes.append(code)
         events = [f"{code}:1" for code in codes] + [f"{code}:0" for code in reversed(codes)]
         if events:
             self.run("key", *events)
@@ -388,10 +437,11 @@ class UInputAbsoluteInput:
             self._send([(self._e.EV_REL, self._e.REL_WHEEL, 1 if ticks > 0 else -1)])
 
     def type_text(self, text: str) -> None:
+        unsupported = next((char for char in text if char not in self._charmap), None)
+        if unsupported is not None:
+            raise ValueError(f"uinput cannot type {unsupported!r}; use ASCII text")
         for char in text:
-            codes = self._charmap.get(char)
-            if codes is None:
-                raise ValueError(f"uinput cannot type {char!r}; use ASCII text")
+            codes = self._charmap[char]
             self._send(
                 [(self._e.EV_KEY, code, 1) for code in codes]
                 + [(self._e.EV_KEY, code, 0) for code in reversed(codes)]
@@ -399,11 +449,16 @@ class UInputAbsoluteInput:
             time.sleep(0.012)
 
     def press_keys(self, keys: Sequence[str]) -> None:
-        names = [KEY_ALIASES.get(key.lower(), key.lower()) for key in keys]
-        try:
-            codes = [self._keymap[name] for name in names]
-        except KeyError as error:
-            raise ValueError(f"uinput has no keycode mapping for {error.args[0]!r}") from error
+        codes = []
+        for key in keys:
+            name = KEY_ALIASES.get(key.lower(), key if len(key) == 1 else key.lower())
+            mapped = self._charmap.get(name) if len(name) == 1 else None
+            if mapped is None:
+                code = self._keymap.get(name)
+                if code is None:
+                    raise ValueError(f"uinput has no keycode mapping for {name!r}")
+                mapped = [code]
+            codes.extend(code for code in mapped if code not in codes)
         self._send([(self._e.EV_KEY, code, 1) for code in codes] + [(self._e.EV_KEY, code, 0) for code in reversed(codes)])
 
 
@@ -420,21 +475,29 @@ def display_rects() -> tuple[Rect, ...]:
     try:
         output = subprocess.run(["xrandr", "--current"], check=True, capture_output=True, text=True).stdout
     except (OSError, subprocess.CalledProcessError):
-        return (Rect(0, 0, 1920, 1080),)
+        raise RuntimeError("could not detect display geometry; set DEXTER_DISPLAY=x,y,width,height") from None
+    displays = []
     for line in output.splitlines():
         if " connected " not in line:
             continue
         match = re.search(r"(\d+)x(\d+)\+(\d+)\+(\d+)", line)
         if match:
             width, height, x, y = (int(part) for part in match.groups())
-            return (Rect(x, y, width, height),)
-    return (Rect(0, 0, 1920, 1080),)
+            displays.append((" primary " in f" {line} ", Rect(x, y, width, height)))
+    if not displays:
+        raise RuntimeError("could not detect display geometry; set DEXTER_DISPLAY=x,y,width,height")
+    primary = next((rect for is_primary, rect in displays if is_primary), displays[0][1])
+    return (primary,)
+
+
+def is_wayland() -> bool:
+    return os.environ.get("XDG_SESSION_TYPE") == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY"))
 
 
 def input_kind(kind: str | None = None) -> str:
     chosen = kind or os.environ.get("DEXTER_LINUX_INPUT", "auto")
     if chosen == "auto":
-        return "uinput" if os.environ.get("XDG_SESSION_TYPE") == "wayland" else "pynput"
+        return "uinput" if is_wayland() else "pynput"
     if chosen not in {"uinput", "ydotool", "pynput"}:
         raise ValueError(f"unknown Linux input backend {chosen!r}; use uinput, ydotool or pynput")
     return chosen
@@ -453,7 +516,7 @@ def make_input(kind: str | None = None, rect: Rect | None = None) -> InputBacken
 def capture_command() -> str:
     return os.environ.get(
         "DEXTER_CAPTURE_COMMAND",
-        "spectacle -b -n -o {path}" if os.environ.get("XDG_SESSION_TYPE") == "wayland" else "import -window root {path}",
+        "spectacle -b -n -o {path}" if is_wayland() else "import -window root {path}",
     )
 
 
@@ -485,9 +548,8 @@ class LinuxDesktop:
         return self._position
 
     def apply(self, command: MouseCommand) -> None:
-        if command.position != self._position:
-            self.input.move(command.position)
-            self._position = command.position
+        self.input.move(command.position)
+        self._position = command.position
         if command.left_down != self._left:
             (self.input.down if command.left_down else self.input.up)("left")
         if command.right_down != self._right:
