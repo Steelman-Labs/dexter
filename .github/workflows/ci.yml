@@ -32,6 +32,14 @@ jobs:
       - run: uv sync
       - run: uv run pytest -q
 
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - run: uv run pytest -q client_wayland/tests
+
   test-server:
     runs-on: ubuntu-latest
     steps:

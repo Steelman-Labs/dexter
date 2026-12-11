@@ -11,6 +11,7 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "ruff==0.15.6",
     "dexter-client",
+    "dexter-client-wayland",
     "dexter-client-base",
     "dexter-interfaces[mac]",
     "dexter-mcp",
@@ -18,17 +19,18 @@ dev = [
 
 [tool.uv.sources]
 dexter-client = { workspace = true }
+dexter-client-wayland = { workspace = true }
 dexter-client-base = { workspace = true }
 dexter-interfaces = { workspace = true }
 dexter-mcp = { workspace = true }
 
 [tool.uv.workspace]
-members = ["interfaces", "client_mac", "client_base", "mcp"]
+members = ["interfaces", "client_mac", "client_base", "client_wayland", "mcp"]
 
 [tool.pytest.ini_options]
-testpaths = ["interfaces/tests", "client_mac/tests", "client_base/tests", "mcp/tests", "tests"]
+testpaths = ["interfaces/tests", "client_mac/tests", "client_base/tests", "client_wayland/tests", "mcp/tests", "tests"]
 addopts = "--import-mode=importlib -m 'not integration'"
-pythonpath = ["client_mac/tests", "interfaces/tests"]
+pythonpath = ["client_mac/tests", "client_wayland/tests", "interfaces/tests"]
 markers = ["integration: installs the package into a fresh environment"]
 asyncio_default_fixture_loop_scope = "function"
 
@@ -60,10 +62,10 @@ ignore = ["SIM105", "UP042", "C408", "PT006", "UP047", "FBT003", "RET504", "C420
 "**/tests/**" = ["SIM300", "PLR2004", "FBT", "ARG001"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["vla_protocol", "vla_client", "dexter_client", "dexter_base", "dexter_mcp", "dexter_server", "dexter_model"]
+known-first-party = ["vla_protocol", "vla_client", "dexter_client", "dexter_wayland", "dexter_base", "dexter_mcp", "dexter_server", "dexter_model"]
 
 [tool.importlinter]
-root_packages = ["vla_protocol", "vla_client", "dexter_client", "dexter_base", "dexter_mcp"]
+root_packages = ["vla_protocol", "vla_client", "dexter_client", "dexter_wayland", "dexter_base", "dexter_mcp"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -76,13 +78,13 @@ allow_indirect_imports = true
 [[tool.importlinter.contracts]]
 name = "The light packages never import the server, the model code or a model library"
 type = "forbidden"
-source_modules = ["vla_protocol", "vla_client", "dexter_client", "dexter_base", "dexter_mcp"]
+source_modules = ["vla_protocol", "vla_client", "dexter_client", "dexter_wayland", "dexter_base", "dexter_mcp"]
 forbidden_modules = ["dexter_server", "dexter_model", "torch", "transformers", "lerobot", "peft"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "The client never imports the MCP"
 type = "forbidden"
-source_modules = ["vla_client", "dexter_client", "dexter_base"]
+source_modules = ["vla_client", "dexter_client", "dexter_wayland", "dexter_base"]
 forbidden_modules = ["dexter_mcp", "mcp"]
 allow_indirect_imports = true
