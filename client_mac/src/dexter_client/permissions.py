@@ -6,13 +6,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
-from ApplicationServices import (
-    AXIsProcessTrusted,
-    AXIsProcessTrustedWithOptions,
-    kAXTrustedCheckOptionPrompt,
-)
-from Quartz import CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess
-
 from dexter_client.config import (
     APP_SUFFIX,
     NO_RESTART_TEXT,
@@ -21,6 +14,16 @@ from dexter_client.config import (
     PYOBJC_IMPORT_AND_EXIT_S,
     RECONNECT_TEXT,
 )
+
+IS_MACOS = sys.platform == "darwin"
+
+if IS_MACOS:
+    from ApplicationServices import (
+        AXIsProcessTrusted,
+        AXIsProcessTrustedWithOptions,
+        kAXTrustedCheckOptionPrompt,
+    )
+    from Quartz import CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +74,8 @@ def app_name_of(command: str) -> str | None:
 
 
 def find_launcher_app(pid: int, lookup: ProcessLookup = lookup_process) -> str | None:
+    if not IS_MACOS:
+        return None
     while pid > 1:
         info = lookup(pid)
         name = app_name_of(info.command)
@@ -80,41 +85,62 @@ def find_launcher_app(pid: int, lookup: ProcessLookup = lookup_process) -> str |
     return None
 
 
-class MacPermissions:
-    def __init__(self, probe_command: Sequence[str] = (sys.executable, "-m", PROBE_MODULE)) -> None:
-        self.probe_command = tuple(probe_command)
+if IS_MACOS:
 
+    class MacPermissions:
+        def __init__(self, probe_command: Sequence[str] = (sys.executable, "-m", PROBE_MODULE)) -> None:
+            self.probe_command = tuple(probe_command)
+
+        def missing(self) -> list[Permission]:
+            try:
+                done = subprocess.run(
+                    self.probe_command,
+                    capture_output=True,
+                    text=True,
+                    timeout=PYOBJC_IMPORT_AND_EXIT_S,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError(f"The permission check did not answer within {PYOBJC_IMPORT_AND_EXIT_S:g} s.") from error
+            if done.returncode != 0:
+                raise RuntimeError(f"The permission check failed with exit code {done.returncode}: {done.stderr.strip()}")
+            granted = json.loads(done.stdout)
+            return [permission for permission in Permission if not granted[permission.value]]
+
+        def request(self, permission: Permission) -> None:
+            if permission is Permission.SCREEN_RECORDING:
+                CGRequestScreenCaptureAccess()
+            else:
+                AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True})
+
+        def open_pane(self, permission: Permission) -> None:
+            subprocess.run(["open", permission.pane_url], check=True, timeout=PS_TIMEOUT_S)
+
+        def require_trusted_here(self) -> None:
+            if not AXIsProcessTrusted():
+                raise PermissionMissing(RECONNECT_TEXT)
+
+
+class WindowsPermissions:
     def missing(self) -> list[Permission]:
-        try:
-            done = subprocess.run(
-                self.probe_command,
-                capture_output=True,
-                text=True,
-                timeout=PYOBJC_IMPORT_AND_EXIT_S,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as error:
-            raise RuntimeError(f"The permission check did not answer within {PYOBJC_IMPORT_AND_EXIT_S:g} s.") from error
-        if done.returncode != 0:
-            raise RuntimeError(f"The permission check failed with exit code {done.returncode}: {done.stderr.strip()}")
-        granted = json.loads(done.stdout)
-        return [permission for permission in Permission if not granted[permission.value]]
+        return []
 
     def request(self, permission: Permission) -> None:
-        if permission is Permission.SCREEN_RECORDING:
-            CGRequestScreenCaptureAccess()
-        else:
-            AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True})
+        return None
 
     def open_pane(self, permission: Permission) -> None:
-        subprocess.run(["open", permission.pane_url], check=True, timeout=PS_TIMEOUT_S)
+        return None
 
     def require_trusted_here(self) -> None:
-        if not AXIsProcessTrusted():
-            raise PermissionMissing(RECONNECT_TEXT)
+        return None
+
+
+Permissions = MacPermissions if IS_MACOS else WindowsPermissions
 
 
 def app_target(app: str | None) -> str:
+    if not IS_MACOS:
+        return "this app"
     return f"the app {app}" if app is not None else "the app that started this MCP, such as your terminal or Claude"
 
 
@@ -128,6 +154,9 @@ def refusal_text(missing: Sequence[Permission], app: str | None) -> str:
 
 
 def main() -> None:
+    if not IS_MACOS:
+        sys.stdout.write(json.dumps({}) + "\n")
+        return
     granted = {
         Permission.SCREEN_RECORDING.value: bool(CGPreflightScreenCaptureAccess()),
         Permission.ACCESSIBILITY.value: bool(AXIsProcessTrusted()),

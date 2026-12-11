@@ -55,6 +55,7 @@ SIGNAL_TYPES = frozenset({MessageType.WARMUP_DONE, MessageType.KEEPALIVE})
 class Platform(str, Enum):
     MACOS = "macos"
     LINUX = "linux"
+    WINDOWS = "windows"
 
 
 class Feature(str, Enum):

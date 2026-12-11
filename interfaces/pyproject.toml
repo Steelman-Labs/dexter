@@ -26,6 +26,10 @@ mac = [
     "pyobjc-framework-coremedia>=12.0,<13; sys_platform == 'darwin'",
     "pyobjc-framework-libdispatch>=12.0,<13; sys_platform == 'darwin'",
 ]
+win = [
+    "pynput>=1.7,<2",
+    "mss>=10.2,<11",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vla_protocol", "src/vla_client"]
