@@ -87,18 +87,17 @@ Add the Linux MCP to your client configuration. Pass a writable data folder and 
 }
 ```
 
-The server URL defaults to `ws://127.0.0.1:8765/ws`. Linux setup reads the server URL and optional key from the MCP environment; it does not use setup forms, the macOS Keychain, the hosted API or the waitlist. On Wayland, the primary input backend is one persistent evdev UInput device. The launcher checks screenshot capture and `/dev/uinput` access before it starts.
+The server URL defaults to `ws://127.0.0.1:8765/ws`. Linux setup reads the server URL and optional key from the MCP environment; it does not use setup forms, the macOS Keychain, the hosted API or the waitlist. On Wayland, input uses one persistent evdev UInput device (ASCII typing only), and the x86_64 launcher checks screenshot capture (`spectacle` on Wayland or ImageMagick `import` on X11) and `/dev/uinput` access before starting.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `DEXTER_SERVER_URL` | `ws://127.0.0.1:8765/ws` | Dexter server WebSocket URL (`ws://` or `wss://`). |
 | `DEXTER_SERVER_KEY` | unset | Optional key for a server that requires one. |
-| `DEXTER_LINUX_INPUT` | `auto` | `auto`, `uinput`, `ydotool` or `pynput`; `auto` selects UInput on Wayland and pynput on X11. |
-| `DEXTER_CAPTURE_COMMAND` | `spectacle -b -n -o {path}` on Wayland; `import -window root {path}` on X11 | Command that writes a PNG at `{path}`. |
+| `DEXTER_LINUX_INPUT` | `auto` | `auto`, `uinput` or `pynput`; `auto` selects UInput on Wayland and pynput on X11. |
+| `DEXTER_CAPTURE_COMMAND` | `spectacle -b -n -o {path}` on Wayland; `import -window root {path}` on X11 | Command that writes a PNG at `{path}` (set for non-KDE Wayland compositors). |
 | `DEXTER_DISPLAY` | detected display | Override geometry as `x,y,width,height`; UInput maps one output. |
-| `YDOTOOL_SOCKET` | `/tmp/.ydotool_socket` | Socket used by the optional ydotool input fallback. |
 
-Linux v1 reports an empty window list and does not detect when the user takes control of the mouse. Keep the desktop idle while actions run, and call `close` when done. UInput absolute coordinates map one display and assume 100% scaling; set `DEXTER_DISPLAY` to the screenshot's pixel geometry when automatic XRandR detection does not match it. The ydotool fallback can drift on KDE Wayland, so use it only when the UInput backend is unavailable. The MCP's first `act` call must have no actions so it can open a session and return a frame; use pixels from that frame for later coordinates.
+Linux v1 reports an empty window list and does not detect physical mouse takeover; keep the desktop idle while actions run, and call `close` when done. UInput coordinates map one display at 100% scaling, while `spectacle`/`import` grab all outputs by default—for multi-output setups, set `DEXTER_DISPLAY` to the combined capture pixel geometry. The MCP's first `act` call must have no actions so it can open a session and return a frame; use pixels from that frame for later coordinates.
 
 ### GPU on RunPod
 

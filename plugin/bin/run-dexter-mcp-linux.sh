@@ -12,10 +12,7 @@ fail() {
 
 [ $# -eq 2 ] || fail "usage: run-dexter-mcp-linux.sh <plugin data folder> <plugin folder>"
 [ -n "$1" ] || fail "the plugin data folder is empty"
-[ -n "$2" ] || fail "the plugin folder is empty"
 data_dir=$1
-plugin_dir=$2
-[ -d "$plugin_dir" ] || fail "the plugin folder does not exist: $plugin_dir"
 mkdir -p "$data_dir"
 
 case "$(uname -s)-$(uname -m)" in
@@ -57,12 +54,8 @@ case "$input_mode" in
         fi
         ;;
     uinput) use_uinput=1 ;;
-    ydotool)
-        use_uinput=0
-        command -v ydotool >/dev/null 2>&1 || fail "DEXTER_LINUX_INPUT=ydotool but ydotool is not installed or missing from PATH"
-        ;;
     pynput) use_uinput=0 ;;
-    *) fail "DEXTER_LINUX_INPUT must be auto, uinput, ydotool or pynput" ;;
+    *) fail "DEXTER_LINUX_INPUT must be auto, uinput or pynput" ;;
 esac
 
 if [ "$use_uinput" -eq 1 ] && { [ ! -e /dev/uinput ] || [ ! -w /dev/uinput ]; }; then
