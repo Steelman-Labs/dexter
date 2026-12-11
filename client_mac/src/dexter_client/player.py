@@ -402,7 +402,9 @@ class Player:
     def steer(self, change: Change, *, stop: bool = False) -> None:
         with self.cond:
             if self.took_control:
-                raise StatusRefused(USER_STOP)
+                if self.single_pointer:
+                    raise StatusRefused(USER_STOP)
+                raise Refused(TOOK_CONTROL.shown())
             if self.single_pointer and change:
                 if (stop or change.remove or len(change.set) != 1 or not isinstance(change.set[0].action, Pointer)
                     or not isinstance(change.set[0].action.view, int)):

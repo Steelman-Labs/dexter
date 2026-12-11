@@ -27,7 +27,7 @@ from dexter_client.player import (
     shown_size,
 )
 from vla_client.screen import ScreenPoint
-from vla_client.session import EndRule, Phase, PointerHow, SessionState
+from vla_client.session import EndRule, Phase, PointerHow, Refused, SessionState
 from vla_protocol import Rect
 
 TAKEOVER_S = 1.0
@@ -228,6 +228,9 @@ def test_a_second_of_user_mouse_takes_control_and_a_short_wiggle_does_not(sessio
     mouse.move(200.0, TAKEOVER_S)
     assert wait_until(lambda: ended == [TOOK_CONTROL])
     assert TOOK_CONTROL.shown() in made.take_report().news
+    with pytest.raises(Refused) as refused:
+        add(made, Type("after"))
+    assert str(refused.value) == TOOK_CONTROL.shown()
     assert "type:after" not in session.calls
 
 
