@@ -27,9 +27,8 @@ class CommandFrameSource:
     overridden with ``DEXTER_CAPTURE_COMMAND``.
     """
 
-    def __init__(self, command: str | None = None, quality: int = JPEG_QUALITY) -> None:
+    def __init__(self, command: str | None = None) -> None:
         self.command = command or capture_command()
-        self.quality = quality
         self.display: Rect | None = None
 
     def start(self, display: Rect) -> None:
@@ -42,13 +41,18 @@ class CommandFrameSource:
                 path = Path(tmp.name)
             try:
                 args = [part.replace("{path}", str(path)) for part in args_template]
-                subprocess.run(
-                    args,
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=CAPTURE_TIMEOUT_S,
-                )
+                try:
+                    subprocess.run(
+                        args,
+                        check=True,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=CAPTURE_TIMEOUT_S,
+                    )
+                except (OSError, subprocess.SubprocessError) as error:
+                    if attempt:
+                        raise RuntimeError(f"the screenshot command {args[0]!r} failed: {error}") from error
+                    continue
                 deadline = time.monotonic() + PNG_READY_TIMEOUT_S
                 while True:
                     try:
@@ -84,12 +88,11 @@ class CommandFrameSource:
             )
         )
         buffer = io.BytesIO()
-        crop.convert("RGB").save(buffer, format="JPEG", quality=self.quality)
+        crop.convert("RGB").save(buffer, format="JPEG", quality=JPEG_QUALITY)
         return buffer.getvalue()
 
     def check(self) -> None:
-        # The capture command runs on demand in newest(), so there is no live
-        # stream to check separately.
+        # Capture runs on demand in newest(), so there is no live stream to check.
         return None
 
     def stop(self) -> None:

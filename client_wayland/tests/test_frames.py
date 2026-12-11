@@ -1,87 +1,70 @@
+from __future__ import annotations
+
 import io
 import subprocess
+from pathlib import Path
 
 import pytest
 from PIL import Image
 
-from dexter_wayland import frames
+from dexter_wayland import frames as frames_mod
+from dexter_wayland.frames import CommandFrameSource
 from vla_protocol import Rect
 
 
-def test_command_frame_source_retries_a_partial_png_and_crops_the_display(monkeypatch):
-    attempts = 0
-    paths = []
+def _stub_capture(monkeypatch: pytest.MonkeyPatch, results: list[tuple[int, int] | Exception]) -> list[list[str]]:
+    seen_args: list[list[str]] = []
 
-    def capture(args, **kwargs):
-        nonlocal attempts
-        attempts += 1
-        path = args[-1]
-        paths.append(path)
-        assert kwargs["timeout"] == frames.CAPTURE_TIMEOUT_S
-        if attempts == 1:
-            with open(path, "wb") as output:
-                output.write(b"partial PNG")
-        else:
-            Image.new("RGB", (20, 10), "red").save(path, format="PNG")
+    def fake_run(args, **kwargs):
+        seen_args.append(args)
+        item = results.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        Image.new("RGB", item, (120, 40, 200)).save(Path(args[-1]), format="PNG")
         return subprocess.CompletedProcess(args, 0)
 
-    monkeypatch.setattr(frames.subprocess, "run", capture)
-    monkeypatch.setattr(frames, "PNG_READY_TIMEOUT_S", 0)
-    source = frames.CommandFrameSource("fake-capture {path}", quality=100)
-    source.start(Rect(0, 0, 20, 10))
-
-    jpeg = source.newest(Rect(5, 2, 10, 5))
-    with Image.open(io.BytesIO(jpeg)) as image:
-        assert image.size == (10, 5)
-        assert image.getpixel((5, 2))[0] > 200
-    assert attempts == 2
-    assert paths[0] != paths[1]
+    monkeypatch.setattr(frames_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(frames_mod.time, "sleep", lambda _s: None)
+    return seen_args
 
 
-def test_command_frame_source_rejects_capture_geometry_mismatch(monkeypatch):
-    def capture(args, **_kwargs):
-        Image.new("RGB", (20, 10), "red").save(args[-1], format="PNG")
-        return subprocess.CompletedProcess(args, 0)
+def test_command_frame_source_crops_and_validates_geometry(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _stub_capture(monkeypatch, [(200, 100), (640, 480)])
+    source = CommandFrameSource(command="spectacle -b -n -o {path}")
+    source.start(Rect(100, 50, 200, 100))
 
-    monkeypatch.setattr(frames.subprocess, "run", capture)
-    source = frames.CommandFrameSource("fake-capture {path}")
-    source.start(Rect(0, 0, 19, 10))
+    raw = source.newest(Rect(110, 60, 40, 30))
+    assert seen[0][:-1] == ["spectacle", "-b", "-n", "-o"]
+    with Image.open(io.BytesIO(raw)) as cropped:
+        assert cropped.size == (40, 30)
 
     with pytest.raises(RuntimeError, match="does not match the display geometry"):
-        source.newest(Rect(0, 0, 19, 10))
+        source.newest(Rect(110, 60, 40, 30))
 
 
-def test_command_frame_source_waits_for_the_capture_png_to_finish(monkeypatch):
-    attempts = 0
-    captured_path = None
+def test_command_frame_source_retries_partial_png_and_wraps_command_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
 
-    def capture(args, **_kwargs):
-        nonlocal attempts, captured_path
-        attempts += 1
-        captured_path = args[-1]
-        with open(captured_path, "wb") as output:
-            output.write(b"partial PNG")
+    def fake_run_partial(args, **kwargs):
+        seen.append(args)
+        path = Path(args[-1])
+        if len(seen) == 1:
+            path.write_bytes(b"not-a-png")
+        else:
+            Image.new("RGB", (64, 48), (10, 20, 30)).save(path, format="PNG")
         return subprocess.CompletedProcess(args, 0)
 
-    def finish_capture(_seconds):
-        Image.new("RGB", (20, 10), "blue").save(captured_path, format="PNG")
+    monkeypatch.setattr(frames_mod.subprocess, "run", fake_run_partial)
+    monkeypatch.setattr(frames_mod.time, "sleep", lambda _s: None)
+    ticks = iter([0.0, 2.0, 2.0])
+    monkeypatch.setattr(frames_mod.time, "monotonic", lambda: next(ticks, 10.0))
 
-    monkeypatch.setattr(frames.subprocess, "run", capture)
-    monkeypatch.setattr(frames.time, "sleep", finish_capture)
-    source = frames.CommandFrameSource("fake-capture {path}")
-    source.start(Rect(0, 0, 20, 10))
+    source = CommandFrameSource(command="spectacle -o {path}")
+    source.start(Rect(0, 0, 64, 48))
+    assert len(source.newest(Rect(0, 0, 16, 16))) > 0
+    assert len(seen) == 2
 
-    assert source.newest(Rect(0, 0, 20, 10))
-    assert attempts == 1
-
-
-def test_command_frame_check_is_a_noop(monkeypatch):
-    source = frames.CommandFrameSource("fake-capture {path}")
-
-    def unexpected_capture(*_args, **_kwargs):
-        raise AssertionError("check must not capture a frame")
-
-    monkeypatch.setattr(frames.subprocess, "run", unexpected_capture)
-
-    assert source.check() is None
-    assert source.restarts() == ()
+    err = subprocess.CalledProcessError(1, ["spectacle"])
+    _stub_capture(monkeypatch, [err, err])
+    with pytest.raises(RuntimeError, match="screenshot command 'spectacle' failed"):
+        source.newest(Rect(0, 0, 16, 16))

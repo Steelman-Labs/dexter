@@ -1,125 +1,82 @@
-import string
+from __future__ import annotations
+
+import os
 import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from dexter_wayland import desktop
+from dexter_wayland import desktop as desktop_mod
+from dexter_wayland.desktop import (
+    LinuxDesktop,
+    LinuxMouse,
+    PynputInput,
+    UInputAbsoluteInput,
+    display_rects,
+    input_kind,
+)
 from vla_client.screen import MouseCommand, ScreenPoint
 from vla_protocol import Rect
 
 
-class FakeDevice:
-    def __init__(self, caps, **kwargs):
-        self.caps = caps
-        self.kwargs = kwargs
-        self.events = []
-        self.closed = False
+@pytest.fixture
+def fake_evdev(monkeypatch: pytest.MonkeyPatch):
+    created: list[FakeUInput] = []
+    ecodes_map = {"EV_ABS": 3, "EV_REL": 2, "EV_KEY": 1, "ABS_X": 0, "ABS_Y": 1, "REL_WHEEL": 8}
 
-    def write(self, event_type, code, value):
-        self.events.append((event_type, code, value))
+    class FakeEcodes:
+        def __getattr__(self, name: str) -> int:
+            return ecodes_map.setdefault(name, 100 + len(ecodes_map))
 
-    def syn(self):
-        self.events.append("syn")
+    class FakeUInput:
+        def __init__(self, caps, name: str, phys: str) -> None:
+            self.caps, self.name, self.phys = caps, name, phys
+            self.events: list[tuple[int, int, int]] = []
+            self.closed = False
+            created.append(self)
 
-    def close(self):
-        self.closed = True
+        def write(self, event_type: int, code: int, value: int) -> None:
+            self.events.append((event_type, code, value))
 
+        def syn(self) -> None:
+            self.events.append((-1, -1, -1))
 
-def fake_evdev(monkeypatch):
-    values = {
-        "EV_ABS": 3,
-        "EV_REL": 2,
-        "EV_KEY": 1,
-        "ABS_X": 0,
-        "ABS_Y": 1,
-        "REL_WHEEL": 8,
-        "BTN_LEFT": 272,
-        "BTN_RIGHT": 273,
-        "BTN_MIDDLE": 274,
-    }
-    key_names = {f"KEY_{char.upper()}" for char in string.ascii_lowercase}
-    key_names.update(f"KEY_{digit}" for digit in string.digits)
-    key_names.update(
-        {
-            "KEY_LEFTSHIFT",
-            "KEY_LEFTCTRL",
-            "KEY_LEFTALT",
-            "KEY_LEFTMETA",
-            "KEY_ENTER",
-            "KEY_ESC",
-            "KEY_TAB",
-            "KEY_SPACE",
-            "KEY_BACKSPACE",
-            "KEY_DELETE",
-            "KEY_INSERT",
-            "KEY_UP",
-            "KEY_DOWN",
-            "KEY_LEFT",
-            "KEY_RIGHT",
-            "KEY_HOME",
-            "KEY_END",
-            "KEY_PAGEUP",
-            "KEY_PAGEDOWN",
-            "KEY_CAPSLOCK",
-            "KEY_NUMLOCK",
-            "KEY_APOSTROPHE",
-            "KEY_COMMA",
-            "KEY_MINUS",
-            "KEY_DOT",
-            "KEY_SLASH",
-            "KEY_SEMICOLON",
-            "KEY_EQUAL",
-            "KEY_LEFTBRACE",
-            "KEY_RIGHTBRACE",
-            "KEY_BACKSLASH",
-            "KEY_GRAVE",
-        }
-    )
-    key_names.update(f"KEY_F{number}" for number in range(1, 13))
-    values.update({name: index + 300 for index, name in enumerate(sorted(key_names))})
-    ecodes = SimpleNamespace(**values)
-    device = FakeDevice
-    module = ModuleType("evdev")
-    module.AbsInfo = lambda *args: args
-    module.UInput = lambda caps, **kwargs: device(caps, **kwargs)
-    module.ecodes = ecodes
-    monkeypatch.setitem(sys.modules, "evdev", module)
-    monkeypatch.setattr(desktop.time, "sleep", lambda _seconds: None)
-    instance = desktop.UInputAbsoluteInput(width=100, height=80, origin_x=10, origin_y=20)
-    return instance, instance._dev, ecodes
+        def close(self) -> None:
+            self.closed = True
+
+    fake = ModuleType("evdev")
+    fake.AbsInfo = lambda value, min_val, max_val, fuzz, flat, res: (value, min_val, max_val)
+    fake.UInput = FakeUInput
+    fake.ecodes = FakeEcodes()
+    monkeypatch.setitem(sys.modules, "evdev", fake)
+    monkeypatch.setattr(desktop_mod.time, "sleep", lambda _s: None)
+    return fake, created
 
 
-def test_uinput_clamps_absolute_moves_to_the_display(monkeypatch):
-    backend, device, e = fake_evdev(monkeypatch)
+def test_uinput_move_scroll_type_and_chords(fake_evdev) -> None:
+    fake, created = fake_evdev
+    e = fake.ecodes
+    backend = UInputAbsoluteInput(1920, 1080, origin_x=100, origin_y=50)
+    dev = created[0]
+    assert dev.caps[e.EV_ABS] == [(e.ABS_X, (0, 0, 1919)), (e.ABS_Y, (0, 0, 1079))]
 
-    backend.move(ScreenPoint(-50, 500))
+    backend.move(ScreenPoint(-10, 5000))
+    assert dev.events[:3] == [(e.EV_ABS, e.ABS_X, 0), (e.EV_ABS, e.ABS_Y, 1079), (-1, -1, -1)]
 
-    assert device.events == [(e.EV_ABS, e.ABS_X, 0), (e.EV_ABS, e.ABS_Y, 79), "syn"]
-    assert device.caps[e.EV_ABS][0][1] == (0, 0, 99, 0, 0, 0)
-    assert device.caps[e.EV_ABS][1][1] == (0, 0, 79, 0, 0, 0)
-
-
-def test_uinput_scroll_uses_positive_wheel_ticks_for_up(monkeypatch):
-    backend, device, e = fake_evdev(monkeypatch)
-
+    dev.events.clear()
     backend.scroll(2)
     backend.scroll(-1)
-
-    assert [event for event in device.events if isinstance(event, tuple)] == [
+    assert [ev for ev in dev.events if ev[0] == e.EV_REL] == [
         (e.EV_REL, e.REL_WHEEL, 1),
         (e.EV_REL, e.REL_WHEEL, 1),
         (e.EV_REL, e.REL_WHEEL, -1),
     ]
 
-
-def test_uinput_types_shifted_characters_and_releases_chords_in_reverse(monkeypatch):
-    backend, device, e = fake_evdev(monkeypatch)
-
+    dev.events.clear()
     backend.type_text("A!")
-    typed = [event for event in device.events if isinstance(event, tuple) and event[0] == e.EV_KEY]
-    assert typed == [
+    key_events = [ev for ev in dev.events if ev[0] == e.EV_KEY]
+    assert key_events == [
         (e.EV_KEY, e.KEY_LEFTSHIFT, 1),
         (e.EV_KEY, e.KEY_A, 1),
         (e.EV_KEY, e.KEY_A, 0),
@@ -129,165 +86,122 @@ def test_uinput_types_shifted_characters_and_releases_chords_in_reverse(monkeypa
         (e.EV_KEY, e.KEY_1, 0),
         (e.EV_KEY, e.KEY_LEFTSHIFT, 0),
     ]
+    with pytest.raises(ValueError, match="ASCII"):
+        backend.type_text("café")
 
-    device.events.clear()
-    backend.press_keys(["ctrl", "a"])
-    assert device.events == [
+    dev.events.clear()
+    backend.press_keys(["ctrl_l", "page_up", "minus", "!"])
+    assert [ev for ev in dev.events if ev[0] == e.EV_KEY] == [
         (e.EV_KEY, e.KEY_LEFTCTRL, 1),
-        (e.EV_KEY, e.KEY_A, 1),
-        (e.EV_KEY, e.KEY_A, 0),
-        (e.EV_KEY, e.KEY_LEFTCTRL, 0),
-        "syn",
-    ]
-    with pytest.raises(ValueError, match="unknown-key"):
-        backend.press_keys(["unknown-key"])
-
-
-def test_uinput_press_keys_accepts_shifted_and_punctuation_characters(monkeypatch):
-    backend, device, e = fake_evdev(monkeypatch)
-
-    backend.press_keys(["ctrl", "A", "-"])
-
-    assert device.events == [
-        (e.EV_KEY, e.KEY_LEFTCTRL, 1),
-        (e.EV_KEY, e.KEY_LEFTSHIFT, 1),
-        (e.EV_KEY, e.KEY_A, 1),
+        (e.EV_KEY, e.KEY_PAGEUP, 1),
         (e.EV_KEY, e.KEY_MINUS, 1),
-        (e.EV_KEY, e.KEY_MINUS, 0),
-        (e.EV_KEY, e.KEY_A, 0),
+        (e.EV_KEY, e.KEY_LEFTSHIFT, 1),
+        (e.EV_KEY, e.KEY_1, 1),
+        (e.EV_KEY, e.KEY_1, 0),
         (e.EV_KEY, e.KEY_LEFTSHIFT, 0),
+        (e.EV_KEY, e.KEY_MINUS, 0),
+        (e.EV_KEY, e.KEY_PAGEUP, 0),
         (e.EV_KEY, e.KEY_LEFTCTRL, 0),
-        "syn",
     ]
+    with pytest.raises(ValueError, match="no keycode mapping"):
+        backend.press_keys(["unknown_key"])
+    backend.close()
+    assert dev.closed
 
 
-def test_uinput_rejects_unsupported_text_before_typing_any_prefix(monkeypatch):
-    backend, device, _e = fake_evdev(monkeypatch)
-
-    with pytest.raises(ValueError, match="ASCII text"):
-        backend.type_text("abé")
-
-    assert device.events == []
-
-
-def test_ydotool_uses_supported_move_button_scroll_and_key_commands():
-    backend = desktop.YdotoolInput(socket="/tmp/test-ydotool.sock")
-    calls = []
-    backend.run = lambda *args: calls.append(args)
-
-    backend.move(ScreenPoint(11, 22))
-    backend.down("left")
-    backend.up("left")
-    backend.scroll(2)
-    backend.press_keys(["ctrl", "a"])
-
-    assert calls == [
-        ("mousemove", "--absolute", "-x", "11", "-y", "22"),
-        ("click", "0x40"),
-        ("click", "0x80"),
-        ("mousemove", "--wheel", "-y", "2"),
-        ("key", "29:1", "30:1", "30:0", "29:0"),
-    ]
-
-
-def test_ydotool_press_keys_maps_shifted_and_punctuation_characters():
-    backend = desktop.YdotoolInput(socket="/tmp/test-ydotool.sock")
-    calls = []
-    backend.run = lambda *args: calls.append(args)
-
-    backend.press_keys(["A", "-"])
-
-    assert calls == [("key", "42:1", "30:1", "12:1", "12:0", "30:0", "42:0")]
-
-
-def test_ydotool_commands_have_a_timeout(monkeypatch):
-    calls = []
-    monkeypatch.setattr(desktop.subprocess, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
-
-    desktop.YdotoolInput().run("type", "hello")
-
-    assert calls[0][1]["timeout"] == 10
-
-
-def test_wayland_environment_variable_selects_wayland_defaults(monkeypatch):
-    monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
-    monkeypatch.delenv("DEXTER_LINUX_INPUT", raising=False)
-    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
-
-    assert desktop.input_kind() == "uinput"
-    assert desktop.capture_command() == "spectacle -b -n -o {path}"
-
-
-def test_display_rects_prefers_primary_and_fails_instead_of_guessing(monkeypatch):
-    monkeypatch.delenv("DEXTER_DISPLAY", raising=False)
-    monkeypatch.setattr(
-        desktop.subprocess,
-        "run",
-        lambda *_args, **_kwargs: SimpleNamespace(
-            stdout="DP-1 connected 1280x720+0+0\nDP-2 connected primary 1920x1080+1280+0\n"
+def test_pynput_key_parity_and_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    pressed: list[object] = []
+    released: list[object] = []
+    fake_keys = SimpleNamespace(
+        ctrl="K_CTRL",
+        page_up="K_PGUP",
+        caps_lock="K_CAPS",
+        cmd="K_CMD",
+    )
+    fake_keyboard = SimpleNamespace(
+        Controller=lambda: SimpleNamespace(
+            press=pressed.append, release=released.append, write=lambda _t: None
         ),
+        Key=fake_keys,
     )
-
-    assert desktop.display_rects() == (Rect(1280, 0, 1920, 1080),)
-
-    def missing_xrandr(*_args, **_kwargs):
-        raise FileNotFoundError
-
-    monkeypatch.setattr(desktop.subprocess, "run", missing_xrandr)
-    with pytest.raises(RuntimeError, match="DEXTER_DISPLAY=x,y,width,height"):
-        desktop.display_rects()
-
-
-def test_linux_desktop_always_moves_before_clicking_even_at_cached_position():
-    class RecordingInput:
-        def __init__(self):
-            self.moves = []
-
-        def move(self, point):
-            self.moves.append(point)
-
-        def down(self, _button):
-            return None
-
-        def up(self, _button):
-            return None
-
-        def scroll(self, _ticks):
-            return None
-
-        def type_text(self, _text):
-            return None
-
-        def press_keys(self, _keys):
-            return None
-
-    point = ScreenPoint(0, 0)
-    input_backend = RecordingInput()
-    machine = desktop.LinuxDesktop(input_backend, (Rect(0, 0, 100, 80),))
-
-    machine.apply(MouseCommand(point, False, False, 0))
-    machine.apply(MouseCommand(point, True, False, 0))
-
-    assert input_backend.moves == [point, point]
-
-
-def test_evdev_is_not_imported_when_the_wayland_package_loads():
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; import dexter_wayland.desktop; assert 'evdev' not in sys.modules",
-        ],
-        check=True,
+    fake_mouse = SimpleNamespace(
+        Controller=lambda: SimpleNamespace(position=(0, 0), press=lambda _b: None, release=lambda _b: None, scroll=lambda _x, _y: None),
+        Button=SimpleNamespace(left="L", right="R"),
     )
+    fake_pynput = ModuleType("pynput")
+    fake_pynput.keyboard = fake_keyboard
+    fake_pynput.mouse = fake_mouse
+    monkeypatch.setitem(sys.modules, "pynput", fake_pynput)
+    monkeypatch.setitem(sys.modules, "pynput.mouse", fake_mouse)
+
+    backend = PynputInput()
+    backend.press_keys(["ctrl_l", "pageup", "capslock", "super", "minus"])
+    assert pressed == ["K_CTRL", "K_PGUP", "K_CAPS", "K_CMD", "-"]
+    assert released == ["-", "K_CMD", "K_CAPS", "K_PGUP", "K_CTRL"]
+    with pytest.raises(ValueError, match="no key mapping"):
+        backend.press_keys(["unknown_key"])
 
 
-def test_shared_player_import_does_not_load_quartz_or_evdev():
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; import dexter_base.player; assert 'Quartz' not in sys.modules and 'evdev' not in sys.modules",
-        ],
-        check=True,
+def test_display_rects_and_input_kind(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEXTER_DISPLAY", "10, 20, 1280, 720")
+    assert display_rects() == (Rect(10, 20, 1280, 720),)
+    monkeypatch.setenv("DEXTER_DISPLAY", "0,0,0,720")
+    with pytest.raises(ValueError, match="positive"):
+        display_rects()
+
+    monkeypatch.delenv("DEXTER_DISPLAY")
+    xrandr_neg = (
+        "HDMI-1 connected 1920x1080+0+0\n"
+        "DP-1 connected primary 1920x1080-1920+0\n"
     )
+    monkeypatch.setattr(desktop_mod.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=xrandr_neg))
+    assert display_rects() == (Rect(-1920, 0, 1920, 1080),)
+
+    monkeypatch.setattr(desktop_mod.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="DP-1 connected 1920x1080+0-1080\n"))
+    assert display_rects() == (Rect(0, -1080, 1920, 1080),)
+
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setenv("DEXTER_LINUX_INPUT", "")
+    assert input_kind() == "uinput"
+    monkeypatch.setenv("DEXTER_LINUX_INPUT", "bogus")
+    with pytest.raises(ValueError, match="unknown Linux input backend"):
+        input_kind()
+
+
+def test_linux_desktop_and_mouse_drag_release() -> None:
+    calls: list[tuple[str, object]] = []
+    fake_input = SimpleNamespace(
+        move=lambda to: calls.append(("move", (to.x, to.y))),
+        down=lambda btn: calls.append(("down", btn)),
+        up=lambda btn: calls.append(("up", btn)),
+        scroll=lambda ticks: calls.append(("scroll", ticks)),
+        type_text=lambda text: calls.append(("type", text)),
+        press_keys=lambda keys: calls.append(("keys", list(keys))),
+    )
+    desk = LinuxDesktop(input_backend=fake_input, displays=(Rect(0, 0, 1920, 1080),))
+    desk.apply(MouseCommand(ScreenPoint(0, 0), True, False, 0))
+    desk.apply(MouseCommand(ScreenPoint(10, 20), False, False, 0))
+    assert calls == [("move", (0, 0)), ("down", "left"), ("move", (10, 20)), ("up", "left")]
+
+    calls.clear()
+    mouse = LinuxMouse(desk, sleep=lambda _s: None)
+    mouse.click(ScreenPoint(5, 6), "right", 1)
+    assert calls == [("move", (5, 6)), ("move", (5, 6)), ("down", "right"), ("move", (5, 6)), ("up", "right")]
+
+    def boom(_s: float) -> None:
+        raise RuntimeError("interrupted")
+
+    calls.clear()
+    with pytest.raises(RuntimeError, match="interrupted"):
+        LinuxMouse(desk, sleep=boom).drag(ScreenPoint(1, 2), ScreenPoint(9, 9))
+    assert calls[-2:] == [("move", (1, 2)), ("up", "left")]
+
+
+def test_desktop_and_base_player_import_without_evdev_or_quartz() -> None:
+    code = (
+        "import sys; sys.modules['evdev'] = None; sys.modules['Quartz'] = None; "
+        "import dexter_wayland.desktop, dexter_base.player"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    proc = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr

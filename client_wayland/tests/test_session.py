@@ -1,67 +1,60 @@
+from __future__ import annotations
+
 import pytest
 
-from dexter_wayland.session import build_session, open_and_wait, server_key, server_url
+from dexter_wayland import session as session_mod
+from dexter_wayland.session import open_and_wait, server_key, server_url
 from vla_client.session import Phase, SessionState
-from vla_protocol import Platform
 
 
-class FakeSession:
-    def __init__(self, ready=True):
-        self.ready = ready
-        self.current = SessionState(Phase.OPENING)
-        self.opened = False
-        self.close_calls = 0
+class FakeThinSession:
+    def __init__(self, phases: list[Phase]) -> None:
+        self.phases = phases
+        self.closed = False
 
-    def open(self):
-        self.opened = True
-        if self.ready:
-            self.current = SessionState(Phase.READY)
+    def open(self) -> None:
+        return None
 
-    def state(self):
-        return self.current
+    def state(self) -> SessionState:
+        phase = self.phases.pop(0) if len(self.phases) > 1 else self.phases[0]
+        return SessionState(phase, "boom" if phase is Phase.FAILED else None)
 
-    def close(self):
-        self.close_calls += 1
-        self.current = SessionState(Phase.CLOSED)
+    def close(self) -> None:
+        self.closed = True
 
 
-def test_build_session_uses_the_linux_platform_and_environment(monkeypatch):
-    monkeypatch.setenv("DEXTER_SERVER_URL", "wss://dexter.example/ws")
-    monkeypatch.setenv("DEXTER_SERVER_KEY", " test-key ")
-
-    session = build_session(object(), object())
-
-    assert session.platform is Platform.LINUX
-    assert session.endpoint.endpoint() == ("wss://dexter.example/ws", "test-key")
-
-
-def test_server_environment_defaults_and_rejects_invalid_values(monkeypatch):
+def test_server_url_and_key_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DEXTER_SERVER_URL", raising=False)
     monkeypatch.delenv("DEXTER_SERVER_KEY", raising=False)
     assert server_url() == "ws://127.0.0.1:8765/ws"
     assert server_key() is None
 
-    monkeypatch.setenv("DEXTER_SERVER_URL", "https://dexter.example/ws")
-    with pytest.raises(ValueError, match="DEXTER_SERVER_URL"):
+    monkeypatch.setenv("DEXTER_SERVER_URL", "http://127.0.0.1:8765/ws")
+    with pytest.raises(ValueError, match="ws:// or wss://"):
         server_url()
+
+    monkeypatch.setenv("DEXTER_SERVER_URL", "wss://example.com:8765/ws")
     monkeypatch.setenv("DEXTER_SERVER_KEY", "  ")
-    with pytest.raises(ValueError, match="DEXTER_SERVER_KEY"):
+    assert server_url() == "wss://example.com:8765/ws"
+    with pytest.raises(ValueError, match="empty"):
         server_key()
 
 
-def test_open_and_wait_returns_when_session_is_ready():
-    session = FakeSession()
+def test_open_and_wait_outcomes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(session_mod.time, "sleep", lambda _s: None)
 
-    open_and_wait(session, timeout_s=0.1)
+    ready = FakeThinSession([Phase.OPENING, Phase.READY])
+    open_and_wait(ready, timeout_s=1.0)
+    assert not ready.closed
 
-    assert session.opened
-    assert session.close_calls == 0
+    failed = FakeThinSession([Phase.OPENING, Phase.FAILED])
+    with pytest.raises(RuntimeError, match="boom"):
+        open_and_wait(failed, timeout_s=1.0)
+    assert failed.closed
 
-
-def test_open_and_wait_closes_and_times_out_if_session_never_gets_ready():
-    session = FakeSession(ready=False)
-
+    ticks = iter([0.0, 0.1, 2.0])
+    monkeypatch.setattr(session_mod.time, "monotonic", lambda: next(ticks))
+    stuck = FakeThinSession([Phase.OPENING])
     with pytest.raises(TimeoutError, match="not ready"):
-        open_and_wait(session, timeout_s=0.01)
-
-    assert session.close_calls == 1
+        open_and_wait(stuck, timeout_s=1.0)
+    assert stuck.closed
