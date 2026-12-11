@@ -42,6 +42,13 @@ def test_command_frame_source_crops_and_validates_geometry(monkeypatch: pytest.M
         source.newest(Rect(110, 60, 40, 30))
 
 
+def test_capture_command_is_validated_before_any_frame() -> None:
+    with pytest.raises(ValueError, match="invalid"):
+        CommandFrameSource(command="spectacle -o '{path}")
+    with pytest.raises(ValueError, match="must include"):
+        CommandFrameSource(command="   ")
+
+
 def test_command_frame_source_retries_partial_png_and_wraps_command_error(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[list[str]] = []
 

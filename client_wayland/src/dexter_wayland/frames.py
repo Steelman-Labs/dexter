@@ -29,18 +29,23 @@ class CommandFrameSource:
 
     def __init__(self, command: str | None = None) -> None:
         self.command = command or capture_command()
+        try:
+            self.args_template = shlex.split(self.command)
+        except ValueError as error:
+            raise ValueError(f"DEXTER_CAPTURE_COMMAND is invalid: {error}") from error
+        if not self.args_template or "{path}" not in self.command:
+            raise ValueError("DEXTER_CAPTURE_COMMAND must include {path} and a command name")
         self.display: Rect | None = None
 
     def start(self, display: Rect) -> None:
         self.display = display
 
     def _grab(self) -> Image.Image:
-        args_template = shlex.split(self.command)
         for attempt in range(2):
             with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
                 path = Path(tmp.name)
             try:
-                args = [part.replace("{path}", str(path)) for part in args_template]
+                args = [part.replace("{path}", str(path)) for part in self.args_template]
                 try:
                     subprocess.run(
                         args,
