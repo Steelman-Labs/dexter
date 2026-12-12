@@ -61,6 +61,44 @@ uv run dexter-server serve --host 127.0.0.1 --port 8765 --device mlx
 
 The MLX path produces 700ms+ of round-trip latency, which the model was not trained to deal with. Some gestures might fail and overall quality is not great. But it's enough to try.
 
+### Linux Wayland
+
+Start the server on a CUDA machine:
+
+```sh
+cd server
+uv sync
+uv run dexter-server serve --host 127.0.0.1 --port 8765 --device cuda:0
+```
+
+Add the Linux MCP to your client configuration. Pass a writable data folder and the plugin folder to its launcher:
+
+```json
+{
+  "mcpServers": {
+    "dexter": {
+      "command": "/path/to/plugin/bin/run-dexter-mcp-linux.sh",
+      "args": ["/path/to/dexter-data", "/path/to/plugin"],
+      "env": {
+        "DEXTER_SERVER_URL": "ws://127.0.0.1:8765/ws"
+      }
+    }
+  }
+}
+```
+
+The plugin's registered `dexter` MCP uses the macOS-only launcher, so on Linux add the config above and leave that registration disabled. The server URL defaults to `ws://127.0.0.1:8765/ws`. Linux setup reads the server URL and optional key from the MCP environment; it does not use setup forms, the macOS Keychain, the hosted API or the waitlist. On Wayland, input uses one persistent evdev UInput device (ASCII typing only), and the x86_64 launcher checks screenshot capture (`spectacle` on Wayland or ImageMagick `import` on X11) and `/dev/uinput` access before starting. Where no evdev wheel is available, its C extension needs a compiler and Python headers.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DEXTER_SERVER_URL` | `ws://127.0.0.1:8765/ws` | Dexter server WebSocket URL (`ws://` or `wss://`). |
+| `DEXTER_SERVER_KEY` | unset | Optional key for a server that requires one. |
+| `DEXTER_LINUX_INPUT` | `auto` | `auto`, `uinput` or `pynput`; `auto` selects UInput on Wayland and pynput on X11. |
+| `DEXTER_CAPTURE_COMMAND` | `spectacle -b -n -o {path}` on Wayland; `import -window root {path}` on X11 | Command that writes a PNG at `{path}` (set for non-KDE Wayland compositors). |
+| `DEXTER_DISPLAY` | detected display | Override geometry as `x,y,width,height`; UInput maps one output. |
+
+Linux v1 reports an empty window list and does not detect physical mouse takeover; keep the desktop idle while actions run, and call `close` when done. UInput coordinates map one display at 100% scaling, while `spectacle`/`import` grab all outputs by default—for multi-output setups, set `DEXTER_DISPLAY` to the combined capture pixel geometry. The MCP's first `act` call must have no actions so it can open a session and return a frame; use pixels from that frame for later coordinates.
+
 ### GPU on RunPod
 
 Run the pytorch server on any 4090-class GPU.
