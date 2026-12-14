@@ -3,7 +3,8 @@ set -eu
 
 UV_VERSION=0.13.13
 PYTHON_VERSION=3.13
-DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@124c3b8fd5b7d93ad87aa9dd97d14667190b4835#subdirectory=mcp"
+# Repin to HEAD~1 after every rebase so this stays in merged history.
+DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@a55952325516c9d60c540cf0eba6d0d7db5fd5b9#subdirectory=mcp"
 
 fail() {
     echo "dexter: $1" >&2
