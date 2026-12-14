@@ -23,6 +23,7 @@ from dexter_base.config import (
     SHUTDOWN_JOIN_S,
     TOOK_CONTROL,
 )
+from vla_client.session import Phase, SessionState
 
 __all__ = [
     "API_SCHEME",
@@ -57,6 +58,7 @@ __all__ = [
     "MLX_MIN_MACOS",
     "NO_RESTART_TEXT",
     "OPENING_PHASES",
+    "Phase",
     "PLAYER_POLL_S",
     "PROBE_MODULE",
     "PS_TIMEOUT_S",
@@ -66,6 +68,7 @@ __all__ = [
     "SELF_HOSTED_SCHEMES",
     "SERVER_PYTHON",
     "SERVER_SOURCE",
+    "SessionState",
     "Settings",
     "SETUP_FILE",
     "SHOWN_SIDE",
