@@ -192,7 +192,7 @@ def main() -> None:
         server_url()
         server_key()
         app = WaylandApp()
-    except (OSError, RuntimeError, ValueError) as error:
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
         raise SystemExit(str(error)) from error
     atexit.register(app.close)
     anyio.run(serve, build_server(app))

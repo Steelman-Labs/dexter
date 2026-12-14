@@ -33,7 +33,7 @@ class CommandFrameSource:
             self.args_template = shlex.split(self.command)
         except ValueError as error:
             raise ValueError(f"DEXTER_CAPTURE_COMMAND is invalid: {error}") from error
-        if not self.args_template or "{path}" not in self.command:
+        if not self.args_template or self.args_template[0] == "{path}" or "{path}" not in self.command:
             raise ValueError("DEXTER_CAPTURE_COMMAND must include {path} and a command name")
         self.display: Rect | None = None
 
