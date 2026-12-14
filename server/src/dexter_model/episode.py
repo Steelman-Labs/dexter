@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import math
 import io
-import re
 from enum import IntEnum
 from collections.abc import Collection, Sequence, Iterator
 from dataclasses import dataclass
@@ -35,6 +34,7 @@ from dexter_model.config import (
     TIME_EPS_S,
     VISION_TEMPORAL_PATCH_FRAMES,
 )
+from dexter_model.prompt import format_task_prompt, split_baked_device  # noqa: F401  (re-exported)
 
 
 class TaskStatus(IntEnum):
@@ -889,20 +889,6 @@ def _place_buttons(
         origin_s,
     )
     return placed[:, :width].tolist()
-
-
-def split_baked_device(task: str) -> tuple[str | None, str]:
-    baked_device = re.match(r"Device: (\S+)\. ", task)
-    if baked_device is None:
-        return None, task
-    return baked_device.group(1), task[baked_device.end() :]
-
-
-def format_task_prompt(task: str, device: str | None, width: int, height: int) -> str:
-    baked_device, instruction = split_baked_device(task)
-    device = baked_device if device is None else device
-    prefix = f"Device: {device}. " if device else ""
-    return f"{prefix}Screen: {width}x{height}. Task: {instruction}"
 
 
 def require_prompt_tokenizer_processor(preprocessor) -> TokenizerProcessorStep:
