@@ -109,10 +109,12 @@ class PynputInput:
         self._keyboard.write(text)
 
     def press_keys(self, keys: Sequence[str]) -> None:
+        if not keys:
+            raise ValueError("press_keys needs at least one key")
+        targets = [self._resolve_key(key) for key in keys]
         held = []
         try:
-            for key in keys:
-                target = self._resolve_key(key)
+            for target in targets:
                 self._keyboard.press(target)
                 held.append(target)
         finally:
@@ -349,9 +351,13 @@ class LinuxDesktop:
             time.sleep(0.01)
 
     def release_all(self) -> None:
-        self.input.up("left")
-        self.input.up("right")
-        self._left = self._right = False
+        try:
+            self.input.up("left")
+        finally:
+            try:
+                self.input.up("right")
+            finally:
+                self._left = self._right = False
 
     def type_text(self, text: str) -> None:
         self.input.type_text(text)
