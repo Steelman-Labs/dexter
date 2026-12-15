@@ -24,7 +24,7 @@ from dexter_client.config import (
     TOOK_CONTROL,
 )
 from dexter_client.mouse import ButtonName, RawMouse
-from vla_client.screen import JPEG_QUALITY, ScreenPoint, WindowInfo
+from vla_client.screen import JPEG_QUALITY, ScreenPoint, WindowInfo, choose_display
 from vla_client.session import (
     ENDED_PHASES,
     LIVE_PHASES,
@@ -450,7 +450,7 @@ class Player:
         if isinstance(view, Rect):
             return view
         if view is None:
-            return self.screen.displays()[0]
+            return choose_display(self.screen.displays())
         windows = self.screen.windows()
         for window in windows:
             if window.id == view:

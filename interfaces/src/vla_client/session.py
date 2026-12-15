@@ -54,6 +54,7 @@ from vla_client.screen import (
     MouseIntent,
     MousePolicy,
     ScreenPoint,
+    choose_display,
     screen_to_norm,
     sizeable,
 )
@@ -1347,10 +1348,7 @@ class ThinSession:
             threading.Thread(target=target, name=name, daemon=True).start()
 
     def main_display(self) -> Rect:
-        displays = self.desktop.display_rects()
-        if not displays:
-            raise RuntimeError("no display found")
-        return displays[0]
+        return choose_display(self.desktop.display_rects())
 
     def state(self) -> SessionState:
         with self.lock:

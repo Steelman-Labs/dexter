@@ -1,5 +1,6 @@
 import io
 import math
+import os
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -13,6 +14,26 @@ from PIL import Image
 
 from vla_client.config import JPEG_QUALITY, MIN_WINDOW_SIDE, SILENT_FRAME_INTERVALS
 from vla_protocol import PlayNumbers, Rect
+
+
+DISPLAY_ENV = "DEXTER_DISPLAY"
+
+
+def choose_display(displays: Sequence[Rect], choice: str | None = None) -> Rect:
+    """The display to stream: DEXTER_DISPLAY is "main" (default), "external" or an index from the act listing.
+
+    A missing external display or index falls back to the main one, so unplugging a monitor does not break sessions.
+    """
+    if not displays:
+        raise RuntimeError("no display found")
+    choice = (os.environ.get(DISPLAY_ENV, "") if choice is None else choice).strip().lower()
+    if choice in ("", "main", "0"):
+        return displays[0]
+    if choice == "external":
+        return displays[1] if len(displays) > 1 else displays[0]
+    if choice.isdigit() and int(choice) < len(displays):
+        return displays[int(choice)]
+    return displays[0]
 
 
 @dataclass(frozen=True)

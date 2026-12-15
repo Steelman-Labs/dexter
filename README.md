@@ -61,6 +61,8 @@ uv run dexter-server serve --host 127.0.0.1 --port 8765 --device mlx
 
 The MLX path produces 700ms+ of round-trip latency, which the model was not trained to deal with. Some gestures might fail and overall quality is not great. But it's enough to try.
 
+With more than one monitor, the client streams the main display. Set `DEXTER_DISPLAY=external`, or the display's index from the `act` listing, to stream another one. A missing display falls back to the main one.
+
 ### GPU on RunPod
 
 Run the pytorch server on any 4090-class GPU.
