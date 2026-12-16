@@ -166,7 +166,8 @@ Steer the batch with act:
 - remove drops queued ids. stop empties the queue and stops the playing action.
 - An action that started cannot be rewritten or removed. To play it again, send it with a new id.
 
-A failed action holds the batch at itself, and the actions after it wait. Look at the frame. An act with no actions
+A pointer timeout or an impossible verdict holds the batch, just like any other failed action.
+The actions after it wait. Look at the frame. An act with no actions
 and no remove keeps the hold. The next act with actions or remove lets the batch go on from the head of its queue: send
 the failed action again by its id to retry or rewrite it, or remove it to skip it. A new action you add then plays after
 the failed one.
