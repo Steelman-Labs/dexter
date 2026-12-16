@@ -42,6 +42,7 @@ from dexter_client.actions import (
 from dexter_client.config import UI_SETTLE_S
 from dexter_client.feedback import action_feedback
 from dexter_mcp.config import (
+    ACT_DESCRIPTION,
     DEFAULT_WAIT_S,
     ID_PATTERN,
     KEY_REFUSED_TEXT,
@@ -50,6 +51,8 @@ from dexter_mcp.config import (
     OPENING_TAKES_NO_ACTIONS,
     PIXEL_X,
     PIXEL_Y,
+    POINTER_END,
+    POINTER_GUIDANCE,
     WATCH_DESCRIPTION,
 )
 from dexter_mcp.mouse_mode import DIRECT, MouseMode
@@ -123,9 +126,16 @@ class McpPointer(Pointer):
 
 class PointerSpec(StepSpec):
     tool: Literal["pointer"] = Field(
-        description="The VLA model plays one instruction until the first button release or timeout_s."
+        description="Ask the VLA model to perform one mouse gesture, including clicks, drags, drawing and scrolling."
     )
-    instruction: str
+    instruction: str = Field(
+        description=POINTER_GUIDANCE + '\n'
+        'Click the "Сохранить" button\n'
+        'Drag "Buy milk" onto "Fix the bike"\n'
+        'Drag diagonally from the top left to the bottom right of the blank canvas\n'
+        'Drag the "Opacity" slider to 50%\n'
+        'Scroll down until "Settings" is visible'
+    )
     view: Selector | Area | None = Field(
         default=None,
         description="Aim the model at a window ID, KDE selector or rectangle. Keep the target and a nearby label "
@@ -133,8 +143,13 @@ class PointerSpec(StepSpec):
         "Rectangles use screen points by default. Set relative_to=frame for pixels of the last image. "
         "Defaults to the selected window or display. Button input and scroll outside the view hold the batch.",
     )
-    timeout_s: float = Field(default=DEFAULT_POINTER_TIMEOUT_S, gt=0, le=MAX_POINTER_TIMEOUT_S)
-    end: Literal["release", "status"] = "release"
+    timeout_s: float = Field(
+        default=DEFAULT_POINTER_TIMEOUT_S,
+        gt=0,
+        le=MAX_POINTER_TIMEOUT_S,
+        description="Time limit for the gesture. Exceeding timeout_s holds the batch. wait_s only limits the current call.",
+    )
+    end: Literal["release", "status"] = Field(default="release", description=POINTER_END)
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
         view = pixels.selected if self.view is None else resolve_view(self.view, pixels.session, pixels.frame)
@@ -306,7 +321,7 @@ def act_tool(mode: MouseMode) -> types.Tool:
     }[mode]
     return tool_definition(
         "act",
-        (mode.guidance + "\n" if mode.guidance else "") + "Open with no actions. Send steps in order, then poll for updates.",
+        (mode.guidance + "\n" if mode.guidance else "") + ACT_DESCRIPTION,
         args,
         read_only=False,
     )

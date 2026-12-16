@@ -184,7 +184,7 @@ class App:
         lines = [f"adapter: {type(adapter).__name__}", f"mouse mode: {self.mouse_mode}"]
         if hasattr(adapter, "child_command"):
             lines.append(f"input: {getattr(adapter, 'input_backend', 'portal')}")
-            lines.append(f"clipboard typing: {getattr(adapter, 'clipboard_typing', False)}")
+            lines.append(f"clipboard typing: {adapter.clipboard_typing}")
             lines.append(f"capture helper: {bool(shutil.which(adapter.child_command[0]))}")
         address = self.configuration.address
         if address is None:

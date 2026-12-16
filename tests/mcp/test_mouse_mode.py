@@ -1,5 +1,6 @@
 """Exercise the same session and queue paths as a client with a stale tool schema."""
 
+import json
 import os
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import pytest
 from dexter_client import BatchStatus
 from dexter_mcp.mouse_mode import MouseMode
 from dexter_mcp.pointer import OutsideView, ViewGuard
-from dexter_mcp.tools import SessionTools
+from dexter_mcp.tools import ActArgs, SessionTools
 from tests.mcp.support import NOTES, text_of
 from tests.mcp.test_tools import home_env, initialize_with
 from vla_client.screen import MouseCommand, ScreenPoint
@@ -59,6 +60,29 @@ def test_stdio_advertises_the_configured_mouse_mode(mode, tmp_path):
         assert mode.value in listing.tools[0].description
         assert "scroll by pixel yourself" not in init.instructions
         assert "local_only=true" not in init.instructions
+
+    # The planner may only have tools/list. Both example calls must parse
+    # without access to the skill or to the server's longer instructions.
+    act_tool, _, setup = listing.tools
+    opening, example = [json.loads(line) for line in act_tool.description.splitlines() if line.startswith("{")]
+    assert not ActArgs.model_validate(opening).actions
+    batch = ActArgs.model_validate(example)
+    assert batch.wait_until == "idle"
+    assert [step.tool for step in batch.actions] == ["pointer"]
+    assert batch.actions[0].tool in offered
+    assert batch.actions[0].view.relative_to == "frame"
+    pointer = schema["$defs"]["PointerSpec"]["properties"]
+    prompts = pointer["instruction"]["description"]
+    assert "English" in prompts
+    assert 'Click the "Сохранить" button' in prompts
+    assert 'Drag "Buy milk" onto "Fix the bike"' in prompts
+    for gesture in ("canvas", "slider", "Scroll"):
+        assert gesture in prompts
+    assert "destination" in pointer["view"]["description"]
+    assert "released" in pointer["end"]["description"]
+    assert "status" in pointer["end"]["description"]
+    assert "timeout_s" in pointer["timeout_s"]["description"]
+    assert '{"check":true}' in setup.description
 
 
 @pytest.mark.parametrize("mode", [MouseMode.VLA_ONLY, MouseMode.VLA_FIRST])
@@ -163,10 +187,10 @@ def test_vla_only_cannot_replace_even_a_timed_out_pointer(holder, thin_factory):
 def test_vla_first_checks_screen_points_after_frame_scaling(holder, thin_factory, desktop):
     tools, thin = ready(holder, thin_factory, MouseMode.VLA_FIRST)
     thin.ends_with = PointerHow.TIMED_OUT
-    act(tools, POINTER, watch=7, wait_s=2)
+    act(tools, POINTER, watch=7, max_width=300, wait_s=2)
     with pytest.raises(Refused, match="vla-first"):
-        act(tools, {**CLICK, "y": 420})
-    act(tools, {**CLICK, "x": 85, "y": 85}, wait_s=2)
+        act(tools, CLICK)
+    act(tools, {**CLICK, "x": 20, "y": 20}, wait_s=2)
     assert ("move", ScreenPoint(50, 60)) in desktop.events
 
 

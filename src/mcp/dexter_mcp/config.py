@@ -140,6 +140,23 @@ DIRECT_INSTRUCTIONS = """- click, drag, move, scroll: raw mouse input at x and y
 the pointer first. Use raw actions only for a target where a pointer action failed. click takes button left or right
 and count 1 to 3. scroll takes notches, and negative notches scroll down.
 """
+ACT_DESCRIPTION = r"""Open the session with no actions. Read the returned frame before sending a batch.
+{}
+Use a fresh ID per step. This drag example fits the 1280x920 Playground. Measure view on your own frame.
+{"actions":[{"id":"milk","tool":"pointer","instruction":"Drag \"Buy milk\" onto \"Fix the bike\"","view":{"relative_to":"frame","x":228,"y":40,"w":492,"h":340}}],"wait_until":"idle"}
+By default act returns on the first update. Use wait_until=idle to wait for the batch, bounded by wait_s.
+Poll with {} while work remains. Retry a held step with the same ID. If a released gesture missed, use a new ID.
+Use inspect=true to list windows. On KDE select a window in a separate idle call."""
+POINTER_GUIDANCE = (
+    "Describe one gesture in English. Start with a verb, quote visible labels exactly in their original language "
+    "and omit the final period. For a drag, name both the item and a visible destination."
+)
+POINTER_END = (
+    "Use release for a click or drag. It stops at the first button release. "
+    "A released result only means the button went up. Verify the effect in the frame. "
+    "Use status for gestures such as scrolling that may have no release. It waits for the model to report "
+    "complete or impossible. Both modes respect timeout_s."
+)
 INSTRUCTIONS = f"""Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
 {MOUSE_INTRO}
 
@@ -155,9 +172,8 @@ name a control that an earlier action of the batch opens by its visible label. G
 the session. The next action plays as soon as the previous one ends.
 
 Action kinds:
-- pointer: the VLA model plays one short instruction until the first button release or timeout_s. Use it for clicks,
-drags and scrolls on targets you name by their visible text. One target per instruction works best. A pointer action
-with end "status" plays until the model says its task is complete or impossible, so it can hold up to about 3 targets.
+- pointer: the VLA operates the mouse for clicks, drags, drawing and scrolling. {POINTER_GUIDANCE}
+{POINTER_END}
 {DIRECT_INSTRUCTIONS}- type: types text into the app in front. Set sensitive=true for private text to suppress previews and action echoes.
 - key: presses keys together, such as ["cmd", "a"] for a shortcut or ["enter"] for one key.
 - wait: holds the batch for some seconds, such as while a page loads.
@@ -167,12 +183,14 @@ finishes, is held, or reaches wait_s. Poll with act while work remains. Each rep
 actions, what is playing, the queue and the newest frame.
 The batch plays on while you read it. The frame shows what you name as watch: a window number or a screen area in
 points. Both watch and view accept relative_to="frame" for pixels of the last image. The defaults are the selected
-window or main display. Use watch to inspect a small area without changing the model's view.
+window or main display. The server may expand the model crop. A pointer press or scroll outside view holds the batch.
+Keep the target and a distinguishing label in view. For drags include the full path and both ends.
+Batch predictable steps. Check the frame before a step that depends on where a previous gesture landed.
 
 Steer the batch with act:
 - An action with a queued id rewrites that action. An action with a new id is added after the queue.
 - remove drops queued ids. stop empties the queue and stops the playing action.
-- An action that started cannot be rewritten or removed. To play it again, send it with a new id.
+- A playing action cannot be rewritten or removed. Use a new id to repeat a completed action.
 
 A pointer timeout or an impossible verdict holds the batch, just like any other failed action.
 The actions after it wait. Look at the frame. An act with no actions
@@ -194,9 +212,8 @@ Call close when done. A session that ends, for example at the server's idle time
 next act opens a new session. When the user moves the mouse for a second while a batch plays, the session ends and
 the news says the user took control. Ask the user before you close it and act again.
 
-The first call opens setup forms when none is set up. They ask where the model runs. A user who picks the hosted API
-and has no key can join the waitlist for the Dexter-1 4B API there. Call setup when the server refuses the key or the
-user wants another server or the waitlist. The act that opens a session walks the user through the macOS permissions
+With DEXTER_SERVER_URL set, setup only supports check=true. Otherwise setup can configure the server in forms.
+The act that opens a session walks the user through the macOS permissions
 in forms when one is off. No restart is needed. Once the user has played enough pointer actions, one close asks the
 user in a form whether to join the waitlist.
 """
