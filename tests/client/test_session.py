@@ -973,14 +973,29 @@ def test_a_failed_watch_during_start_makes_connect_raise_its_reason_and_hold_not
     with pytest.raises(TakeoverLost) as error:
         connect(fake_adapter, local_address, ready_within_s=5)
     assert error.value.cause is cause
-    for thread in threading.enumerate():
-        if thread.name == "dexter-teardown":
-            thread.join(5)
     assert not fake_adapter.lock_state.held
     assert fake_adapter.order[-1] == "lock_release"
     assert fake_adapter.order.count("lock_release") == 1
     assert fake_adapter.order.count("permissions_exit") == 1
+    assert fake_adapter.watches[0].stop_count == 1
     assert thin_factory.made == []
+
+
+def test_watch_failure_during_construction_does_not_open_an_orphan_session(
+    fake_adapter, thin_factory, local_address
+):
+    cause = RuntimeError("watch disconnected while constructing the session")
+    thin_factory.configure = lambda thin: fake_adapter.watches[0].fail(cause)
+
+    with pytest.raises(TakeoverLost) as error:
+        open_session(fake_adapter, local_address)
+
+    assert error.value.cause is cause
+    assert "thin_open" not in fake_adapter.order
+    assert fake_adapter.order[-5:] == TEARDOWN
+    assert thin_factory.made[0].close_count == 1
+    assert fake_adapter.watches[0].stop_count == 1
+    assert not fake_adapter.lock_state.held
 
 
 def test_a_server_key_refusal_reaches_the_caller_as_a_session_error(fake_adapter, thin_factory, local_address):

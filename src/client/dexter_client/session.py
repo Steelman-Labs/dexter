@@ -184,6 +184,7 @@ class DexterSession:
         hosted = address is not None and address.hosted
         api = KeyWatchingApi(address.url, address.key, self.note_refusal) if hosted else None
         self.thin = make_thin_session(self.adapter, address, self.desktop, self.adapter.capture(), api, link_loss)
+        self.require_not_ending()
         self.thin.open()
         self.require_not_ending()
         self.player = Player(Controls(self.thin, self.desktop), self.error_for, self.end_by)
@@ -427,9 +428,12 @@ def open_session(
         raise ValueError("a session with no server ends at once, so it needs LinkLoss.KEEP_LOCAL")
     session = DexterSession(adapter, takeover_s)
     try:
-        session.start(address, prompt, link_loss)
+        # A watch can report failure before its handle or the thin session has
+        # been assigned. Defer cleanup until startup has published both.
+        with session.teardown_lock:
+            session.start(address, prompt, link_loss)
     except BaseException:
-        session.resources.release()
+        session.tear_down()
         raise
     return session
 
