@@ -1,3 +1,6 @@
+import json
+import logging
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,8 +10,16 @@ import numpy as np
 from mlx.utils import tree_flatten, tree_unflatten
 
 from dexter_mlx.config import FP32_SUFFIXES, RENAMED, TORCH_HEAD_PREFIXES, VLM_PREFIX
-from dexter_mlx.decoder import TextDecoder, TextShape
-from dexter_mlx.vision import VisionShape, VisionTower
+from dexter_mlx.decoder import (
+    NeuralEngineDecoder,
+    TextDecoder,
+    TextShape,
+    layer_projections,
+    out_projection,
+)
+from dexter_mlx.vision import NeuralEngineVision, VisionShape, VisionTower
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -33,12 +44,36 @@ class PrefixInputs:
 
 @dataclass(frozen=True)
 class PrefixOutputs:
-    embeds: np.ndarray
-    hidden: np.ndarray
+    embeds: mx.array
+    hidden: mx.array
+
+
+class CheckpointRows:
+    """Rows of one fp32 safetensors checkpoint tensor through a memory map."""
+
+    def __init__(self, weights_file: Path, key: str):
+        with open(weights_file, "rb") as f:
+            header_size = struct.unpack("<Q", f.read(8))[0]
+            entry = json.loads(f.read(header_size))[key]
+        if entry["dtype"] != "F32":
+            raise ValueError(f"{key} is {entry['dtype']}, expected F32")
+        start, _ = entry["data_offsets"]
+        self.table = np.memmap(
+            weights_file,
+            np.float32,
+            "r",
+            offset=8 + header_size + start,
+            shape=tuple(entry["shape"]),
+        )
+
+    def __call__(self, ids: np.ndarray, dtype: mx.Dtype) -> mx.array:
+        return mx.array(np.asarray(self.table[ids])).astype(dtype)
 
 
 class MlxBackbone(nn.Module):
-    def __init__(self, text: TextShape, vision: VisionShape, state_dim: int, head_tokens: int):
+    def __init__(
+        self, text: TextShape, vision: VisionShape, state_dim: int, head_tokens: int
+    ):
         super().__init__()
         self.embed_tokens = nn.Embedding(1, text.hidden)
         self.state_proj = nn.Linear(state_dim, text.hidden)
@@ -46,24 +81,106 @@ class MlxBackbone(nn.Module):
         self.visual = VisionTower(vision)
         self.language = TextDecoder(text)
 
-    def encode_prefix(self, inputs: PrefixInputs) -> PrefixOutputs:
+    def encode_prefix(
+        self,
+        inputs: PrefixInputs,
+        vision: NeuralEngineVision | None = None,
+        ane_decoder: NeuralEngineDecoder | None = None,
+    ) -> PrefixOutputs:
         dtype = self.embed_tokens.weight.dtype
+        images = [inputs.frame] + ([inputs.fovea] if inputs.fovea is not None else [])
+        towers = None
+        if vision is not None and not vision.failed:
+            try:
+                towers = vision(images)
+            except Exception:
+                vision.failed = True
+                log.warning(
+                    "Neural Engine vision failed; disabling it and recomputing on the GPU",
+                    exc_info=True,
+                )
+                towers = None
+        if towers is not None and not all(
+            mx.isfinite(tower).all().item() for tower in towers
+        ):
+            log.warning(
+                "non-finite Neural Engine vision output; recomputing the towers on the GPU"
+            )
+            towers = None
+        if towers is None:
+            towers = [self.encode_image(image) for image in images]
+        mx.eval(towers)
+        text_rows = getattr(self, "text_rows", None)
         sources = {
-            inputs.segments["TEXT"]: self.embed_tokens(mx.array(inputs.token_ids)),
-            inputs.segments["STATE"]: self.state_proj(mx.array(inputs.projection_state).astype(dtype)),
+            inputs.segments["TEXT"]: text_rows(inputs.token_ids, dtype)
+            if text_rows is not None
+            else self.embed_tokens(mx.array(inputs.token_ids)),
+            inputs.segments["STATE"]: self.state_proj(
+                mx.array(inputs.projection_state).astype(dtype)
+            ),
         }
         if inputs.fovea is not None:
-            sources[inputs.segments["FOVEA"]] = self.encode_image(inputs.fovea)[None]
+            sources[inputs.segments["FOVEA"]] = towers[1][None]
         sources[inputs.segments["HEAD"]] = self.head_tokens.weight[None]
-        sources[inputs.segments["FRAME"]] = self.encode_image(inputs.frame)[None]
+        sources[inputs.segments["FRAME"]] = towers[0][None]
         embeds = gather_slots(inputs, sources)
-        hidden = self.language(embeds, inputs.positions)
-        mx.eval(embeds, hidden)
-        return PrefixOutputs(embeds=np.asarray(embeds.astype(mx.float32)), hidden=np.asarray(hidden.astype(mx.float32)))
+        mx.eval(embeds)
+        hidden = None
+        if ane_decoder is not None and not ane_decoder.failed:
+            try:
+                hidden = ane_decoder(embeds, inputs.positions)
+            except Exception:
+                ane_decoder.failed = True
+                log.warning(
+                    "Neural Engine decoder failed; disabling it and recomputing on the GPU",
+                    exc_info=True,
+                )
+                hidden = None
+            if hidden is not None and not mx.isfinite(hidden).all().item():
+                log.warning(
+                    "non-finite Neural Engine decoder output; recomputing the decoder on the GPU"
+                )
+                hidden = None
+        if hidden is None:
+            hidden = self.gpu_decoder()(embeds, inputs.positions)
+        mx.eval(hidden)
+        return PrefixOutputs(embeds=embeds, hidden=hidden)
+
+    def release_decoder_linears(self, weights_file: Path) -> None:
+        """Drop the GPU copy of decoder linear weights once Core ML holds them; reloaded on fallback."""
+        for layer in self.language.layers:
+            for linear in (
+                *layer_projections(layer).values(),
+                out_projection(layer),
+                layer.mlp.gate_proj,
+                layer.mlp.up_proj,
+                layer.mlp.down_proj,
+            ):
+                linear.weight = mx.zeros((0,), dtype=linear.weight.dtype)
+        self.reload_from = weights_file
+
+    def gpu_decoder(self) -> TextDecoder:
+        weights_file = getattr(self, "reload_from", None)
+        if weights_file is not None:
+            log.warning("reloading the GPU decoder's weights for a fallback")
+            dtype = self.embed_tokens.weight.dtype
+            loaded = {}
+            for key, value in mx.load(str(weights_file), format="safetensors").items():
+                name = map_checkpoint_key(key)
+                if name is not None and name.startswith("language."):
+                    loaded[name.removeprefix("language.")] = convert_tensor(
+                        name, value, dtype
+                    )
+            self.language.update(tree_unflatten(list(loaded.items())))
+            mx.eval(self.language.parameters())
+            self.reload_from = None
+        return self.language
 
     def encode_image(self, image: Image) -> mx.array:
         dtype = self.embed_tokens.weight.dtype
-        return self.visual(mx.array(image.patches).astype(dtype), image.height, image.width)
+        return self.visual(
+            mx.array(image.patches).astype(dtype), image.height, image.width
+        )
 
 
 def gather_slots(inputs: PrefixInputs, sources: dict[int, mx.array]) -> mx.array:
@@ -76,7 +193,9 @@ def gather_slots(inputs: PrefixInputs, sources: dict[int, mx.array]) -> mx.array
     bank = mx.concatenate([source.astype(dtype) for source in sources.values()], axis=1)
     slots = mx.array(starts[inputs.segment] + inputs.index)
     gathered = mx.take_along_axis(bank, slots[..., None], axis=1)
-    return mx.where(mx.array(inputs.pad_masks)[..., None], gathered, mx.zeros_like(gathered))
+    return mx.where(
+        mx.array(inputs.pad_masks)[..., None], gathered, mx.zeros_like(gathered)
+    )
 
 
 def map_checkpoint_key(key: str) -> str | None:
@@ -100,7 +219,9 @@ def convert_tensor(name: str, value: mx.array, dtype: mx.Dtype) -> mx.array:
     return value.astype(mx.float32 if name.endswith(FP32_SUFFIXES) else dtype)
 
 
-def load_backbone_weights(model: MlxBackbone, weights_file: Path, dtype: mx.Dtype) -> None:
+def load_backbone_weights(
+    model: MlxBackbone, weights_file: Path, dtype: mx.Dtype
+) -> None:
     loaded = {}
     for key, value in mx.load(str(weights_file)).items():
         name = map_checkpoint_key(key)
@@ -108,13 +229,22 @@ def load_backbone_weights(model: MlxBackbone, weights_file: Path, dtype: mx.Dtyp
             loaded[name] = convert_tensor(name, value, dtype)
     expected = {name: value.shape for name, value in tree_flatten(model.parameters())}
     expected["embed_tokens.weight"] = loaded["embed_tokens.weight"].shape
-    missing, unknown = expected.keys() - loaded.keys(), loaded.keys() - expected.keys()
+    missing, unknown = (
+        expected.keys() - loaded.keys(),
+        loaded.keys() - expected.keys(),
+    )
     if missing or unknown:
-        raise ValueError(f"MLX backbone weights: missing {sorted(missing)}, unknown {sorted(unknown)}")
+        raise ValueError(
+            f"MLX backbone weights: missing {sorted(missing)}, unknown {sorted(unknown)}"
+        )
     wrong = {
-        name: (loaded[name].shape, shape) for name, shape in expected.items() if loaded[name].shape != tuple(shape)
+        name: (loaded[name].shape, shape)
+        for name, shape in expected.items()
+        if loaded[name].shape != tuple(shape)
     }
     if wrong:
-        raise ValueError(f"MLX backbone weights of the wrong shape, loaded vs expected: {wrong}")
+        raise ValueError(
+            f"MLX backbone weights of the wrong shape, loaded vs expected: {wrong}"
+        )
     model.update(tree_unflatten(list(loaded.items())))
     mx.eval(model.parameters())
