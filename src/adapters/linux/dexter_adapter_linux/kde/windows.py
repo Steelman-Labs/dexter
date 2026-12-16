@@ -48,6 +48,11 @@ class Workspace:
             raise RuntimeError("KWin reported no monitors")
 
     def bind(self, displays: tuple[Rect, ...]) -> None:
+        # KDE can send the whole workspace as one PipeWire stream. Keep the
+        # stream rectangle for capture, but only allow input on real outputs.
+        if displays == (bounds(self.monitors),) and displays[0] not in self.monitors:
+            self.available = self.monitors
+            return
         if not displays or not set(displays).issubset(self.monitors):
             raise ValueError(f"shared displays {displays} do not match KWin monitors {self.monitors}")
         self.available = displays
@@ -56,6 +61,10 @@ class Workspace:
         if position_known:
             return display
         matches = [r for r in self.monitors if (r.w, r.h) == (display.w, display.h)]
+        if not matches:
+            desktop = bounds(self.monitors)
+            if (display.w, display.h) == (desktop.w, desktop.h):
+                return desktop
         if len(matches) != 1:
             raise ValueError(f"portal omitted the position of a {display.w}x{display.h} monitor with no unique match")
         return matches[0]
