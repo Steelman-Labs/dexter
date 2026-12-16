@@ -138,7 +138,8 @@ The first act opens the session. Send it with no actions, because it refuses the
 the first news, or after wait_s, with the displays, the visible windows with their numbers and a frame. Plan the first
 batch from that frame and send it in the next act. It plays the moment the session is ready. The news "session ready"
 names the model when the server reports it. If the session ends before it is ready, the news says so and lists the
-queued steps that did not play.
+queued steps that did not play. Use setup with check=true to diagnose a missing model. For explicitly model-free
+work open with local_only=true. Call close before switching modes.
 
 Work in batches. One act holds every action the next part of the task needs, in order. A batch can cross screens:
 name a control that an earlier action of the batch opens by its visible label. Give every action an id that is new in

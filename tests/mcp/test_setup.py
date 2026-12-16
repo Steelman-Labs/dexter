@@ -767,3 +767,61 @@ def test_setup_still_shows_the_form_and_the_remote_choices_when_uv_is_unset(rig,
     (result,) = built.call(user, ("setup", {}))
     assert text_of(result.content) == f"Dexter-1 is set up with your own server at {DEFAULT_OWN_URL}."
     assert "Local inference is not ready" in user.messages[0]
+
+
+def test_local_only_can_inspect_and_close_without_a_saved_model_or_a_setup_form(rig, tmp_path):
+    built = Built(rig, tmp_path, Servers({}), HostedApi())
+    status, opened, refused, closed, after = built.call(
+        None,
+        ("setup", {"check": True}),
+        ("act", {"local_only": True, "wait_s": 0}),
+        ("act", {"actions": [{"tool": "pointer", "id": "p", "instruction": "Click Save"}]}),
+        ("close", {}),
+        ("act", {"wait_s": 0}),
+    )
+    assert "model: unset" in text_of(status.content)
+    assert not opened.isError
+    assert built.addresses == [None]
+    assert refused.isError
+    assert "Pointer needs the model" in text_of(refused.content)
+    assert "session closed" in text_of(closed.content)
+    assert after.isError
+    assert "setup" in text_of(after.content)
+
+
+def test_close_restores_configured_model_after_local_only(rig, tmp_path):
+    address = ServerAddress("ws://localhost:8765/ws", None)
+    built = Built(rig, tmp_path, Servers({}), HostedApi(), address=address)
+    opened, switched, closed, online = built.call(
+        None,
+        ("act", {"local_only": True, "wait_s": 0}),
+        ("act", {"local_only": False}),
+        ("close", {}),
+        ("act", {"wait_s": 0}),
+    )
+    assert not opened.isError
+    assert not closed.isError
+    assert not online.isError
+    assert switched.isError
+    assert "Call close" in text_of(switched.content)
+    assert built.addresses == [None, address]
+
+
+@pytest.mark.parametrize(
+    "url,location",
+    [
+        ("ws://127.0.0.1:8765/ws", "loopback port 8765"),
+        ("ws://localhost:9000/ws", "loopback port 9000"),
+        ("wss://[::1]/ws", "loopback port 443"),
+        ("ws://localhost.example.org/ws", "network"),
+        ("ws://gpu.example.org:8765/ws", "network"),
+    ],
+)
+def test_setup_check_describes_the_endpoint_without_exposing_credentials(rig, tmp_path, url, location):
+    address = ServerAddress(url + "?query=private", None)
+    built = Built(rig, tmp_path, Servers({}), HostedApi(), address=address)
+    result = built.app.check_setup()
+    assert f"model endpoint: {location}" in result
+    assert "model probe: none" in result
+    assert "private" not in result
+    assert not built.addresses

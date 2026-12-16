@@ -1549,7 +1549,10 @@ class ThinSession:
         except Cancelled:
             log.info("the open was cancelled")
         except Exception as error:
-            log.exception("the live session did not open")
+            if isinstance(self.endpoint, NoServer):
+                log.info("using local input without a pointer model")
+            else:
+                log.exception("the live session did not open")
             self.failure = error
             self.lose_link(reason_of(error))
 

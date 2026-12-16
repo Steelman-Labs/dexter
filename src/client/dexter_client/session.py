@@ -493,7 +493,7 @@ class SessionHolder:
     def __init__(
         self,
         adapter: Adapter,
-        address: ServerAddress,
+        address: ServerAddress | None,
         *,
         prompt: Callable[[Permission], bool] | None = None,
         takeover_s: float = DEFAULT_TAKEOVER_S,
@@ -513,7 +513,11 @@ class SessionHolder:
         with self.lifecycle:
             if self.session is None:
                 self.session = open_session(
-                    self.adapter, self.address, prompt=self.prompt, takeover_s=self.takeover_s
+                    self.adapter,
+                    self.address,
+                    prompt=self.prompt,
+                    takeover_s=self.takeover_s,
+                    link_loss=LinkLoss.KEEP_LOCAL if self.address is None else LinkLoss.END_SESSION,
                 )
                 return self.session, True
             error = self.session.ended_error()

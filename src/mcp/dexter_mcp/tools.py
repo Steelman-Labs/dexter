@@ -214,6 +214,9 @@ ActionSpec = Annotated[
 
 
 class ActArgs(BaseModel):
+    local_only: bool | None = Field(
+        default=None, strict=True, description="Open without a model for raw actions only. Close before changing mode."
+    )
     actions: list[ActionSpec] = Field(
         default_factory=list,
         description="Play in the order listed, from the place of the first queued id among them, or after the queue.",
@@ -238,6 +241,14 @@ class ActArgs(BaseModel):
         default=None,
         description="KDE: select and focus a window by number, UUID, title or class:substring. "
         "Send window alone while idle, without actions, watch, stop or remove.",
+    )
+
+
+class SetupArgs(BaseModel):
+    check: bool = Field(
+        default=False,
+        strict=True,
+        description="Report adapter, mouse mode and model status without opening a desktop session or changing settings.",
     )
 
 
@@ -268,10 +279,10 @@ TOOL_DEFINITIONS = (
 SESSION_TOOL_NAMES = frozenset(tool.name for tool in TOOL_DEFINITIONS)
 SETUP_TOOL = tool_definition(
     "setup",
-    "Ask the user in forms where Dexter-1 runs: the Steelman hosted API with an API key, or their own server. A user "
-    "with no key for the hosted API can join the waitlist for the Dexter-1 4B API there. Save the answer and connect to "
-    "it. The first act runs it when Dexter-1 is not set up. Call it again for a new key, a new server or the waitlist.",
-    NoArgs,
+    'Use {"check":true} to inspect the desktop adapter and model connection. '
+    "The first act starts a managed local model. For other offline servers, start a local one yourself "
+    "or ask the user to start a remote one. Use {} for setup forms only when DEXTER_SERVER_URL is unset.",
+    SetupArgs,
     read_only=False,
 )
 
@@ -381,6 +392,8 @@ class SessionTools:
         watch = run.selected if args.watch is None else resolve_view(args.watch, session, run.frame)
         pixels = Pixels(run.frame, session, run.selected)
         actions = [spec.action(pixels, run.main_display()) for spec in args.actions]
+        if self.holder.address is None and any(isinstance(a, Pointer) for a in actions):
+            raise Refused("Pointer needs the model. Call close, then act without local_only.")
         if any(isinstance(action, (Click, Drag, Move, Scroll)) for action in actions):
             if run.frame_window is not None and (run.frame is None or session.view_rect(run.frame_window) != run.frame.rect):
                 raise Refused("The window moved or resized. Call act without actions to refresh the frame.")

@@ -44,6 +44,16 @@ You can name the scroll area: `Scroll the "Category" list until "Cable Splitters
 
 A vague scroll instruction can be read as a click.
 
+## Before using the model
+
+When the schema supports it, call `setup` with `{"check":true}` before opening a VLA session. If the model does not answer, determine where the configured server runs.
+
+- For a local server, start it yourself using its installed launcher and configured endpoint. If Dexter manages it locally, the first normal `act` starts it. Check for an existing process first. A local port may also be a tunnel to a remote host.
+- For a remote server, ask the user to start it. Wait for confirmation and check connectivity again. Keep the configured endpoint.
+- A busy server is running. An authentication refusal needs a credential fix. Neither calls for starting another server.
+
+After local startup, allow time for loading, retry the probe and wait for `session ready`. If startup fails, report the failure. Do not silently substitute `local_only` for model work. When testing VLA, verify an actual `pointer` action and its result on screen.
+
 ## Execution
 
 Call `act` with `{}` to open the session. This first call rejects actions and returns the available displays, window numbers, and a frame. Plan the first batch from that frame.
