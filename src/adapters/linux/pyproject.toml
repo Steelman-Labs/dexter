@@ -20,6 +20,10 @@ dependencies = [
 dexter-client = { workspace = true }
 dexter-interfaces = { workspace = true }
 
+[tool.hatch.build]
+# The native hook force-includes its own build only in platform wheels.
+exclude = ["/dexter_adapter_linux/wayland/dexter-wayland-capture"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["dexter_adapter_linux"]
 

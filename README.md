@@ -156,6 +156,21 @@ Send `screenshot` to your planner, turn its answer into actions, and repeat. A f
 
 ## Development
 
+### Run the Linux plugin from a checkout
+
+From the repository root, install the workspace and build the PipeWire helper for Wayland. The build needs a C compiler, pkg-config and the development files for libpipewire-0.3. On Ubuntu the packages are `build-essential pkg-config libpipewire-0.3-dev`. X11 can skip the helper.
+
+```sh
+uv sync --frozen --package dexter-mcp --group dev
+.venv/bin/python src/adapters/linux/hatch_build.py
+```
+
+Set the MCP command to the absolute path of `.venv/bin/dexter-mcp`. Run the client in the graphical session so it inherits the correct session bus, display and runtime directory. Use the existing setup flow or set `DEXTER_SERVER_URL` to an existing server. A local server usually listens at `ws://127.0.0.1:8765/ws`.
+
+The Codex and Claude Code manifests in [plugins/dexter](plugins/dexter) register the same stdio server. The plugin also includes the planning skill, a launcher for pinned dependencies, and a Playground that opens once on a normal installation. The standard launcher uses release packages. To test the plugin from this checkout, set `DEXTER_MCP_BIN` in the host environment to the absolute path above. This explicitly skips the download and first-run page. Enable only one registration named `dexter`.
+
+### Run the test suites
+
 ```
 uv sync
 uv run pytest
