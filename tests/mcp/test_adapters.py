@@ -1,4 +1,5 @@
 import importlib
+import sys
 from types import ModuleType
 
 import pytest
@@ -122,6 +123,7 @@ def test_an_x11_session_offers_no_display_change(tmp_path):
     assert system.change_display is None
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="loads the native macOS permissions adapter")
 def test_a_mac_names_the_app_in_its_prompt_and_tells_a_stale_process_to_reconnect(tmp_path):
     system = select_system("darwin", {}, data_dir=tmp_path, logs=tmp_path)
     assert "for the app Terminal" in system.prompt_text(Permission.ACCESSIBILITY, "Terminal")

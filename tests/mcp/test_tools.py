@@ -14,7 +14,6 @@ import pytest
 from mcp.client.stdio import stdio_client
 from PIL import Image
 
-from dexter_adapter_mac.desktop import resolve_key
 from dexter_client import Ended, KeyRefused, Report, StepResult, StepStatus, TakeoverLost, UserTookControl
 from dexter_client.actions import Click, Step
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
@@ -28,6 +27,13 @@ from vla_client.session import ActionFailed, EndRule, Phase, Refused, SessionSta
 from vla_protocol import Rect
 
 from .support import DISPLAY, NOTES, images_of, text_of
+
+if sys.platform == "darwin":
+    from dexter_adapter_mac.desktop import resolve_key
+elif sys.platform == "win32":
+    from dexter_adapter_windows.keyboard import resolve_key
+else:
+    from dexter_adapter_linux.keysyms import keysym_for_key as resolve_key
 
 SKILL = Path(__file__).parents[2] / "plugins" / "dexter" / "skills" / "plan-with-the-vla" / "SKILL.md"
 
