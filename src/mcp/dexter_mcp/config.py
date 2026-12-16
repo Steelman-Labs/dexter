@@ -155,8 +155,9 @@ and count 1 to 3. scroll takes notches, and negative notches scroll down.
 - key: presses keys together, such as ["cmd", "a"] for a shortcut or ["enter"] for one key.
 - wait: holds the batch for some seconds, such as while a page loads.
 
-act returns at the first action that ends, or after wait_s. Then call act with no actions again and again until the
-queue is empty. Each result brings the result of each action that ended, what plays, the queue and the newest frame.
+By default act returns on the first news or after wait_s. With wait_until="idle", it waits until the batch
+finishes, is held, or reaches wait_s. Poll with act while work remains. Each reply includes the completed
+actions, what is playing, the queue and the newest frame.
 The batch plays on while you read it. The frame shows what you name as watch: a window number or a screen area in
 points. Both watch and view accept relative_to="frame" for pixels of the last image. The defaults are the selected
 window or main display. Use watch to inspect a small area without changing the model's view.

@@ -218,6 +218,9 @@ class ActArgs(BaseModel):
         default_factory=list,
         description="Play in the order listed, from the place of the first queued id among them, or after the queue.",
     )
+    wait_until: Literal["news", "idle"] = Field(
+        default="news", description="Return on first news, or when the queue drains or is held. wait_s bounds both."
+    )
     remove: list[str] = Field(default_factory=list, description="Queued ids to drop.")
     stop: bool = Field(default=False, description="Empty the queue and stop the playing action, before the change.")
     wait_s: float = Field(
@@ -389,7 +392,7 @@ class SessionTools:
         # Keep the long poll outside this lock so stop and steering stay responsive.
         with run.edit_lock:
             watch, news = self.submit(run, args)
-        report = session.report(args.wait_s)
+        report = session.report(args.wait_s, until_idle=args.wait_until == "idle")
         limits = replace(IMAGE_LIMITS, max_width=args.max_width)
         frame, error = self.frame_for(run, report.state, watch, limits)
         extra = None

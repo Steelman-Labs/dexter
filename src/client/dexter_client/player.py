@@ -294,12 +294,17 @@ class Player:
         batch.final = BatchResult(status, results, None, batch.discarded, None, error)
         return batch.final
 
-    def wait_events(self, wait_s: float) -> None:
+    def wait_events(self, wait_s: float, *, until_idle: bool = False) -> None:
         require_wait(wait_s)
         deadline = time.monotonic() + wait_s
         with self.cond:
             self.observe_state()
-            while not self.events and not self.quit and self.news_can_come():
+            while not self.quit and self.news_can_come():
+                if until_idle:
+                    if self.held is not None or self.halt_error is not None:
+                        return
+                elif self.events:
+                    return
                 left = deadline - time.monotonic()
                 if left <= 0:
                     return

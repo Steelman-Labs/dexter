@@ -354,9 +354,9 @@ class DexterSession:
         self.require_live()
         return self.require_started().player.submit(actions)
 
-    def report(self, wait_s: float) -> Report:
+    def report(self, wait_s: float, *, until_idle: bool = False) -> Report:
         player = self.require_started().player
-        player.wait_events(wait_s)
+        player.wait_events(wait_s, until_idle=until_idle)
         return player.take_report(self.state())
 
     def stop(self) -> None:
