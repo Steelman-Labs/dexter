@@ -16,6 +16,7 @@ class ImageLimits:
     max_side: int
     max_tokens: int
     token_side: int
+    max_width: int | None = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,10 @@ def make_frame(jpeg: bytes, rect: Rect, limits: ImageLimits | None, alive: Calla
     if limits is None:
         return Frame(jpeg, rect, image.width, image.height, alive)
     size = shown_size(limits, image.width, image.height)
+    if limits.max_width is not None and size[0] > limits.max_width:
+        if limits.max_width < 1:
+            raise ValueError("max_width must be positive")
+        size = limits.max_width, max(1, round(image.height * limits.max_width / image.width))
     if size == image.size:
         return Frame(jpeg, rect, image.width, image.height, alive)
     buffer = io.BytesIO()
