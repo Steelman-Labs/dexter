@@ -3,6 +3,7 @@ import time
 from collections.abc import Sequence
 from threading import Event
 
+from dexter_adapter_linux.clipboard import ClipboardUnavailable, paste_text
 from dexter_adapter_linux.wayland import config
 from dexter_adapter_linux.wayland.keysyms import keysym_for_character, keysym_for_key
 from dexter_adapter_linux.wayland.link import Link
@@ -27,8 +28,9 @@ def keysym_for_typed_character(character: str, index: int) -> int:
 
 
 class WaylandDesktop:
-    def __init__(self, link: Link) -> None:
+    def __init__(self, link: Link, *, clipboard_typing: bool = False) -> None:
         self.link = link
+        self.clipboard_typing = clipboard_typing
         self.left_down = False
         self.right_down = False
         self.held_keysyms: list[int] = []
@@ -104,11 +106,28 @@ class WaylandDesktop:
                 self.release_keysyms(held)
 
     def type_text(self, text: str, stopped: Event) -> None:
+        if not text or stopped.is_set():
+            return
+        if self.clipboard_typing:
+            self.link.require_alive()
+            try:
+                paste_text(text, stopped, self.press_keys)
+                return
+            except ClipboardUnavailable:
+                if not text.isascii():
+                    raise
         keysyms = [keysym_for_typed_character(character, index) for index, character in enumerate(text)]
         for keysym in keysyms:
             if stopped.is_set():
                 return
             self.press_keysyms([keysym])
+
+    def paste_terminal(self, text: str, stopped: Event) -> None:
+        if not self.clipboard_typing:
+            raise ClipboardUnavailable("terminal paste requires Wayland clipboard typing")
+        if text and not stopped.is_set():
+            self.link.require_alive()
+            paste_text(text, stopped, self.press_keys, terminal=True)
 
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
         if not keys:
@@ -116,12 +135,14 @@ class WaylandDesktop:
         keysyms = [keysym_for_key(name) for name in keys]
         if stopped.is_set():
             return
-        self.press_keysyms(keysyms)
+        self.press_keysyms(keysyms, stopped)
 
-    def press_keysyms(self, keysyms: list[int]) -> None:
+    def press_keysyms(self, keysyms: list[int], stopped: Event | None = None) -> None:
         pressed: list[int] = []
         try:
             for keysym in keysyms:
+                if stopped is not None and stopped.is_set():
+                    return
                 self.link.notify("NotifyKeyboardKeysym", "iu", (keysym, config.KEY_PRESSED))
                 with self.held_lock:
                     self.held_keysyms.append(keysym)
