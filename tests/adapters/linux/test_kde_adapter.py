@@ -312,3 +312,71 @@ def test_device_failure_closes_granted_screencast_and_does_not_fall_back(kde, mo
     assert bus.bus_closed
     assert "SelectDevices" not in bus.names()
     assert bus.names().count("Close") == 1
+
+
+@pytest.mark.parametrize("with_position", [False, True])
+def test_one_combined_stream_maps_both_offset_monitors_but_not_the_gaps(kde, with_position):
+    module, bridge = kde
+    primary = Rect(1920, 0, 3440, 1440)
+    secondary = Rect(0, 682, 1920, 1080)
+    layout = Rect(0, 0, 5360, 1762)
+    bridge.outputs = [dict(name="DP-1", **primary.to_map()), dict(name="DP-2", **secondary.to_map())]
+    props = {"size": (5360, 1762)}
+    if with_position:
+        props["position"] = (0, 0)
+    bus = FakeBus(streams=[(7, props)])
+    adapter = wayland(module, bus)
+    with adapter.permissions() as permissions:
+        ensure_permissions(permissions)
+        desktop = adapter.desktop()
+        assert desktop.display_rects() == (layout, primary, secondary)
+        assert all(output["available"] for output in adapter.output_details())
+        assert adapter.link.display == layout
+        capture = adapter.capture()
+        capture.start(layout)
+        capture.stop()
+        for point in (ScreenPoint(2010, 120), ScreenPoint(105, 784)):
+            desktop.click(point, "left", 1, threading.Event())
+        moves = bus.notifications("NotifyPointerMotionAbsolute")
+        assert [m[-1][-3:] for m in moves] == [(7, 2010.0, 120.0), (7, 105.0, 784.0)]
+        sent = len(bus.notifications())
+        for gap in (ScreenPoint(100, 100), ScreenPoint(2500, 1600)):
+            with pytest.raises(ValueError, match="outside"):
+                desktop.click(gap, "left", 1, threading.Event())
+        assert len(bus.notifications()) == sent
+
+
+def test_screencast_rejects_mixing_a_combined_stream_with_an_output(kde):
+    module, _ = kde
+    streams = [(7, {"size": (2080, 800)}), stream(8, LEFT)]
+    bus = FakeBus(properties={(SCREEN_CAST, "version"): 4}, streams=streams)
+    adapter = wayland(module, bus, input_backend="uinput")
+    with pytest.raises(ValueError, match="do not match"), adapter.permissions() as permissions:
+        ensure_permissions(permissions)
+    assert "OpenPipeWireRemote" not in bus.names()
+    assert bus.bus_closed
+
+
+def test_combined_stream_uses_kwin_origin_and_keeps_stream_relative_input(kde):
+    module, _ = kde
+    bus = FakeBus(streams=[(14, {"size": (2080, 800)})])
+    adapter = wayland(module, bus)
+    with adapter.permissions() as permissions:
+        ensure_permissions(permissions)
+        desktop = adapter.desktop()
+        assert desktop.display_rects() == (Rect(-800, 0, 2080, 800), LEFT, RIGHT)
+        assert adapter.link.display == desktop.display_rects()[0]
+        desktop.move(ScreenPoint(-750, 30), threading.Event())
+        desktop.move(ScreenPoint(50, 40), threading.Event())
+        moves = bus.notifications("NotifyPointerMotionAbsolute")
+        assert [m[-1][-3:] for m in moves] == [(14, 50.0, 30.0), (14, 850.0, 40.0)]
+
+
+@pytest.mark.parametrize("props", [{"size": (2080, 799)}, {"size": (2080, 800), "position": (0, 0)}])
+def test_near_matches_and_incorrect_origins_do_not_grant_the_desktop(kde, props):
+    module, _ = kde
+    bus = FakeBus(streams=[(9, props)])
+    with pytest.raises(ValueError, match="no unique match|do not match"), wayland(module, bus).permissions() as permissions:
+        ensure_permissions(permissions)
+    assert not bus.notifications()
+    assert bus.bus_closed
