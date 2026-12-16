@@ -52,6 +52,7 @@ from dexter_mcp.config import (
     PIXEL_Y,
     WATCH_DESCRIPTION,
 )
+from dexter_mcp.mouse_mode import DIRECT, MouseMode
 from dexter_mcp.pointer import PointerResult, UnreachedTarget, ViewGuard
 from dexter_mcp.render import (
     IMAGE_LIMITS,
@@ -91,7 +92,7 @@ class Pixels:
 class StepSpec(BaseModel):
     id: str = Field(
         pattern=ID_PATTERN,
-        description="Names the action for later steering. A queued id rewrites that action; a new id adds one.",
+        description="Give each new step a fresh ID. Reuse an ID to rewrite a queued step or retry a held step.",
     )
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
@@ -126,7 +127,11 @@ class PointerSpec(StepSpec):
     )
     instruction: str
     view: Selector | Area | None = Field(
-        default=None, description="A window, KDE selector or rectangle. Use relative_to=frame for pixels of the last image."
+        default=None,
+        description="Aim the model at a window ID, KDE selector or rectangle. Keep the target and a nearby label "
+        "visible. For a drag, include the source, path and destination. Narrow a busy view after a miss. "
+        "Rectangles use screen points by default. Set relative_to=frame for pixels of the last image. "
+        "Defaults to the selected window or display. Button input and scroll outside the view hold the batch.",
     )
     timeout_s: float = Field(default=DEFAULT_POINTER_TIMEOUT_S, gt=0, le=MAX_POINTER_TIMEOUT_S)
     end: Literal["release", "status"] = "release"
@@ -226,28 +231,21 @@ ActionSpec = Annotated[
 ]
 
 
-class ActArgs(BaseModel):
-    local_only: bool | None = Field(
-        default=None, strict=True, description="Open without a model for raw actions only. Close before changing mode."
-    )
-    actions: list[ActionSpec] = Field(
-        default_factory=list,
-        description="Play in the order listed, from the place of the first queued id among them, or after the queue.",
-    )
-    wait_until: Literal["news", "idle"] = Field(
-        default="news", description="Return on first news, or when the queue drains or is held. wait_s bounds both."
-    )
+class ActOptions(BaseModel):
     remove: list[str] = Field(default_factory=list, description="Queued ids to drop.")
     stop: bool = Field(default=False, description="Empty the queue and stop the playing action, before the change.")
     wait_s: float = Field(
         default=DEFAULT_WAIT_S,
         ge=0,
         le=MAX_WAIT_S,
-        description=f"Return after this many seconds, at most {MAX_WAIT_S:g}.",
+        description=f"Wait at most {MAX_WAIT_S:g} seconds per call. Returning early leaves the queue running.",
     )
     watch: Selector | Area | None = Field(default=None, description=WATCH_DESCRIPTION)
     max_width: int | None = Field(
         default=None, gt=0, description="Upper bound in pixels for this reply. Frame coordinates use the resulting size."
+    )
+    wait_until: Literal["news", "idle"] = Field(
+        default="news", description="Return on first news, or when the queue drains or is held. wait_s bounds both."
     )
     inspect: bool = Field(default=False, description="Include displays, window IDs and KDE focus information.")
     window: Selector | WindowRequest | None = Field(
@@ -255,6 +253,28 @@ class ActArgs(BaseModel):
         description="KDE: select and focus a window by number, UUID, title or class:substring. "
         "Send window alone while idle, without actions, watch, stop or remove.",
     )
+
+
+ACTIONS_DESCRIPTION = (
+    "Omit on the first call. Then send ordered steps. Rewriting a queued ID inserts the batch at that step."
+)
+
+
+class ModelActArgs(ActOptions):
+    actions: list[ActionSpec] = Field(default_factory=list, description=ACTIONS_DESCRIPTION)
+
+
+class ActArgs(ModelActArgs):
+    local_only: bool | None = Field(
+        default=None, strict=True, description="Open without a model for raw actions only. Close before changing mode."
+    )
+
+
+GuidedAction = Annotated[PointerSpec | KeySpec | TypeSpec | WaitSpec, Field(discriminator="tool")]
+
+
+class VlaOnlyArgs(ActOptions):
+    actions: list[GuidedAction] = Field(default_factory=list, description=ACTIONS_DESCRIPTION)
 
 
 class SetupArgs(BaseModel):
@@ -278,21 +298,26 @@ def tool_definition(name: str, description: str, args: type[BaseModel], *, read_
     )
 
 
-TOOL_DEFINITIONS = (
-    tool_definition(
+def act_tool(mode: MouseMode) -> types.Tool:
+    args = {
+        MouseMode.AUTO: ActArgs,
+        MouseMode.VLA_FIRST: ModelActArgs,
+        MouseMode.VLA_ONLY: VlaOnlyArgs,
+    }[mode]
+    return tool_definition(
         "act",
-        "Open the session when none is held, then queue, rewrite or remove actions by id, and return at the first news "
-        "or after wait_s with the news and the newest frame. With no actions and no remove it only waits. The batch "
-        "plays on after it returns.",
-        ActArgs,
+        (mode.guidance + "\n" if mode.guidance else "") + "Open with no actions. Send steps in order, then poll for updates.",
+        args,
         read_only=False,
-    ),
-    tool_definition("close", "End the session and free the screen.", NoArgs, read_only=False),
-)
+    )
+
+
+CLOSE_TOOL = tool_definition("close", "End the session and free the screen.", NoArgs, read_only=False)
+TOOL_DEFINITIONS = (act_tool(MouseMode.AUTO), CLOSE_TOOL)
 SESSION_TOOL_NAMES = frozenset(tool.name for tool in TOOL_DEFINITIONS)
 SETUP_TOOL = tool_definition(
     "setup",
-    'Use {"check":true} to inspect the desktop adapter and model connection. '
+    'Use {"check":true} to inspect the desktop adapter, mouse mode and model connection. '
     "The first act starts a managed local model. For other offline servers, start a local one yourself "
     "or ask the user to start a remote one. Use {} for setup forms only when DEXTER_SERVER_URL is unset.",
     SetupArgs,
@@ -334,7 +359,10 @@ def finished_batch_change(run: Run, actions: list[Action], remove: list[str]) ->
 
 
 class SessionTools:
-    def __init__(self, holder: SessionHolder, on_closed: Callable[[CloseResult], None]) -> None:
+    def __init__(
+        self, holder: SessionHolder, on_closed: Callable[[CloseResult], None], *, mouse_mode: MouseMode = MouseMode.AUTO
+    ) -> None:
+        self.mouse_mode = MouseMode(mouse_mode)
         self.holder = holder
         self.on_closed = on_closed
         self.run: Run | None = None
@@ -373,6 +401,7 @@ class SessionTools:
 
     async def act(self, arguments: dict) -> list[types.ContentBlock]:
         args = ActArgs.model_validate(arguments)
+        self.mouse_mode.check_local(local_only=args.local_only)
         log.info(
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
@@ -407,14 +436,17 @@ class SessionTools:
         actions = [spec.action(pixels, run.main_display()) for spec in args.actions]
         if self.holder.address is None and any(isinstance(a, Pointer) for a in actions):
             raise Refused("Pointer needs the model. Call close, then act without local_only.")
-        if any(isinstance(action, (Click, Drag, Move, Scroll)) for action in actions):
+        if any(isinstance(action, DIRECT) for action in actions):
+            if self.mouse_mode is not MouseMode.AUTO:
+                held = run.batch.progress().held if run.batch is not None else None
+                self.mouse_mode.check_change(actions, held, session, editing=args.stop or bool(args.remove))
             if run.frame_window is not None and (run.frame is None or session.view_rect(run.frame_window) != run.frame.rect):
                 raise Refused("The window moved or resized. Call act without actions to refresh the frame.")
         return watch, self.apply(run, actions, args.remove, stop=args.stop)
 
     def execute(self, run: Run, args: ActArgs, *, opened: bool) -> list[types.ContentBlock]:
         session = run.session
-        # Window changes and input must use the same frame and selection.
+        # A second caller cannot reuse a held step between validation and edit.
         # Keep the long poll outside this lock so stop and steering stay responsive.
         with run.edit_lock:
             watch, news = self.submit(run, args)
@@ -435,6 +467,7 @@ class SessionTools:
             error,
             news=tuple(news),
             extra=extra,
+            allow_direct=self.mouse_mode is not MouseMode.VLA_ONLY,
         )
 
     def apply(self, run: Run, actions: list[Action], remove: list[str], *, stop: bool) -> list[str]:

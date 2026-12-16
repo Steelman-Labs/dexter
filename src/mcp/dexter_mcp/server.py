@@ -26,7 +26,6 @@ from dexter_mcp.adapters import System
 from dexter_mcp.config import (
     DISPLAY_CHANGED,
     DISTRIBUTION,
-    INSTRUCTIONS,
     LOG_RETENTION_S,
     NO_FORMS,
     SERVER_NAME,
@@ -35,17 +34,20 @@ from dexter_mcp.config import (
     THIS_MAC_DONE,
     THIS_MAC_UNSUPPORTED,
     WAITLIST_OFFER_AFTER_POINTERS,
+    instructions_for,
 )
 from dexter_mcp.forms import Ask, FormClosed
 from dexter_mcp.local import LocalRuntime
+from dexter_mcp.mouse_mode import MouseMode
 from dexter_mcp.render import text_block
 from dexter_mcp.setup import DisplayChange, SetupCancelled, SetupFlow
 from dexter_mcp.tools import (
+    CLOSE_TOOL,
     SESSION_TOOL_NAMES,
     SETUP_TOOL,
-    TOOL_DEFINITIONS,
     SessionTools,
     SetupArgs,
+    act_tool,
 )
 from dexter_mcp.waitlist import JoinWaitlist, Usage, join_waitlist, offer_waitlist
 from dexter_setup.flow import Configuration, Selection, Source, commit
@@ -89,7 +91,9 @@ class App:
         *,
         takeover_s: float = 1.0,
         local_start_s: float = 0.0,
+        mouse_mode: MouseMode = MouseMode.AUTO,
     ) -> None:
+        self.mouse_mode = MouseMode(mouse_mode)
         self.system = system
         self.app_support = app_support
         self.usage = Usage(app_support)
@@ -134,7 +138,7 @@ class App:
             self.holder = SessionHolder(
                 self.adapter, address, prompt=self.prompt_user, takeover_s=self.takeover_s
             )
-            self.tools = SessionTools(self.holder, self.count_closed)
+            self.tools = SessionTools(self.holder, self.count_closed, mouse_mode=self.mouse_mode)
         return self.tools
 
     def prompt_user(self, permission: Permission) -> bool:
@@ -170,14 +174,14 @@ class App:
                 local.close()
 
     def tool_list(self) -> list[types.Tool]:
-        return [*TOOL_DEFINITIONS, SETUP_TOOL]
+        return [act_tool(self.mouse_mode), CLOSE_TOOL, SETUP_TOOL]
 
     def configured(self) -> bool:
         return self.configuration.address is not None
 
     def check_setup(self) -> str:
         adapter = self.adapter if self.adapter is not None else self.system.adapter()
-        lines = [f"adapter: {type(adapter).__name__}"]
+        lines = [f"adapter: {type(adapter).__name__}", f"mouse mode: {self.mouse_mode}"]
         if hasattr(adapter, "child_command"):
             lines.append(f"input: {getattr(adapter, 'input_backend', 'portal')}")
             lines.append(f"clipboard typing: {getattr(adapter, 'clipboard_typing', False)}")
@@ -185,7 +189,8 @@ class App:
         address = self.configuration.address
         if address is None:
             lines.append("model: unset")
-            lines.append("act with local_only=true works without a model")
+            if self.mouse_mode is MouseMode.AUTO:
+                lines.append("act with local_only=true works without a model")
         elif address.hosted:
             lines.append("model: hosted API configured (not contacted)")
         else:
@@ -207,6 +212,7 @@ class App:
             return local_only
         if not isinstance(requested, bool):
             raise ValueError("local_only must be a boolean")
+        self.mouse_mode.check_local(local_only=requested)
         if held and requested != local_only:
             raise Refused("Call close before switching the session mode.")
         return requested
@@ -364,7 +370,7 @@ def build_server(app: App) -> Server:
     server = Server(
         SERVER_NAME,
         version=importlib.metadata.version(DISTRIBUTION),
-        instructions=INSTRUCTIONS,
+        instructions=instructions_for(app.mouse_mode),
         lifespan=lambda _server: app_lifespan(app),
     )
 

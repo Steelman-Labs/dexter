@@ -15,7 +15,13 @@ Use Dexter-1 for sequences of mouse actions, moving targets, maps, canvases, and
 
 The tools are `act`, `close`, and `setup`. Send each Dexter-1 instruction inside `act.actions` with `"tool": "pointer"`. This field selects the action type inside the batch.
 
-Use Dexter-1 first for mouse work. Use raw `click`, `drag`, `move`, or `scroll` actions to correct a missed step. Use `key` for a known keyboard shortcut and `type` for text.
+Use `pointer` for mouse work, `key` for known shortcuts and `type` for text. Check the mouse mode with `setup` and `{"check":true}` when the schema supports it. Follow the active server policy even if a cached tool list or a saved example offers more actions.
+
+- `vla-only` requires `pointer` for every mouse gesture, including drawing. Do not emulate mouse input through scripts, other tools or a second MCP server. If the task cannot be completed through VLA, report which step failed.
+- `vla-first` allows one direct correction only for a pointer held after timeout, impossible or blocked out-of-view input. Check the frame. Send one replacement with the held ID and keep all points inside its original view. Do not combine the correction with `stop`, `remove` or other actions.
+- `auto` allows direct mouse corrections. Only this mode supports opening with `local_only=true`.
+
+A released click can miss. For a new VLA attempt after release, use a fresh ID, quote the label exactly as displayed and narrow the view.
 
 ## Prompting
 
@@ -36,11 +42,11 @@ Keep instructions specific:
 - Prefer visible labels and nearby landmarks over grid coordinates such as "second row, third column".
 - Name an unknown target by kind and position, such as `Click the first item in the list`.
 - Make conditional choices yourself from the screen instead of adding "if available" or "if needed" to an instruction.
-- Keep typing in a separate `type` action after the action that focuses the field.
+- Keep typing in a separate `type` action after the action that focuses the field. If the schema offers `sensitive`, set it to `true` for private input to hide the preview and suppress text in action reports.
 
 For scrolling, name the direction and quote the exact text that should become visible: `Scroll down until "Nordic cabinet" is visible`. Use `up` to scroll up.
 
-You can name the scroll area: `Scroll the "Category" list until "Cable Splitters" shows`. Avoid vague targets such as "until the product prices show" or a bare `Scroll down`. Use a raw `scroll` action when there is no target text to name.
+You can name the scroll area: `Scroll the "Category" list until "Cable Splitters" shows`. Avoid vague targets such as "until the product prices show" or a bare `Scroll down`. When no label is visible, identify the scrollable region and direction.
 
 A vague scroll instruction can be read as a click.
 
@@ -85,6 +91,10 @@ Keep the target window visible and in front. Use a Dexter-1 action's `view` to f
 
 Use `watch` to choose the frame returned to you. Both `watch` and `view` accept a returned window number or an area in screen points. Changing `view` does not change `watch`.
 
+Check the current tool schema before using optional arguments. If available, `wait_until: "idle"` waits for the batch to finish or stop at a failed step, bounded by `wait_s`. An area with `relative_to: "frame"` uses the pixels of the last image. Check the reported size if the chat preview is smaller.
+
+On KDE, if the schema offers `window`, call `act` with `{"inspect":true}`, then `{"window":7}` using the returned ID. Verify focus in the new frame. Send input in subsequent calls. Use `{"window":{"op":"release"}}` when done with that target. Wayland terminal paste uses `"paste":"terminal"` on the `type` action.
+
 Do not send mouse or keyboard input outside the batch while it plays. Call `act` with `{"stop": true}` to stop the playing action and clear the queue.
 
 ## Verification
@@ -117,7 +127,7 @@ If `search_focus` failed and the frame shows the field at the top, send:
 }
 ```
 
-If Dexter-1 missed the target, replace that step with a raw mouse action. Its coordinates are pixels of the last returned frame. Raw actions can share a batch with Dexter-1 actions.
+If the active mode permits a raw correction, use pixels of the last returned frame. Only `auto` accepts a batch mixing raw mouse actions with model instructions.
 
 For raw `click`, use `button` as `left` or `right` and `count: 2` for a double-click. A raw `scroll` uses `notches`; negative values scroll down.
 

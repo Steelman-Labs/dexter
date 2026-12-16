@@ -8,6 +8,7 @@ import anyio
 
 from dexter_mcp.adapters import select_system
 from dexter_mcp.config import LOG_FORMAT, LOGGER_NAMES
+from dexter_mcp.mouse_mode import MouseMode
 from dexter_mcp.paths import app_support_dir, logs_dir
 from dexter_mcp.server import App, serve
 from dexter_setup.flow import Source, load_configuration
@@ -36,6 +37,10 @@ def main() -> None:
     logs = logs_dir()
     log_path = configure_process_log(logs, LOGGER_NAMES)
     log.info("Log file %s", log_path)
+    try:
+        mouse_mode = MouseMode(os.environ.get("DEXTER_MOUSE_MODE", "auto"))
+    except ValueError:
+        raise SystemExit("DEXTER_MOUSE_MODE must be auto, vla-first or vla-only") from None
     settings = Settings()
     support = app_support_dir()
     saved = SavedSetup(support)
@@ -56,6 +61,7 @@ def main() -> None:
         setup_note,
         takeover_s=settings.takeover_s,
         local_start_s=settings.local_start_s,
+        mouse_mode=mouse_mode,
     )
     anyio.run(serve, app)
 

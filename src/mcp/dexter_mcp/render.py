@@ -201,8 +201,12 @@ def refusal_line(event: Refusal) -> str:
     return f"{text}. Give it a new id to play it again" if event.kind == "set" else text
 
 
-def frame_lines(frame: Frame | None, frame_error: str | None) -> list[str]:
+def frame_lines(frame: Frame | None, frame_error: str | None, *, allow_direct: bool = True) -> list[str]:
     lines = [] if frame_error is None else [f"no frame: {frame_error}"]
+    if not allow_direct:
+        if frame is not None:
+            lines.append(f"frame: {frame.width}x{frame.height} pixels showing {describe_rect(frame.rect)} in screen points.")
+        return [*lines, "vla-only: use pointer for mouse actions."]
     if frame is None:
         return [*lines, "x and y of click, drag, move and scroll still refer to the last frame you got"]
     return [
@@ -221,6 +225,7 @@ def build_content(
     *,
     news: tuple[str, ...] = (),
     extra: str | None = None,
+    allow_direct: bool = True,
 ) -> list[types.ContentBlock]:
     lines = [report.state.shown()]
     lines += [f"news: {item}" for item in (*news, *event_lines(report, main_display))]
@@ -232,7 +237,7 @@ def build_content(
     if report.held is not None and report.state.phase in LIVE_PHASES:
         held = f"{report.held.id} {error_line(report.held.error)}"
         lines.append(f"held: {held}. The next act with actions or remove plays on from the head of the queue.")
-    lines += frame_lines(frame, frame_error)
+    lines += frame_lines(frame, frame_error, allow_direct=allow_direct)
     if extra is not None:
         lines.append(extra)
     blocks: list[types.ContentBlock] = [text_block("\n".join(lines))]

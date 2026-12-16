@@ -65,6 +65,22 @@ Wayland clipboard typing needs one seat, `ext-data-control-v1` and PyWayland. Th
 
 The clipboard helper snapshots the formats offered by the current owner, up to 32 MiB total and six seconds. It restores them after the transfer unless it observes a new owner. A new copy in the narrow gap between the last check and publication can still race the paste. A clipboard manager can read and retain the text. A read does not prove that the intended field received it. Check the frame before submitting a form.
 
+## MCP mouse modes
+
+Set `DEXTER_MOUSE_MODE` in the MCP launch environment. Reconnect that server and check `setup` with `{"check":true}` for the effective mode. The host chooses the policy for the whole server process. A tool call cannot override it. The Python client remains independent.
+
+| Mode | Allowed mouse input |
+| --- | --- |
+| `auto` (default) | Both `pointer` and direct mouse actions. Only this mode accepts `local_only=true`. |
+| `vla-first` | Start each target with `pointer`. One direct correction can replace a held pointer after a timeout, an impossible verdict or a press or scroll blocked by the view guard. |
+| `vla-only` | All mouse gestures go through `pointer`. The server omits `click`, `move`, `drag` and `scroll` from the schema and rejects any request containing one, including queue edits. |
+
+All modes retain typing, shortcuts, waits, window management and queue controls. A rejected request leaves any existing batch alone. Use a separate `{"stop":true}` to cancel it.
+
+In `vla-first`, use a tight `view` around the target. After an eligible failure, verify the frame and the remaining queue. Send **one** replacement with the same step ID, without `remove` or `stop`. Coordinates are pixels of the last returned frame. The server checks the resulting screen points against the failed step's original view, including both ends of a drag. A successful replacement resumes the queued steps. Dropping the failed step, retrying it or closing the session discards the previous opportunity.
+
+For example, if the held step was `save` and the Save button is visible at (66, 124) inside the original view, use `{"actions":[{"id":"save","tool":"click","x":66,"y":124}]}`. The server can verify the ID and bounds but cannot identify which control within that rectangle was intended. A `released` or `complete` result never grants a correction. For a visible miss, send a new `pointer` with a fresh ID and refine the instruction or view.
+
 ## Running the server
 
 Serving Dexter-1 requires a server producing model predictions and a special client.

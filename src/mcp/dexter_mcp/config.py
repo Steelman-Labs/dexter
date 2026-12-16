@@ -1,5 +1,7 @@
 import sys
 
+from dexter_mcp.mouse_mode import MouseMode
+
 SERVER_NAME = "dexter"
 DISTRIBUTION = "dexter-mcp"
 SETUP_FROM_ENVIRONMENT = (
@@ -131,15 +133,22 @@ EMPTY_KEY = "The key is empty."
 CANCELLED = "Setup was cancelled. Nothing was saved."
 
 DEFAULT_WAIT_S = 10.0
-INSTRUCTIONS = """Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
-model moves the real mouse for pointer actions, and you can also click, drag, move and scroll by pixel yourself.
+MOUSE_INTRO = "model moves the real mouse for pointer actions, and you can also click, drag, move and scroll by pixel yourself."
+LOCAL_INSTRUCTIONS = """ For explicitly model-free work, open with local_only=true and
+use raw actions. Call close before switching modes."""
+DIRECT_INSTRUCTIONS = """- click, drag, move, scroll: raw mouse input at x and y, which are pixels of the frame in the last result you got. Use
+the pointer first. Use raw actions only for a target where a pointer action failed. click takes button left or right
+and count 1 to 3. scroll takes notches, and negative notches scroll down.
+"""
+INSTRUCTIONS = f"""Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
+{MOUSE_INTRO}
 
 The first act opens the session. Send it with no actions, because it refuses them: no frame came yet. It returns at
 the first news, or after wait_s, with the displays, the visible windows with their numbers and a frame. Plan the first
 batch from that frame and send it in the next act. It plays the moment the session is ready. The news "session ready"
 names the model when the server reports it. If the session ends before it is ready, the news says so and lists the
-queued steps that did not play. Use setup with check=true to diagnose a missing model. For explicitly model-free
-work open with local_only=true. Call close before switching modes.
+queued steps that did not play. Use setup with check=true to diagnose a missing model. Start the configured local
+server or ask the user to start a remote server.{LOCAL_INSTRUCTIONS}
 
 Work in batches. One act holds every action the next part of the task needs, in order. A batch can cross screens:
 name a control that an earlier action of the batch opens by its visible label. Give every action an id that is new in
@@ -149,10 +158,7 @@ Action kinds:
 - pointer: the VLA model plays one short instruction until the first button release or timeout_s. Use it for clicks,
 drags and scrolls on targets you name by their visible text. One target per instruction works best. A pointer action
 with end "status" plays until the model says its task is complete or impossible, so it can hold up to about 3 targets.
-- click, drag, move, scroll: raw mouse input at x and y, which are pixels of the frame in the last result you got. Use
-the pointer first. Use raw actions only for a target where a pointer action failed. click takes button left or right
-and count 1 to 3. scroll takes notches, and negative notches scroll down.
-- type: types text into the app in front. Set sensitive=true for private text to suppress previews and action echoes.
+{DIRECT_INSTRUCTIONS}- type: types text into the app in front. Set sensitive=true for private text to suppress previews and action echoes.
 - key: presses keys together, such as ["cmd", "a"] for a shortcut or ["enter"] for one key.
 - wait: holds the batch for some seconds, such as while a page loads.
 
@@ -282,7 +288,7 @@ elif ON_LINUX:
     INSTRUCTIONS = with_changes(MAC_INSTRUCTIONS, LINUX_INSTRUCTION_CHANGES) + """
 On KDE use act with inspect=true for window IDs. Use window=<id> in a separate idle act to focus and select
 the target. Check the returned frame before sending actions. Use window={"op":"release"} to clear the selection.
-For a Wayland terminal use type with paste="terminal".
+For a Wayland terminal use type with paste="terminal". On Linux both enter and Return mean the Enter key.
 """
     THIS_MAC_CHOICE = "This computer"
     THIS_MAC_UNSUPPORTED = LOCAL_UNSUPPORTED_TEXT
@@ -295,3 +301,15 @@ For a Wayland terminal use type with paste="terminal".
         f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
         "cmd is the Super key. Return is an alias for enter."
     )
+
+
+def instructions_for(mode: MouseMode) -> str:
+    if mode is MouseMode.AUTO:
+        return INSTRUCTIONS
+    changes = (
+        (MOUSE_INTRO, "model moves the real mouse for pointer actions. " + mode.guidance),
+        (LOCAL_INSTRUCTIONS, ""),
+    )
+    if mode is MouseMode.VLA_ONLY:
+        changes += ((DIRECT_INSTRUCTIONS, ""),)
+    return with_changes(INSTRUCTIONS, changes)
