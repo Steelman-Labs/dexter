@@ -37,6 +37,7 @@ from dexter_mcp.config import (
     SHOWN_SIDE,
     TOOK_CONTROL_TEXT,
 )
+from dexter_mcp.pointer import PointerResult
 from mcp import types
 from vla_client.screen import WindowInfo
 from vla_client.session import LIVE_PHASES, EndRule, Phase, PointerEnd, Refused, SessionState
@@ -74,7 +75,8 @@ def news_line(state: SessionState) -> str:
 
 
 def pointer_line(end: PointerEnd) -> str:
-    return f"{end.how.value} after {end.seconds:g} s"
+    line = f"{end.how.value} after {end.seconds:g} s"
+    return ", ".join((line, *end.events)) if isinstance(end, PointerResult) else line
 
 
 def shown_pointer(action: Pointer, main_display: Rect) -> str:

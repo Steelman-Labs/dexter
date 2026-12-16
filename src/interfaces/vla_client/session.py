@@ -7,7 +7,9 @@ import ssl
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import partial
@@ -421,6 +423,20 @@ class MouseOutput(Protocol):
     def position(self) -> ScreenPoint: ...
 
     def apply(self, command: MouseCommand) -> None: ...
+
+
+MouseFilter = Callable[[Rect, MouseOutput], MouseOutput]
+_mouse_filter: ContextVar[MouseFilter | None] = ContextVar("pointer_output", default=None)
+
+
+@contextmanager
+def pointer_output(layer: MouseFilter) -> Iterator[None]:
+    """Decorate only the model's mouse for the current call, including any reconnect."""
+    token = _mouse_filter.set(layer)
+    try:
+        yield
+    finally:
+        _mouse_filter.reset(token)
 
 
 @dataclass(frozen=True)
@@ -1773,6 +1789,9 @@ class ThinSession:
                 raise Refused("refused, another pointer action plays")
             capture = self.fit_pointer_view(link, wanted)
             play = self.new_play(link, capture, instruction, uuid.uuid4().hex, end_rule)
+            layer = _mouse_filter.get()
+            if layer is not None:
+                play.player.mouse = layer(wanted, play.player.mouse)
             self.play = play
             play.begin()
         play.run(stopped, deadline)

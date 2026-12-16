@@ -52,6 +52,7 @@ from dexter_mcp.config import (
     PIXEL_Y,
     WATCH_DESCRIPTION,
 )
+from dexter_mcp.pointer import PointerResult, UnreachedTarget, ViewGuard
 from dexter_mcp.render import (
     IMAGE_LIMITS,
     build_content,
@@ -64,7 +65,7 @@ from dexter_mcp.render import (
 )
 from dexter_mcp.targets import Area, Selector, WindowRequest, manage_window, resolve_view, target_details
 from mcp import types
-from vla_client.session import LIVE_PHASES, EndRule, PointerEnd, PointerHow, Refused, View
+from vla_client.session import LIVE_PHASES, EndRule, PointerEnd, PointerHow, Refused, View, pointer_output
 from vla_protocol import Rect
 
 log = logging.getLogger(__name__)
@@ -101,9 +102,21 @@ class McpPointer(Pointer):
     """Keep later MCP steps on hold when the pointer could not reach its target."""
 
     def run(self, controls: Controls, stopped: threading.Event) -> PointerEnd:
-        end = super().run(controls, stopped)
+        events: list[str] = []
+        # A window id resolves at playback, potentially long after submission.
+        target = self.view if isinstance(self.view, Rect) else None
+
+        def guard(view, mouse):
+            nonlocal target
+            target = view
+            return ViewGuard(view, mouse, events)
+
+        with pointer_output(guard):
+            end = super().run(controls, stopped)
+        if events:
+            end = PointerResult(end.how, end.seconds, tuple(events))
         if end.how in (PointerHow.IMPOSSIBLE, PointerHow.TIMED_OUT) and not stopped.is_set():
-            raise RuntimeError(pointer_line(end))
+            raise UnreachedTarget(pointer_line(end), target)
         return end
 
 
