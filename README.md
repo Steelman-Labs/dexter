@@ -54,7 +54,7 @@ Add `--env DEXTER_API_KEY=<key>` when a key is required.
 
 #### Linux desktops
 
-Dexter runs under X11 and under Wayland.
+Dexter runs under X11 and under Wayland. See [KDE Plasma 6](src/adapters/linux/KDE.md) for KWin window selection and focus checks.
 
 - X11 needs the XTEST and XInput2 extensions, which every common X server has.
 - Wayland needs `xdg-desktop-portal` with the RemoteDesktop and ScreenCast portals and PipeWire. GNOME 46 is tested.
@@ -149,7 +149,7 @@ with connect(MacAdapter(), ServerAddress("ws://127.0.0.1:8765/ws", None)) as ses
 
 Send `screenshot` to your planner, turn its answer into actions, and repeat. A failed step holds the batch at itself, so later steps never land in the wrong place.
 
-- Pick the adapter for your system: `MacAdapter` from `dexter_adapter_mac`, `WindowsAdapter` from `dexter_adapter_windows`, and `X11Adapter` or `WaylandAdapter` from `dexter_adapter_linux`. `WaylandAdapter` takes a store with `load`, `replace` and `clear` for the portal restore token.
+- Pick the adapter for your system: `MacAdapter` from `dexter_adapter_mac`, `WindowsAdapter` from `dexter_adapter_windows`, and `X11Adapter` or `WaylandAdapter` from `dexter_adapter_linux`. The Linux package also exports `KdeX11Adapter` and `KdeWaylandAdapter`. `WaylandAdapter` takes a store with `load`, `replace` and `clear` for the portal restore token.
 - For the hosted server, use `ServerAddress("https://api.steelmanlabs.com", key)`.
 - The hosted server ends a session after 300 seconds without activity. Call `session.keepalive()` when your planner thinks longer than that.
 - When the user moves the mouse during a step, the session ends with `UserTookControl`. When Dexter can no longer watch the user's mouse, it ends with `TakeoverLost`. Open a new session to go on.

@@ -9,7 +9,7 @@ from dexter_adapter_linux.wayland.capture import WaylandFrameSource
 from dexter_adapter_linux.wayland.desktop import WaylandDesktop
 from dexter_adapter_linux.wayland.link import RECOVERY, Link
 from dexter_adapter_linux.wayland.permissions import WaylandPermissions
-from dexter_adapter_linux.wayland.portal import Bus, PortalDenied, open_portal
+from dexter_adapter_linux.wayland.portal import CURSOR_METADATA, Bus, PortalDenied, open_portal
 from dexter_adapter_linux.wayland.tokens import MemoryTokenStore, RestoreTokenStore
 from dexter_adapter_linux.wayland.watch import WaylandWatch
 from dexter_client.adapter import MouseWatch, ScreenLock, UserMouseHandler, WatchFailureHandler
@@ -31,6 +31,7 @@ def default_bus() -> Bus:
 
 class WaylandAdapter:
     name = Platform.LINUX
+    cursor_mode = CURSOR_METADATA
 
     def __init__(
         self,
@@ -84,7 +85,7 @@ class WaylandAdapter:
         self.denial = None
         bus = self.bus_factory()
         try:
-            portal = open_portal(bus, self.tokens)
+            portal = open_portal(bus, self.tokens, cursor_mode=self.cursor_mode)
         except PortalDenied as denied:
             bus.close()
             self.denial = str(denied)

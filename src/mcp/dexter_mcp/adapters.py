@@ -60,6 +60,14 @@ def session_kind(system: str, environ: Mapping[str, str]) -> SessionKind:
     raise UnsupportedSession(f"Dexter-1 runs on macOS, Windows and Linux, and this system is {system!r}.")
 
 
+def use_kde(environ: Mapping[str, str]) -> bool:
+    backend = environ.get("DEXTER_LINUX_BACKEND", "auto").lower()
+    if backend not in ("auto", "kde", "generic"):
+        raise ValueError("DEXTER_LINUX_BACKEND must be auto, kde or generic")
+    desktop = environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":")
+    return backend == "kde" or (backend == "auto" and "KDE" in desktop)
+
+
 def make_adapter(
     kind: SessionKind, importer: Importer, tokens: Callable[[], object], environ: Mapping[str, str] | None = None
 ) -> Adapter:
@@ -69,12 +77,15 @@ def make_adapter(
         return importer("dexter_adapter_windows").WindowsAdapter()
     if environ is None:
         environ = {}
+    kde = use_kde(environ)
     linux = importer("dexter_adapter_linux")
     if kind is SessionKind.X11:
-        return linux.X11Adapter()
-    clipboard = environ.get("DEXTER_WAYLAND_UNICODE", "0")
+        return linux.KdeX11Adapter() if kde else linux.X11Adapter()
+    clipboard = environ.get("DEXTER_WAYLAND_UNICODE", "1" if kde else "0")
     if clipboard not in ("0", "1"):
         raise ValueError("DEXTER_WAYLAND_UNICODE must be 0 or 1")
+    if kde:
+        return linux.KdeWaylandAdapter(tokens(), clipboard_typing=clipboard == "1")
     return linux.WaylandAdapter(tokens(), clipboard_typing=True) if clipboard == "1" else linux.WaylandAdapter(tokens())
 
 
