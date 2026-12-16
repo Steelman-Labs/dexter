@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "dexter-adapter-linux"
 version = "0.1.2"
-description = "The Dexter-1 adapter for Linux under X11 and Wayland"
+description = "The Dexter-1 adapter for Linux under X11, Wayland and Hyprland"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
@@ -14,6 +14,7 @@ dependencies = [
     "python-xlib>=0.33,<1; sys_platform == 'linux'",
     "mss>=10.2,<11; sys_platform == 'linux'",
     "jeepney>=0.9,<1; sys_platform == 'linux'",
+    "pywayland>=0.4.19,<0.5; sys_platform == 'linux'",
 ]
 
 [tool.uv.sources]

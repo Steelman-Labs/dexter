@@ -32,7 +32,7 @@ class Importer:
 
             return make
 
-        for label in ("MacAdapter", "WindowsAdapter", "X11Adapter", "WaylandAdapter", "MacHooks", "WindowsHooks", "LinuxHooks"):
+        for label in ("MacAdapter", "WindowsAdapter", "X11Adapter", "WaylandAdapter", "HyprlandAdapter", "MacHooks", "WindowsHooks", "LinuxHooks"):
             setattr(module, label, maker(label))
         return module
 
@@ -47,6 +47,9 @@ class Importer:
         ("linux", {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}, SessionKind.WAYLAND),
         ("linux", {"DISPLAY": ":0"}, SessionKind.X11),
         ("linux", {"XDG_SESSION_TYPE": "", "DISPLAY": ":0"}, SessionKind.X11),
+        ("linux", {"XDG_SESSION_TYPE": "wayland", "HYPRLAND_INSTANCE_SIGNATURE": "sig"}, SessionKind.HYPRLAND),
+        ("linux", {"WAYLAND_DISPLAY": "wayland-1", "HYPRLAND_INSTANCE_SIGNATURE": "sig"}, SessionKind.HYPRLAND),
+        ("linux", {"XDG_SESSION_TYPE": "x11", "HYPRLAND_INSTANCE_SIGNATURE": "sig"}, SessionKind.X11),
     ],
 )
 def test_the_session_kind_follows_the_phase_8_rules(system, environ, kind):
@@ -73,6 +76,7 @@ def test_a_missing_or_unsupported_session_is_refused_by_name(system, environ, me
         (SessionKind.WINDOWS, "dexter_adapter_windows", "WindowsAdapter"),
         (SessionKind.X11, "dexter_adapter_linux", "X11Adapter"),
         (SessionKind.WAYLAND, "dexter_adapter_linux", "WaylandAdapter"),
+        (SessionKind.HYPRLAND, "dexter_adapter_linux", "HyprlandAdapter"),
     ],
 )
 def test_only_the_selected_adapter_package_is_imported(kind, package, label):
