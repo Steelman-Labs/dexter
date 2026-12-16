@@ -1,4 +1,5 @@
 import logging
+import threading
 from collections.abc import Callable
 from typing import Annotated, Literal
 
@@ -32,6 +33,7 @@ from dexter_client.actions import (
     MAX_CLICK_COUNT,
     MAX_POINTER_TIMEOUT_S,
     MAX_WAIT_S,
+    Controls,
 )
 from dexter_mcp.config import (
     DEFAULT_WAIT_S,
@@ -50,11 +52,12 @@ from dexter_mcp.render import (
     describe_targets,
     ended_shown,
     event_lines,
+    pointer_line,
     refusal_line,
     text_block,
 )
 from mcp import types
-from vla_client.session import LIVE_PHASES, EndRule, Refused, View
+from vla_client.session import LIVE_PHASES, EndRule, PointerEnd, PointerHow, Refused, View
 from vla_protocol import Rect
 
 log = logging.getLogger(__name__)
@@ -99,6 +102,16 @@ class StepSpec(BaseModel):
         raise NotImplementedError
 
 
+class McpPointer(Pointer):
+    """Keep later MCP steps on hold when the pointer could not reach its target."""
+
+    def run(self, controls: Controls, stopped: threading.Event) -> PointerEnd:
+        end = super().run(controls, stopped)
+        if end.how in (PointerHow.IMPOSSIBLE, PointerHow.TIMED_OUT) and not stopped.is_set():
+            raise RuntimeError(pointer_line(end))
+        return end
+
+
 class PointerSpec(StepSpec):
     tool: Literal["pointer"] = Field(
         description="The VLA model plays one instruction until the first button release or timeout_s."
@@ -112,7 +125,7 @@ class PointerSpec(StepSpec):
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
         view = as_view(self.view)
-        return Pointer(
+        return McpPointer(
             self.instruction, main_display if view is None else view, self.timeout_s, EndRule(self.end), id=self.id
         )
 

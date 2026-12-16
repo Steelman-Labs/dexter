@@ -95,7 +95,7 @@ Finish only when nothing is playing, the queue is empty, and the visible result 
 
 ## Recovery
 
-A failed action holds the batch at that action. Empty `act` calls preserve the hold. Inspect the screen before retrying or replacing the failed action with the same `id`.
+A failed action holds the batch at that action. This includes a pointer timeout or an `impossible` verdict. Empty `act` calls preserve the hold. Inspect the screen before retrying or replacing the failed action with the same `id`.
 
 If `search_focus` failed and the frame shows the field at the top, send:
 
