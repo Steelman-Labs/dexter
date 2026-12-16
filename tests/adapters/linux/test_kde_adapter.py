@@ -85,6 +85,8 @@ class KWin:
 
 @pytest.fixture
 def kde(monkeypatch):
+    monkeypatch.setenv("DEXTER_OVERLAY", "0")
+    monkeypatch.setenv("DEXTER_SMOOTH_MOUSE", "0")
     module = importlib.import_module("dexter_adapter_linux.kde")
     bridge = KWin()
     monkeypatch.setattr(module, "open_kwin", lambda: nullcontext(bridge))

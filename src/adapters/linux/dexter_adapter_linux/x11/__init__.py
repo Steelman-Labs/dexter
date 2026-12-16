@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from dexter_adapter_linux.lock import screen_lock
+from dexter_adapter_linux.overlay import with_feedback
 from dexter_client.adapter import MouseWatch, UserMouseHandler, WatchFailureHandler
 from dexter_client.file_lock import FileScreenLock
 from dexter_client.permissions import Permissions
@@ -23,7 +24,8 @@ class X11Adapter:
         return Platform.LINUX
 
     def desktop(self) -> Desktop:
-        return backend("desktop").X11Desktop()
+        desktop = backend("desktop").X11Desktop()
+        return with_feedback(desktop, enabled_by_default=False)
 
     def capture(self) -> FrameSource:
         return backend("capture").x11_frame_source()

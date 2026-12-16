@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from dexter_adapter_linux.lock import screen_lock
+from dexter_adapter_linux.overlay import with_feedback
 from dexter_adapter_linux.wayland import config
 from dexter_adapter_linux.wayland.capture import WaylandFrameSource
 from dexter_adapter_linux.wayland.desktop import WaylandDesktop
@@ -64,7 +65,8 @@ class WaylandAdapter:
         return f"{self.denial}. {RECOVERY} Tick \"Allow Remote Interaction\" in the prompt."
 
     def desktop(self) -> Desktop:
-        return WaylandDesktop(self.require_link("input"), clipboard_typing=self.clipboard_typing)
+        desktop = WaylandDesktop(self.require_link("input"), clipboard_typing=self.clipboard_typing)
+        return with_feedback(desktop, enabled_by_default=False)
 
     def capture(self) -> FrameSource:
         return WaylandFrameSource(self.require_link("capture"))

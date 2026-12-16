@@ -12,6 +12,7 @@ from dexter_adapter_linux.kde.bridge import open_kwin
 from dexter_adapter_linux.kde.screencast import Screens, open_screens
 from dexter_adapter_linux.kde.uinput import UInput, open_device
 from dexter_adapter_linux.kde.windows import WindowControls, Workspace, bounds
+from dexter_adapter_linux.overlay import with_feedback
 from dexter_adapter_linux.wayland import RestoreTokenStore, WaylandAdapter
 from dexter_adapter_linux.wayland.capture import CURSOR_ON_DISPLAY, Observation
 from dexter_adapter_linux.wayland.desktop import WaylandDesktop
@@ -79,7 +80,7 @@ class KdeX11Adapter(WindowControls, X11Adapter):
         desktop = KdeX11Desktop(self.workspace)
         self.resources.callback(desktop.display.close)
         self.resources.callback(desktop.release_all)
-        return desktop
+        return with_feedback(desktop)
 
     def capture(self) -> FrameSource:
         if self._workspace is None:
@@ -242,7 +243,7 @@ class KdeWaylandAdapter(WindowControls, WaylandAdapter):
         self.require_link("input")
         desktop = KdeWaylandDesktop(self.transport, clipboard_typing=self.clipboard_typing)
         self.resources.callback(desktop.release_all)
-        return desktop
+        return with_feedback(desktop)
 
     def capture(self) -> FrameSource:
         if isinstance(self.link, Screens):

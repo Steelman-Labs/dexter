@@ -1,21 +1,17 @@
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from threading import Event
 
 from dexter_adapter_linux.clipboard import ClipboardUnavailable, paste_text
 from dexter_adapter_linux.wayland import config
 from dexter_adapter_linux.wayland.keysyms import keysym_for_character, keysym_for_key
 from dexter_adapter_linux.wayland.link import Link
-from dexter_client.mouse import drag_path
+from dexter_client.mouse import CursorUnavailable, paced_drag
 from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo
 from vla_protocol import Rect
 
 TYPEABLE_NAMED = "\n\t"
-
-
-class CursorUnavailable(RuntimeError):
-    pass
 
 
 def keysym_for_typed_character(character: str, index: int) -> int:
@@ -49,12 +45,15 @@ class WaylandDesktop:
         return ScreenPoint(round(observation.x), round(observation.y))
 
     def apply(self, command: MouseCommand) -> None:
+        self.apply_cancellable(command, None)
+
+    def apply_cancellable(self, command: MouseCommand, stopped: Event | None) -> None:
         self.send_motion(command.position)
         if command.left_down != self.left_down:
             self.send_button("left", config.BUTTON_PRESSED if command.left_down else config.BUTTON_RELEASED)
         if command.right_down != self.right_down:
             self.send_button("right", config.BUTTON_PRESSED if command.right_down else config.BUTTON_RELEASED)
-        if command.scroll_ticks:
+        if command.scroll_ticks and (stopped is None or not stopped.is_set()):
             self.link.notify("NotifyPointerAxisDiscrete", "ui", (config.AXIS_VERTICAL, -command.scroll_ticks))
 
     def move(self, to: ScreenPoint, stopped: Event) -> None:
@@ -78,17 +77,20 @@ class WaylandDesktop:
                 stopped.wait(config.CLICK_GAP_S)
 
     def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: Event) -> None:
+        self.drag_with_path(start, paced_drag(start, end, stopped, config.DRAG_STEP_S), stopped)
+
+    def drag_with_path(self, start: ScreenPoint, path: Iterable[ScreenPoint], stopped: Event) -> None:
         self.move(start, stopped)
         if stopped.is_set():
             return
         self.send_button("left", config.BUTTON_PRESSED)
         try:
-            stopped.wait(config.DRAG_HOLD_S)
-            for point in drag_path(start, end):
+            if stopped.wait(config.DRAG_HOLD_S):
+                return
+            for point in path:
                 if stopped.is_set():
                     return
                 self.send_motion(point)
-                stopped.wait(config.DRAG_STEP_S)
         finally:
             self.send_button("left", config.BUTTON_RELEASED, releasing=True)
 

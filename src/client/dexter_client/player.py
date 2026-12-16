@@ -24,6 +24,7 @@ from dexter_client.events import (
     StepsNotPlayed,
     StepStatus,
 )
+from dexter_client.feedback import action_feedback
 from dexter_client.permissions import PermissionMissing
 from vla_client.session import ENDED_PHASES, Phase, PointerEnd, PointerHow, SessionState
 
@@ -390,7 +391,8 @@ class Player:
     def play(self, step: Step, stopped: threading.Event) -> None:
         try:
             self.session.keepalive()
-            value = step.action.run(self.controls, stopped)
+            with action_feedback(self.controls.desktop, step.action, stopped):
+                value = step.action.run(self.controls, stopped)
         except PermissionMissing as lost:
             self.finish(step, None, lost, fatal=True, stopped=stopped.is_set())
         except Exception as error:

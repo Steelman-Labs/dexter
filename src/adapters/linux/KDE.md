@@ -47,3 +47,9 @@ Try these `act` calls in order with the [Playground](../../../plugins/dexter/pla
 Use window management in its own call with an idle queue. IDs last for one session. A UUID names an exact window. Title substrings and `class:substring` match the topmost result. Prefer IDs when titles repeat. Pinning checks the target before input. If focus or geometry changes, stop the batch and select the target again. Minimize clears a pin on that window.
 
 The image shows the selected client area by default. Raw `move`, `click`, `drag` and `scroll` use pixels of the last returned image, including any resizing. Use the reported image size, even if a chat preview is smaller. `watch` controls the returned image. A `pointer` action's `view` controls its target. Both take a window, a rectangle in global screen points, or a rectangle in pixels with `relative_to` set to `frame`. The server can expand the capture beyond the view. A view does not mask nearby content.
+
+## Input feedback
+
+| Option | Effect |
+| --- | --- |
+| `DEXTER_SMOOTH_MOUSE=1` | Smooth raw actions, enabled on KDE. Movement takes 40–180 ms, drag travel 120–320 ms. Sampling targets 120 Hz and skips late points. Set to `0` to disable. |
