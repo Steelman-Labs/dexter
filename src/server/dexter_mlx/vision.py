@@ -15,8 +15,8 @@ from Quartz import CoreVideo
 
 from dexter_mlx.ane import (
     NeuralEngineCall,
-    NeuralEngineProgram,
     as_f32,
+    build_programs_parallel,
     metal_kernel,
     mlx_fp16_parts,
     run_calls,
@@ -533,6 +533,10 @@ def vision_cache_spec() -> str:
     return f"part={VISION_PART}|eps={LAYER_NORM_EPS}|{sources}"
 
 
+def vision_program_names(depth: int) -> list[str]:
+    return ["vision_pre", *(f"vision_post{i}" for i in range(depth))]
+
+
 class VisionPrograms:
     """Neural Engine programs over VISION_PART tokens shared by both frame and fovea streams."""
 
@@ -541,6 +545,11 @@ class VisionPrograms:
         C, P, S = vt.shape.hidden, vt.patch_embed.weight.shape[1], VISION_PART
         blocks = vt.blocks
         hidden, qkv = (1, C, 1, S), (1, 3 * C, 1, S)
+        merge = vt.shape.merge**2
+        if S % merge:
+            raise ValueError("a vision part must hold whole merge windows")
+        merged = (1, vt.merger.linear_fc2.weight.shape[0], 1, S // merge)
+        self.merged = merged
 
         def build_pre():
             @mb.program(
@@ -561,19 +570,16 @@ class VisionPrograms:
 
             return pre
 
-        self.pre = NeuralEngineProgram(
-            build_pre,
-            directory,
-            "vision_pre",
-            {"patches": (1, P, 1, S), "pos": hidden},
-            {"x_out": hidden, "qkv": qkv},
-        )
-        merge = vt.shape.merge**2
-        if S % merge:
-            raise ValueError("a vision part must hold whole merge windows")
-        merged = (1, vt.merger.linear_fc2.weight.shape[0], 1, S // merge)
-        self.merged = merged
-        self.posts = []
+        specs = [
+            (
+                "pre",
+                "vision_pre",
+                build_pre,
+                {"patches": (1, P, 1, S), "pos": hidden},
+                {"x_out": hidden, "qkv": qkv},
+                False,
+            )
+        ]
         for index, block in enumerate(blocks):
             following = blocks[index + 1] if index + 1 < len(blocks) else None
 
@@ -612,21 +618,25 @@ class VisionPrograms:
                 if following is not None
                 else {"merged": merged}
             )
-            self.posts.append(
-                NeuralEngineProgram(
-                    make_post,
-                    directory,
+            specs.append(
+                (
+                    index,
                     f"vision_post{index}",
+                    make_post,
                     {"x": hidden, "a": hidden},
                     outputs,
+                    False,
                 )
             )
+        built = build_programs_parallel(specs, directory)
+        self.pre = built["pre"]
+        self.posts = [built[i] for i in range(len(blocks))]
 
 
 class VisionStream:
     """One image's IOSurface buffers (VISION_PARTS parts) and the shared programs bound to each part."""
 
-    def __init__(self, programs: VisionPrograms, vt: VisionTower):
+    def __init__(self, programs: VisionPrograms, vt: VisionTower, *, warmup: bool = True):
         C, P, S, n = (
             vt.shape.hidden,
             vt.patch_embed.weight.shape[1],
@@ -680,9 +690,9 @@ class VisionStream:
                 )
             self.calls.append(row)
         self.pre_calls: dict[tuple[int, int], list[NeuralEngineCall]] = {}
-        for row in self.calls:
-            for call in row:
-                call.run()
+        if warmup:
+            for row in self.calls:
+                row[0].run()
 
     def pre_call(
         self, vt: VisionTower, height: int, width: int
@@ -761,7 +771,10 @@ class NeuralEngineVision:
             self.scratch = None
             directory = cache_dir
         programs = VisionPrograms(vt, directory)
-        self.streams = [VisionStream(programs, vt), VisionStream(programs, vt)]
+        self.streams = [
+            VisionStream(programs, vt, warmup=True),
+            VisionStream(programs, vt, warmup=False),
+        ]
         self.pools = [
             ThreadPoolExecutor(
                 max_workers=1, thread_name_prefix=f"dexter-ane-vision{s}"

@@ -14,8 +14,8 @@ from coremltools.converters.mil import Builder as mb
 
 from dexter_mlx.ane import (
     NeuralEngineCall,
-    NeuralEngineProgram,
     as_f32,
+    build_programs_parallel,
     gpu_then_call,
     metal_kernel,
     surface_fp16_buffer,
@@ -576,6 +576,10 @@ def out_projection(layer: DecoderLayer) -> nn.Linear:
     )
 
 
+def decoder_program_names(num_layers: int) -> list[str]:
+    return ["pre", *(f"post{i}" for i in range(num_layers))]
+
+
 @dataclass(frozen=True)
 class DecoderMemo:
     x: mx.array
@@ -638,9 +642,8 @@ class NeuralEngineDecoder:
             else self.full_mixer(layer.self_attn)
             for layer in decoder.layers
         ]
-        for calls in self.calls:
-            for call in calls.values():
-                call.run()
+        for call in self.calls[0].values():
+            call.run()
 
     def build_programs(self, layers: list, directory: Path) -> dict:
         shape, S = self.shape, self.chunk
@@ -672,16 +675,16 @@ class NeuralEngineDecoder:
 
             return pre
 
-        programs = {
-            "pre": NeuralEngineProgram(
-                build_pre,
-                directory,
+        specs = [
+            (
                 "pre",
+                "pre",
+                build_pre,
                 {"x": (1, hidden, 1, S)},
                 widths(first),
-                int8=ANE_INT8_WEIGHTS,
+                ANE_INT8_WEIGHTS,
             )
-        }
+        ]
         for index, layer in enumerate(layers):
             following = layers[index + 1] if index + 1 < len(layers) else None
             out_proj = out_projection(layer)
@@ -712,15 +715,17 @@ class NeuralEngineDecoder:
                 "x_out": (1, hidden, 1, S),
                 **(widths(following) if following is not None else {}),
             }
-            programs[index] = NeuralEngineProgram(
-                make_post,
-                directory,
-                f"post{index}",
-                {"x": (1, hidden, 1, S), "y": y_shape},
-                outputs,
-                int8=ANE_INT8_WEIGHTS,
+            specs.append(
+                (
+                    index,
+                    f"post{index}",
+                    make_post,
+                    {"x": (1, hidden, 1, S), "y": y_shape},
+                    outputs,
+                    ANE_INT8_WEIGHTS,
+                )
             )
-        return programs
+        return build_programs_parallel(specs, directory)
 
     def gated_mixer(self, gd: GatedDeltaNet):
         shape, S = gd.shape, self.chunk

@@ -12,7 +12,9 @@ import platform
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import coremltools as ct
@@ -34,6 +36,16 @@ ML_FAST_PREDICTION = 1  # MLSpecializationStrategyFastPrediction
 COREML_CACHE_VERSION = "v1"
 DEFAULT_CACHE_ROOT = Path.home() / ".cache" / "dexter" / "coreml"
 HASH_CHUNK_BYTES = 1024 * 1024
+BUILD_WORKERS = 4
+_CONVERT_LOCK = threading.Lock()
+
+
+def cache_ready(directory: Path, names: Iterable[str]) -> bool:
+    return all(
+        (directory / f"{name}.mlmodelc").is_dir()
+        and (directory / f"{name}.ready").is_file()
+        for name in names
+    )
 
 
 def as_f32(a: mx.array) -> np.ndarray:
@@ -244,39 +256,43 @@ class NeuralEngineProgram:
                             prefix=f"dexter_build_{name}_", dir=directory
                         ) as build_dir:
                             package = Path(build_dir) / f"{name}.mlpackage"
-                            model = ct.convert(
-                                build_program(),
-                                convert_to="mlprogram",
-                                compute_units=ct.ComputeUnit.CPU_AND_NE,
-                                compute_precision=ct.precision.FLOAT16,
-                                minimum_deployment_target=ct.target.macOS15,
-                                outputs=[
-                                    ct.TensorType(name=key, dtype=np.float16)
-                                    for key in outputs
-                                ],
-                                skip_model_load=True,
-                            )
-                            if int8:
-                                qconfig = OpLinearQuantizerConfig(
-                                    mode="linear_symmetric",
-                                    dtype="int8",
-                                    granularity="per_channel",
-                                    weight_threshold=1024,
+                            with _CONVERT_LOCK:
+                                model = ct.convert(
+                                    build_program(),
+                                    convert_to="mlprogram",
+                                    compute_units=ct.ComputeUnit.CPU_AND_NE,
+                                    compute_precision=ct.precision.FLOAT16,
+                                    minimum_deployment_target=ct.target.macOS15,
+                                    outputs=[
+                                        ct.TensorType(name=key, dtype=np.float16)
+                                        for key in outputs
+                                    ],
+                                    skip_model_load=True,
                                 )
-                                with np.errstate(divide="ignore", invalid="ignore"):
-                                    model = linear_quantize_weights(
-                                        model, OptimizationConfig(global_config=qconfig)
+                                if int8:
+                                    qconfig = OpLinearQuantizerConfig(
+                                        mode="linear_symmetric",
+                                        dtype="int8",
+                                        granularity="per_channel",
+                                        weight_threshold=1024,
                                     )
-                            model.save(str(package))
-                            compiled = coreml("MLModel").compileModelAtURL_error_(
-                                NSURL.fileURLWithPath_(str(package)), None
-                            )
-                            if compiled is None:
-                                raise RuntimeError(
-                                    f"could not compile the Core ML program {name}"
+                                    with np.errstate(divide="ignore", invalid="ignore"):
+                                        model = linear_quantize_weights(
+                                            model,
+                                            OptimizationConfig(global_config=qconfig),
+                                        )
+                                model.save(str(package))
+                            with objc.autorelease_pool():
+                                compiled = coreml("MLModel").compileModelAtURL_error_(
+                                    NSURL.fileURLWithPath_(str(package)), None
                                 )
+                                if compiled is None:
+                                    raise RuntimeError(
+                                        f"could not compile the Core ML program {name}"
+                                    )
+                                compiled_path = compiled.path()
                             staged = Path(build_dir) / f"{name}.mlmodelc"
-                            shutil.move(compiled.path(), staged)
+                            shutil.move(compiled_path, staged)
                             if target.exists():
                                 shutil.rmtree(target)
                             shutil.move(str(staged), str(target))
@@ -284,17 +300,49 @@ class NeuralEngineProgram:
                 finally:
                     fcntl.flock(lock_file, fcntl.LOCK_UN)
 
-        config = coreml("MLModelConfiguration").alloc().init()
-        config.setComputeUnits_(ML_CPU_AND_NEURAL_ENGINE)
-        hints = coreml("MLOptimizationHints").alloc().init()
-        hints.setSpecializationStrategy_(ML_FAST_PREDICTION)
-        config.setOptimizationHints_(hints)
-        self.model = coreml("MLModel").modelWithContentsOfURL_configuration_error_(
-            NSURL.fileURLWithPath_(str(target)), config, None
-        )
-        if self.model is None:
-            raise RuntimeError(f"could not load the Core ML program {name}")
+        with objc.autorelease_pool():
+            config = coreml("MLModelConfiguration").alloc().init()
+            config.setComputeUnits_(ML_CPU_AND_NEURAL_ENGINE)
+            hints = coreml("MLOptimizationHints").alloc().init()
+            hints.setSpecializationStrategy_(ML_FAST_PREDICTION)
+            config.setOptimizationHints_(hints)
+            self.model = coreml("MLModel").modelWithContentsOfURL_configuration_error_(
+                NSURL.fileURLWithPath_(str(target)), config, None
+            )
+            if self.model is None:
+                raise RuntimeError(f"could not load the Core ML program {name}")
         self.inputs, self.outputs = inputs, outputs
+
+
+def build_programs_parallel(
+    specs: list[
+        tuple[
+            object,
+            str,
+            Callable[[], object],
+            dict[str, tuple[int, ...]],
+            dict[str, tuple[int, ...]],
+            bool,
+        ]
+    ],
+    directory: Path,
+    max_workers: int = BUILD_WORKERS,
+) -> dict:
+    """Compile and load independent Core ML programs concurrently across threads."""
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(specs))) as pool:
+        futures = {
+            key: pool.submit(
+                NeuralEngineProgram,
+                build_fn,
+                directory,
+                name,
+                inputs,
+                outputs,
+                int8=int8,
+            )
+            for key, name, build_fn, inputs, outputs, int8 in specs
+        }
+        return {key: future.result() for key, future in futures.items()}
 
 
 class NeuralEngineCall:

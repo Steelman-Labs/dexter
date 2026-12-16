@@ -9,12 +9,14 @@ from pathlib import Path
 import mlx.core as mx
 import numpy as np
 import torch
-from dexter_mlx.ane import checkpoint_cache_dir
+from dexter_mlx.ane import cache_ready, checkpoint_cache_dir
 from dexter_mlx.backbone import (
     CheckpointRows,
     Image,
     MlxBackbone,
     PrefixInputs,
+    is_decoder_linear,
+    is_vision_program_weight,
     load_backbone_weights,
 )
 from dexter_mlx.config import VLM_PREFIX
@@ -24,12 +26,14 @@ from dexter_mlx.decoder import (
     NeuralEngineDecoder,
     TextShape,
     decoder_cache_spec,
+    decoder_program_names,
 )
 from dexter_mlx.vision import (
     VISION_PART,
     NeuralEngineVision,
     VisionShape,
     vision_cache_spec,
+    vision_program_names,
 )
 from safetensors import safe_open
 from torchvision.io import ImageReadMode, decode_jpeg
@@ -293,6 +297,59 @@ class ExactReuse:
         return value
 
 
+def probe_ane_cache(
+    weights_file: Path, tag: str, spec: str, names: list[str]
+) -> tuple[Path | None, bool]:
+    try:
+        cache_dir = checkpoint_cache_dir(weights_file, tag, spec)
+    except OSError:
+        log.warning("could not initialize Core ML cache %s", tag, exc_info=True)
+        return None, False
+    return cache_dir, cache_ready(cache_dir, names)
+
+
+def attach_ane_engines(
+    runner: "MlxRunner",
+    weights_file: Path,
+    vision_cache: Path | None,
+    decoder_cache: Path | None,
+    *,
+    decoder_cached: bool,
+) -> None:
+    backbone = runner.backbone
+    if vision_cache is not None:
+        try:
+            runner.vision = NeuralEngineVision(backbone.visual, vision_cache)
+        except Exception:
+            log.warning(
+                "Neural Engine vision setup failed; falling back to GPU vision",
+                exc_info=True,
+            )
+            runner.vision = None
+            backbone.gpu_vision()
+    if decoder_cache is not None:
+        try:
+            runner.ane_decoder = NeuralEngineDecoder(
+                backbone.language, cache_dir=decoder_cache
+            )
+            if not decoder_cached:
+                backbone.release_decoder_linears(weights_file)
+        except Exception:
+            log.warning(
+                "Neural Engine decoder setup failed; falling back to GPU decoder",
+                exc_info=True,
+            )
+            runner.ane_decoder = None
+            backbone.gpu_decoder()
+    mx.clear_cache()
+    if runner.vision is not None or runner.ane_decoder is not None:
+        log.info(
+            "enabled Apple Neural Engine acceleration (vision=%s, decoder=%s)",
+            runner.vision is not None,
+            runner.ane_decoder is not None,
+        )
+
+
 @dataclass(frozen=True)
 class PreparedFire:
     batch: dict
@@ -340,6 +397,7 @@ class MlxRunner(Runner):
     def load(
         cls, model_dir: Path, dtype: mx.Dtype, capture_sizes: tuple[PixelSize, ...]
     ) -> "MlxRunner":
+        weights_file = (model_dir / PRETRAINED_DIR / WEIGHTS_FILE).resolve()
         with loadable_checkpoint(model_dir) as checkpoint_dir:
             pretrained = checkpoint_dir / PRETRAINED_DIR
             config = GuiVLAConfig.from_pretrained(pretrained)
@@ -349,13 +407,59 @@ class MlxRunner(Runner):
             vlm = AutoConfig.from_pretrained(config.vlm_model_name)
             action_stats = load_checkpoint_stats(pretrained)["action"]
             validate_pointer_normalization(config, action_stats)
+            text_shape = TextShape.read(vlm.text_config, config.num_vlm_layers)
+            vision_shape = VisionShape.read(vlm.vision_config)
             backbone = MlxBackbone(
-                TextShape.read(vlm.text_config, config.num_vlm_layers),
-                VisionShape.read(vlm.vision_config),
+                text_shape,
+                vision_shape,
                 config.action_dim,
                 config.head_token_count,
             )
-            load_backbone_weights(backbone, pretrained / WEIGHTS_FILE, dtype)
+            vision_cache = decoder_cache = None
+            vision_cached = decoder_cached = False
+            mmap_rows = None
+            if dtype != mx.float32:
+                try:
+                    mmap_rows = CheckpointRows(
+                        weights_file, VLM_PREFIX + "language_model.embed_tokens.weight"
+                    )
+                except Exception:
+                    log.warning(
+                        "could not memory-map embed_tokens; keeping embedding table in GPU memory",
+                        exc_info=True,
+                    )
+                vision_cache, vision_cached = probe_ane_cache(
+                    weights_file,
+                    f"vision_p{VISION_PART}",
+                    vision_cache_spec(),
+                    vision_program_names(vision_shape.depth),
+                )
+                decoder_cache, decoder_cached = probe_ane_cache(
+                    weights_file,
+                    f"decoder_c{ANE_CHUNK}_i{int(ANE_INT8_WEIGHTS)}",
+                    decoder_cache_spec(),
+                    decoder_program_names(len(text_shape.layer_types)),
+                )
+            skip = (
+                (
+                    lambda name: (mmap_rows is not None and name == "embed_tokens.weight")
+                    or (vision_cached and is_vision_program_weight(name))
+                    or (decoder_cached and is_decoder_linear(name))
+                )
+                if dtype != mx.float32
+                and (mmap_rows is not None or vision_cached or decoder_cached)
+                else None
+            )
+            load_backbone_weights(backbone, pretrained / WEIGHTS_FILE, dtype, skip=skip)
+            if mmap_rows is not None:
+                backbone.text_rows = mmap_rows
+            if vision_cached:
+                backbone.visual.patch_embed.weight = mx.zeros(
+                    backbone.visual.patch_embed.weight.shape, dtype=dtype
+                )
+                backbone.reload_visual_from = weights_file
+            if decoder_cached:
+                backbone.reload_from = weights_file
             heads = load_heads(
                 config, vlm.text_config.hidden_size, pretrained / WEIGHTS_FILE
             )
@@ -370,54 +474,13 @@ class MlxRunner(Runner):
             capture_sizes,
         )
         if dtype != mx.float32:
-            weights_file = (model_dir / PRETRAINED_DIR / WEIGHTS_FILE).resolve()
-            try:
-                vision_cache = checkpoint_cache_dir(
-                    weights_file, f"vision_p{VISION_PART}", vision_cache_spec()
-                )
-                runner.vision = NeuralEngineVision(backbone.visual, vision_cache)
-            except Exception:
-                log.warning(
-                    "Neural Engine vision setup failed; falling back to GPU vision",
-                    exc_info=True,
-                )
-                runner.vision = None
-            try:
-                decoder_cache = checkpoint_cache_dir(
-                    weights_file,
-                    f"decoder_c{ANE_CHUNK}_i{int(ANE_INT8_WEIGHTS)}",
-                    decoder_cache_spec(),
-                )
-                runner.ane_decoder = NeuralEngineDecoder(
-                    backbone.language, cache_dir=decoder_cache
-                )
-                backbone.release_decoder_linears(weights_file)
-            except Exception:
-                log.warning(
-                    "Neural Engine decoder setup failed; falling back to GPU decoder",
-                    exc_info=True,
-                )
-                runner.ane_decoder = None
-            try:
-                backbone.text_rows = CheckpointRows(
-                    weights_file, VLM_PREFIX + "language_model.embed_tokens.weight"
-                )
-                backbone.embed_tokens.weight = mx.zeros(
-                    (0, backbone.embed_tokens.weight.shape[1]),
-                    dtype=backbone.embed_tokens.weight.dtype,
-                )
-            except Exception:
-                log.warning(
-                    "could not memory-map embed_tokens; keeping embedding table in GPU memory",
-                    exc_info=True,
-                )
-            mx.clear_cache()
-            if runner.vision is not None or runner.ane_decoder is not None:
-                log.info(
-                    "enabled Apple Neural Engine acceleration (vision=%s, decoder=%s)",
-                    runner.vision is not None,
-                    runner.ane_decoder is not None,
-                )
+            attach_ane_engines(
+                runner,
+                weights_file,
+                vision_cache,
+                decoder_cache,
+                decoder_cached=decoder_cached,
+            )
         return runner
 
     def run(self, fire: Fire) -> FireResult:
