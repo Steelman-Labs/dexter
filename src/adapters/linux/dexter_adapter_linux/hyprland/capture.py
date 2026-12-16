@@ -44,10 +44,14 @@ class GrimStream(ScreenStream):
         try:
             while not self.stopped.is_set():
                 start = time.monotonic()
-                slot.put(decode(run_tool(args), slot.display), time.monotonic())
+                pixels = decode(run_tool(args), slot.display)
+                if self.stopped.is_set():
+                    return
+                slot.put(pixels, time.monotonic())
                 self.stopped.wait(max(0.0, start + 1 / STREAM_FPS - time.monotonic()))
         except Exception as error:  # noqa: BLE001
-            slot.fail(error)
+            if not self.stopped.is_set():
+                slot.fail(error)
 
     def latest(self) -> StreamFrame:
         if self.slot is None:
@@ -56,8 +60,12 @@ class GrimStream(ScreenStream):
 
     def stop(self) -> None:
         self.stopped.set()
-        if self.thread is not None:
-            self.thread.join(config.STOP_JOIN_S)
+        thread = self.thread
+        if thread is None:
+            return
+        thread.join(config.STOP_JOIN_S)
+        if thread.is_alive():
+            raise RuntimeError(f"the grim capture did not stop within {config.STOP_JOIN_S:g} s")
 
 
 def grim_frame_source() -> FrameSource:

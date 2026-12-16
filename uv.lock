@@ -286,7 +286,7 @@ dependencies = [
     { name = "jeepney", marker = "sys_platform == 'linux'" },
     { name = "mss", marker = "sys_platform == 'linux'" },
     { name = "python-xlib", marker = "sys_platform == 'linux'" },
-    { name = "pywayland", marker = "sys_platform == 'linux'" },
+    { name = "pywayland", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
 ]
 
 [package.metadata]
@@ -296,7 +296,7 @@ requires-dist = [
     { name = "jeepney", marker = "sys_platform == 'linux'", specifier = ">=0.9,<1" },
     { name = "mss", marker = "sys_platform == 'linux'", specifier = ">=10.2,<11" },
     { name = "python-xlib", marker = "sys_platform == 'linux'", specifier = ">=0.33,<1" },
-    { name = "pywayland", marker = "sys_platform == 'linux'", specifier = ">=0.4.19,<0.5" },
+    { name = "pywayland", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = ">=0.4.19,<0.5" },
 ]
 
 [[package]]

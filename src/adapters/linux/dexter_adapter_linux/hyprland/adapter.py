@@ -17,28 +17,34 @@ class HyprlandAdapter:
 
     A wlr virtual pointer moves the mouse, a virtual keyboard presses keys by
     evdev keycode, wtype types text, grim captures and Hyprland's socket tells
-    where the cursor is and which windows are open.
+    where the cursor is and which windows are open. Input and the mouse watch
+    live as long as the permissions context, which closes both.
     """
 
     name = Platform.LINUX
 
     def __init__(self, link_factory: Callable[[], Link] = Link) -> None:
         self.link_factory = link_factory
+        self.active = False
         self.link: Link | None = None
+        self.watches: list[HyprlandMouseWatch] = []
 
-    def require_link(self) -> Link:
+    def require_link(self, what: str) -> Link:
+        if not self.active:
+            raise RuntimeError(f"{what} needs an open Hyprland session. Enter adapter.permissions() first.")
         if self.link is None:
             self.link = self.link_factory()
         return self.link
 
     def desktop(self) -> Desktop:
-        return HyprlandDesktop(self.require_link())
+        return HyprlandDesktop(self.require_link("input"))
 
     def capture(self) -> FrameSource:
         return grim_frame_source()
 
     def watch_mouse(self, callback: UserMouseHandler, on_failure: WatchFailureHandler) -> MouseWatch:
-        watch = HyprlandMouseWatch(self.require_link(), callback, on_failure)
+        watch = HyprlandMouseWatch(self.require_link("mouse watching"), callback, on_failure)
+        self.watches.append(watch)
         watch.start()
         return watch
 
@@ -47,9 +53,18 @@ class HyprlandAdapter:
 
     @contextmanager
     def permissions(self) -> Iterator[HyprlandPermissions]:
+        if self.active:
+            raise RuntimeError("one HyprlandAdapter serves one session at a time")
+        self.active = True
         try:
             yield HyprlandPermissions()
         finally:
+            self.active = False
             link, self.link = self.link, None
-            if link is not None:
-                link.close()
+            watches, self.watches = self.watches, []
+            try:
+                for watch in watches:
+                    watch.stop()
+            finally:
+                if link is not None:
+                    link.close()

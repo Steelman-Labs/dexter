@@ -31,9 +31,23 @@ class UnsupportedSession(Exception):
     pass
 
 
+def hyprland_display(environ: Mapping[str, str]) -> str | None:
+    """Return the Wayland socket of the Hyprland instance that HYPRLAND_INSTANCE_SIGNATURE names."""
+    signature, runtime_dir = environ.get("HYPRLAND_INSTANCE_SIGNATURE"), environ.get("XDG_RUNTIME_DIR")
+    if not signature or not runtime_dir:
+        return None
+    try:
+        lines = (Path(runtime_dir) / "hypr" / signature / "hyprland.lock").read_text().splitlines()
+    except OSError:
+        return None
+    return lines[1].strip() if len(lines) > 1 else None
+
+
 def wayland_kind(environ: Mapping[str, str]) -> SessionKind:
     # Hyprland's portal has no RemoteDesktop, so Dexter drives it through its own protocols.
-    if environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+    # A nested compositor inherits the signature, so it counts only for Hyprland's own display.
+    display = hyprland_display(environ)
+    if display is not None and display == environ.get("WAYLAND_DISPLAY"):
         return SessionKind.HYPRLAND
     return SessionKind.WAYLAND
 

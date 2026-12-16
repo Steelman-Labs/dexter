@@ -1,28 +1,24 @@
 import io
+import os
 import string
+import sys
 import threading
+import time
 from unittest.mock import Mock, call
 
 import pytest
 from PIL import Image
 
-pytest.importorskip("pywayland", reason="the Hyprland backend needs pywayland, which installs on Linux only")
+pytest.importorskip("pywayland", reason="the Hyprland backend needs pywayland, which has x86-64 Linux wheels only")
 
 from dexter_adapter_linux.hyprland import capture, config, desktop, ipc
 from dexter_adapter_linux.hyprland.adapter import HyprlandAdapter
-from dexter_adapter_linux.hyprland.input import VirtualInput
+from dexter_adapter_linux.hyprland.input import CompositorSilent, VirtualInput
+from dexter_adapter_linux.hyprland.keys import ALT, CHARACTERS, CTRL, SHIFT, SUPER, resolve_keys
 from dexter_adapter_linux.hyprland.link import Link, TargetMissed
 from dexter_adapter_linux.hyprland.permissions import HyprlandPermissions
-from dexter_adapter_linux.hyprland.virtual_keyboard import (
-    ALT,
-    CHARACTERS,
-    CTRL,
-    SHIFT,
-    SUPER,
-    VirtualKeyboard,
-    resolve_keys,
-)
-from dexter_adapter_linux.hyprland.watch import HyprlandMouseWatch
+from dexter_adapter_linux.hyprland.virtual_keyboard import VirtualKeyboard
+from dexter_adapter_linux.hyprland.watch import HyprlandMouseWatch, WatchStuck
 from dexter_adapter_linux.keysyms import FUNCTION_KEYS, NAMED
 from dexter_client.adapter import Adapter
 from dexter_client.permissions import Permission, PermissionMissing
@@ -66,7 +62,14 @@ def hypr(link) -> desktop.HyprlandDesktop:
     return desktop.HyprlandDesktop(link)
 
 
-def test_the_adapter_is_an_adapter_and_shares_one_link(cursor, link):
+def hyprland_environ(tmp_path, display="wayland-1", lock_display="wayland-1") -> dict[str, str]:
+    instance = tmp_path / "hypr" / "sig"
+    instance.mkdir(parents=True, exist_ok=True)
+    (instance / "hyprland.lock").write_text(f"4701\n{lock_display}\n")
+    return {"XDG_RUNTIME_DIR": str(tmp_path), "HYPRLAND_INSTANCE_SIGNATURE": "sig", "WAYLAND_DISPLAY": display}
+
+
+def test_the_adapter_shares_one_link_within_its_permissions(cursor, link):
     made = []
 
     def factory():
@@ -76,13 +79,35 @@ def test_the_adapter_is_an_adapter_and_shares_one_link(cursor, link):
     adapter = HyprlandAdapter(factory)
     assert isinstance(adapter, Adapter)
     assert adapter.name is Platform.LINUX
+    with pytest.raises(RuntimeError, match="permissions"):
+        adapter.desktop()
     with adapter.permissions():
         assert adapter.desktop().link is link
         watch = adapter.watch_mouse(Mock(), Mock())
-        watch.stop()
+        with pytest.raises(RuntimeError, match="one session"), adapter.permissions():
+            pass
     assert made == [link]
     assert link.closed
+    assert watch.stopped.is_set()
     cursor.input.close.assert_called_once()
+
+
+def test_leaving_the_permissions_on_an_error_stops_the_watch_and_closes_input(cursor, link):
+    adapter = HyprlandAdapter(lambda: link)
+    watches = []
+
+    def failing_session():
+        with adapter.permissions():
+            watches.append(adapter.watch_mouse(Mock(), Mock()))
+            raise KeyError("boom")
+
+    with pytest.raises(KeyError):
+        failing_session()
+    [watch] = watches
+    assert watch.stopped.is_set()
+    assert not watch.thread.is_alive()
+    assert link.closed
+    assert link.check() == []
 
 
 def test_permissions_name_what_is_missing():
@@ -95,13 +120,16 @@ def test_permissions_name_what_is_missing():
         permissions.request(Permission.SCREEN_SHARING)
 
 
-def test_the_session_check_needs_hyprland_and_the_tools(monkeypatch):
-    environ = dict.fromkeys(config.SESSION_VARIABLES, "value")
-    assert "Hyprland" in ipc.session_problem({**environ, "HYPRLAND_INSTANCE_SIGNATURE": ""})
-    monkeypatch.setattr(ipc.shutil, "which", lambda tool: None if tool == "wtype" else tool)
-    assert "Install wtype" in ipc.session_problem(environ)
+def test_the_session_check_needs_this_hyprland_and_the_tools(tmp_path, monkeypatch):
+    environ = hyprland_environ(tmp_path)
     monkeypatch.setattr(ipc.shutil, "which", lambda tool: tool)
     assert ipc.session_problem(environ) is None
+    assert "Hyprland" in ipc.session_problem({**environ, "HYPRLAND_INSTANCE_SIGNATURE": ""})
+    nested = hyprland_environ(tmp_path, display="wayland-2")
+    assert "WAYLAND_DISPLAY is wayland-2" in ipc.session_problem(nested)
+    assert "no live display" in ipc.session_problem({**environ, "HYPRLAND_INSTANCE_SIGNATURE": "gone"})
+    monkeypatch.setattr(ipc.shutil, "which", lambda tool: None if tool == "wtype" else tool)
+    assert "Install wtype" in ipc.session_problem(environ)
 
 
 def test_logical_monitors_and_visible_windows(monkeypatch):
@@ -127,6 +155,33 @@ def test_logical_monitors_and_visible_windows(monkeypatch):
     assert hypr.list_windows() == (WindowInfo(0x1AB, "Editor", "Test", Rect(12, 34, 400, 300)),)
     with pytest.raises(RuntimeError, match="no active monitor"):
         ipc.layout(())
+
+
+def test_windows_of_a_hyprland_without_visibility_follow_the_shown_workspaces(monkeypatch):
+    # Hyprland before 0.54 sends no "visible" and no "stableId".
+    window = {
+        "mapped": True,
+        "hidden": False,
+        "at": [0, 0],
+        "size": [400, 300],
+        "address": "0x5f2a",
+        "class": "Shown",
+        "title": "On 2",
+        "workspace": {"id": 2},
+        "pinned": False,
+    }
+    replies = {
+        "monitors": [{"activeWorkspace": {"id": 2}, "specialWorkspace": {"id": 0}}],
+        "clients": [
+            window,
+            dict(window, address="0x1", title="On 3", workspace={"id": 3}),
+            dict(window, address="0x2", title="Pinned", workspace={"id": 3}, pinned=True),
+        ],
+    }
+    monkeypatch.setattr(ipc, "query", replies.__getitem__)
+    titles = [w.title for w in desktop.HyprlandDesktop(Mock()).list_windows()]
+    assert titles == ["On 2", "Pinned"]
+    assert desktop.window_info(window).id == 0x5F2A
 
 
 def test_model_input_and_raw_clicks_share_one_pointer(hypr, cursor):
@@ -165,6 +220,23 @@ def test_drag_releases_the_button_when_a_move_fails(hypr, cursor, monkeypatch):
     assert cursor.input.button.call_args_list == [call(LEFT, down=True), call(LEFT, down=False)]
 
 
+def test_every_held_button_is_released_when_one_release_fails(hypr, cursor):
+    hypr.apply(MouseCommand(POINT, True, True, 0))
+    cursor.input.button.side_effect = [RuntimeError("left up failed"), None]
+    with pytest.raises(RuntimeError, match="left up failed"):
+        hypr.release_all()
+    assert cursor.input.button.call_args_list[-2:] == [call(LEFT, down=False), call(RIGHT, down=False)]
+    assert hypr.held == set()
+
+
+def test_a_press_that_fails_halfway_is_still_released(hypr, cursor):
+    cursor.input.button.side_effect = [RuntimeError("sync failed"), None]
+    with pytest.raises(RuntimeError, match="sync failed"):
+        hypr.apply(MouseCommand(POINT, True, False, 0))
+    hypr.release_all()
+    assert cursor.input.button.call_args_list == [call(LEFT, down=True), call(LEFT, down=False)]
+
+
 def test_an_unreached_target_never_clicks(hypr, cursor):
     cursor.follows = False
     with pytest.raises(TargetMissed, match="stopped at"):
@@ -172,23 +244,29 @@ def test_an_unreached_target_never_clicks(hypr, cursor):
     cursor.input.button.assert_not_called()
 
 
-def test_the_watch_ignores_dexter_and_reports_the_user(link, cursor):
-    moved = threading.Event()
-    user = Mock(side_effect=lambda _at: moved.set())
-    link.user_moved = user
+def test_moves_only_note_user_motion_and_the_watch_reports_it(link, cursor, hypr):
+    user = Mock()
+    watch = HyprlandMouseWatch(link, user, Mock())
     link.move(ScreenPoint(120, 45))
-    link.check()
-    user.assert_not_called()
-    cursor.point = POINT
-    link.check()
-    assert moved.is_set()
-    user.reset_mock()
+    assert link.check() == []
+    # The user moves, then Dexter's next command reads the cursor before sending.
     cursor.point = ScreenPoint(5, 5)
-    link.move(ScreenPoint(200, 200))
+    hypr.apply(MouseCommand(ScreenPoint(200, 200), True, False, 1))
+    user.assert_not_called()
+    cursor.input.button.assert_called_once_with(LEFT, down=True)
+    reports = link.check()
+    assert len(reports) == 1
+    assert link.check() == []
+    watch.start()
+    cursor.point = POINT
+    deadline = time.monotonic() + 1
+    while not user.called and time.monotonic() < deadline:
+        time.sleep(0.01)
+    watch.stop()
     user.assert_called_once()
 
 
-def test_a_failing_poll_ends_the_watch(link, cursor, monkeypatch):
+def test_a_failing_poll_ends_the_watch(link, monkeypatch):
     monkeypatch.setattr(config, "CURSOR_POLL_S", 0.001)
     failed = threading.Event()
     on_failure = Mock(side_effect=lambda _error: failed.set())
@@ -198,7 +276,27 @@ def test_a_failing_poll_ends_the_watch(link, cursor, monkeypatch):
     assert failed.wait(1)
     watch.stop()
     assert isinstance(on_failure.call_args.args[0], OSError)
-    assert link.user_moved is None
+
+
+def test_a_watch_that_cannot_stop_says_so(link, cursor, monkeypatch):
+    monkeypatch.setattr(config, "CURSOR_POLL_S", 0.001)
+    monkeypatch.setattr(config, "STOP_JOIN_S", 0.05)
+    entered, release = threading.Event(), threading.Event()
+
+    def stuck(_at):
+        entered.set()
+        release.wait(5)
+
+    watch = HyprlandMouseWatch(link, stuck, Mock())
+    watch.start()
+    cursor.point = ScreenPoint(1, 1)
+    assert entered.wait(1)
+    try:
+        with pytest.raises(WatchStuck, match="did not stop"):
+            watch.stop()
+    finally:
+        release.set()
+        watch.thread.join(1)
 
 
 def test_release_and_input_after_close(hypr, link, cursor):
@@ -211,17 +309,57 @@ def test_release_and_input_after_close(hypr, link, cursor):
         hypr.press_keys(["ctrl", "a"], threading.Event())
 
 
-def test_text_goes_through_wtype_and_keys_through_the_virtual_keyboard(hypr, cursor, monkeypatch):
-    run = Mock()
-    monkeypatch.setattr(ipc, "run_tool", run)
-    hypr.type_text("-héllo\n", threading.Event())
+def test_keys_go_through_the_virtual_keyboard(hypr, cursor):
     hypr.press_keys(["cmd", "2"], threading.Event())
     with pytest.raises(ValueError, match="no keys"):
         hypr.press_keys([], threading.Event())
     with pytest.raises(ValueError, match="unknown key"):
         hypr.press_keys(["ctrl", "é"], threading.Event())
-    run.assert_called_once_with(["wtype", "-s", "30", "-"], "-héllo\n".encode())
     cursor.input.press_keys.assert_called_once_with(["cmd", "2"])
+
+
+@pytest.fixture
+def fake_wtype(tmp_path, monkeypatch):
+    """A wtype that records its input and sleeps for FAKE_WTYPE_S seconds."""
+    script = tmp_path / "wtype.py"
+    out = tmp_path / "typed.txt"
+    script.write_text(
+        "import os, sys, time\n"
+        "data = sys.stdin.buffer.read()\n"
+        f"open({str(out)!r}, 'ab').write(data)\n"
+        "time.sleep(float(os.environ.get('FAKE_WTYPE_S', '0')))\n"
+        "sys.exit(int(os.environ.get('FAKE_WTYPE_EXIT', '0')))\n"
+    )
+    monkeypatch.setattr(config, "WTYPE", (sys.executable, "-I", str(script)))
+    return out
+
+
+def test_text_is_typed_by_wtype_in_chunks(fake_wtype, hypr, monkeypatch):
+    monkeypatch.setattr(config, "TYPE_CHUNK_CHARS", 4)
+    hypr.type_text("-héllo wörld\n", threading.Event())
+    assert fake_wtype.read_text() == "-héllo wörld\n"
+
+
+def test_typing_stops_within_a_chunk_and_ends_wtype(fake_wtype, monkeypatch):
+    monkeypatch.setenv("FAKE_WTYPE_S", "30")
+    stopped = threading.Event()
+    threading.Timer(0.3, stopped.set).start()
+    start = time.monotonic()
+    ipc.type_text("first chunk", stopped)
+    assert time.monotonic() - start < 5
+    assert fake_wtype.read_text() == "first chunk"
+
+
+def test_slow_or_failing_typing_says_what_may_be_typed(fake_wtype, monkeypatch):
+    monkeypatch.setattr(config, "TOOL_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(config, "TYPE_S_PER_CHAR", 0)
+    monkeypatch.setenv("FAKE_WTYPE_S", "30")
+    with pytest.raises(RuntimeError, match="0 to 4 may be typed in part"):
+        ipc.type_text("abcd", threading.Event())
+    monkeypatch.setenv("FAKE_WTYPE_S", "0")
+    monkeypatch.setenv("FAKE_WTYPE_EXIT", "1")
+    with pytest.raises(RuntimeError, match="wtype failed"):
+        ipc.type_text("abcd", threading.Event())
 
 
 def test_keys_resolve_to_us_evdev_codes():
@@ -232,15 +370,22 @@ def test_keys_resolve_to_us_evdev_codes():
     assert resolve_keys(["alt_r", "tab"]) == (ALT, [15])
     assert resolve_keys(["esc"]) == (0, [1])
     assert resolve_keys(["?"]) == (SHIFT, [53])
+    assert resolve_keys(["ctrl", " "]) == (CTRL, [57])
     assert resolve_keys(["f12"]) == (0, [88])
+    # A modifier alone is a tap of its own key.
+    assert resolve_keys(["cmd"]) == (SUPER, [125])
+    assert resolve_keys(["ctrl_r", "shift"]) == (CTRL | SHIFT, [97, 42])
     assert set(string.ascii_letters + string.digits + string.punctuation) <= set(CHARACTERS)
     with pytest.raises(ValueError, match="unknown key"):
         resolve_keys(["alt", "-k"])
+    with pytest.raises(ValueError, match="no AltGr"):
+        resolve_keys(["alt_gr", "e"])
 
 
-@pytest.mark.parametrize("name", sorted({*NAMED, *FUNCTION_KEYS}))
-def test_every_linux_key_name_resolves(name):
-    resolve_keys([name])
+@pytest.mark.parametrize("name", sorted({*NAMED, *FUNCTION_KEYS} - {"alt_gr"}))
+def test_every_linux_key_name_resolves_to_a_key(name):
+    _, codes = resolve_keys([name])
+    assert codes
 
 
 def test_the_virtual_keyboard_releases_keys_and_modifiers_in_reverse():
@@ -253,27 +398,98 @@ def test_the_virtual_keyboard_releases_keys_and_modifiers_in_reverse():
         call.key(7, 3, 0),
         call.modifiers(0, 0, 0, 0),
     ]
-    with pytest.raises(ValueError, match="not a modifier"):
-        keyboard.press(["ctrl"], 7)
+    with pytest.raises(ValueError, match="no keys"):
+        keyboard.press([], 7)
+
+
+def test_a_failed_key_release_still_releases_the_rest():
+    keyboard = VirtualKeyboard.__new__(VirtualKeyboard)
+    keyboard.keyboard = Mock()
+    keyboard.keyboard.key.side_effect = [None, None, RuntimeError("up failed"), None]
+    with pytest.raises(RuntimeError, match="up failed"):
+        keyboard.press(["ctrl", "a", "b"], 7)
+    assert keyboard.keyboard.method_calls == [
+        call.modifiers(CTRL, 0, 0, 0),
+        call.key(7, 30, 1),
+        call.key(7, 48, 1),
+        call.key(7, 48, 0),
+        call.key(7, 30, 0),
+        call.modifiers(0, 0, 0, 0),
+    ]
+
+
+def make_input(display) -> VirtualInput:
+    pointer = VirtualInput.__new__(VirtualInput)
+    pointer.pointer = Mock()
+    pointer.display = display
+    pointer.broken = None
+    return pointer
+
+
+class FakeDisplay:
+    """A display whose compositor answers each sync at once, or never."""
+
+    def __init__(self, *, answers: bool) -> None:
+        self.answers = answers
+        self.read_end, self.write_end = os.pipe()
+        self.callbacks: list[Mock] = []
+
+    def sync(self):
+        callback = Mock()
+        callback.dispatcher = {}
+        self.callbacks.append(callback)
+        return callback
+
+    def flush(self):
+        return 0
+
+    def dispatch(self, *, block=False):
+        if self.answers:
+            for callback in self.callbacks:
+                callback.dispatcher["done"](0)
+            self.callbacks.clear()
+        return 0
+
+    def get_fd(self):
+        return self.read_end
+
+    def read(self):
+        pass
+
+    def close(self):
+        os.close(self.read_end)
+        os.close(self.write_end)
 
 
 def test_the_virtual_pointer_maps_the_desktop_and_scrolls(monkeypatch):
-    pointer = VirtualInput.__new__(VirtualInput)
-    pointer.pointer = Mock()
-    pointer.display = Mock()
-    pointer.display.roundtrip.return_value = 1
+    display = FakeDisplay(answers=True)
+    pointer = make_input(display)
     monkeypatch.setattr("dexter_adapter_linux.hyprland.input.millis", lambda: 7)
     bounds = Rect(-100, -200, 300, 400)
-    pointer.move(ScreenPoint(-78, -166), bounds)
-    pointer.scroll(2)
-    pointer.scroll(-1)
-    pointer.pointer.motion_absolute.assert_called_once_with(7, 22, 34, 300, 400)
-    assert pointer.pointer.axis_discrete.call_args_list == [call(7, 0, -30, -2), call(7, 0, 15, 1)]
-    with pytest.raises(ValueError, match="outside"):
-        pointer.move(ScreenPoint(200, 0), bounds)
-    pointer.display.roundtrip.return_value = -1
-    with pytest.raises(RuntimeError, match="lost the connection"):
-        pointer.scroll(1)
+    try:
+        pointer.move(ScreenPoint(-78, -166), bounds)
+        pointer.scroll(2)
+        pointer.scroll(-1)
+        pointer.pointer.motion_absolute.assert_called_once_with(7, 22, 34, 300, 400)
+        assert pointer.pointer.axis_discrete.call_args_list == [call(7, 0, -30, -2), call(7, 0, 15, 1)]
+        with pytest.raises(ValueError, match="outside"):
+            pointer.move(ScreenPoint(200, 0), bounds)
+    finally:
+        display.close()
+
+
+def test_a_silent_compositor_fails_the_input_in_time_and_for_good():
+    display = FakeDisplay(answers=False)
+    pointer = make_input(display)
+    try:
+        start = time.monotonic()
+        with pytest.raises(CompositorSilent, match="did not answer"):
+            pointer.sync(timeout_s=0.1)
+        assert time.monotonic() - start < 2
+        with pytest.raises(RuntimeError, match="unusable"):
+            pointer.button(LEFT, down=False)
+    finally:
+        display.close()
 
 
 def test_grim_captures_at_logical_scale_and_keeps_colors(monkeypatch):
@@ -300,6 +516,30 @@ def test_a_capture_failure_reaches_the_reader(monkeypatch):
             stream.start(DISPLAY)
     finally:
         stream.stop()
+
+
+def test_a_capture_that_cannot_stop_says_so_and_publishes_nothing_late(monkeypatch):
+    monkeypatch.setattr(config, "STOP_JOIN_S", 0.05)
+    output = io.BytesIO()
+    Image.new("RGB", (8, 6)).save(output, "PPM")
+    first, release = threading.Event(), threading.Event()
+
+    def grim(_args):
+        if first.is_set():
+            release.wait(5)
+        first.set()
+        return output.getvalue()
+
+    monkeypatch.setattr(capture, "run_tool", grim)
+    stream = capture.GrimStream()
+    stream.start(Rect(0, 0, 8, 6))
+    number = stream.latest().number
+    time.sleep(0.1)
+    with pytest.raises(RuntimeError, match="did not stop"):
+        stream.stop()
+    release.set()
+    stream.thread.join(1)
+    assert stream.latest().number == number
 
 
 def test_a_changed_display_size_fails_the_frame():

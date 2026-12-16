@@ -44,10 +44,10 @@ jobs:
             sleep 0.2
           done
           xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"
-      - name: Test capture, input, click, watch and permissions on X11
+      - name: Test capture, input, click, watch and permissions on X11, and the Hyprland backend with fakes
         shell: bash
         run: |
-          uv run --no-sync pytest tests/adapters/linux/test_lock.py tests/adapters/linux/test_package.py tests/adapters/linux/test_x11_*.py -q -rs | tee pytest.log
+          uv run --no-sync pytest tests/adapters/linux/test_lock.py tests/adapters/linux/test_package.py tests/adapters/linux/test_hyprland.py tests/adapters/linux/test_x11_*.py -q -rs | tee pytest.log
           if grep -qiE '[0-9]+ skipped' pytest.log; then
             echo "A skipped test counts as a failure here." >&2
             exit 1

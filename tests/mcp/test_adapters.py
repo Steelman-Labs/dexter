@@ -47,13 +47,23 @@ class Importer:
         ("linux", {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}, SessionKind.WAYLAND),
         ("linux", {"DISPLAY": ":0"}, SessionKind.X11),
         ("linux", {"XDG_SESSION_TYPE": "", "DISPLAY": ":0"}, SessionKind.X11),
-        ("linux", {"XDG_SESSION_TYPE": "wayland", "HYPRLAND_INSTANCE_SIGNATURE": "sig"}, SessionKind.HYPRLAND),
-        ("linux", {"WAYLAND_DISPLAY": "wayland-1", "HYPRLAND_INSTANCE_SIGNATURE": "sig"}, SessionKind.HYPRLAND),
-        ("linux", {"XDG_SESSION_TYPE": "x11", "HYPRLAND_INSTANCE_SIGNATURE": "sig"}, SessionKind.X11),
     ],
 )
 def test_the_session_kind_follows_the_phase_8_rules(system, environ, kind):
     assert session_kind(system, environ) is kind
+
+
+def test_hyprland_is_chosen_only_for_its_own_wayland_display(tmp_path):
+    instance = tmp_path / "hypr" / "sig"
+    instance.mkdir(parents=True)
+    (instance / "hyprland.lock").write_text("4701\nwayland-1\n")
+    hyprland = {"XDG_RUNTIME_DIR": str(tmp_path), "HYPRLAND_INSTANCE_SIGNATURE": "sig", "WAYLAND_DISPLAY": "wayland-1"}
+    assert session_kind("linux", {**hyprland, "XDG_SESSION_TYPE": "wayland"}) is SessionKind.HYPRLAND
+    assert session_kind("linux", hyprland) is SessionKind.HYPRLAND
+    assert session_kind("linux", {**hyprland, "XDG_SESSION_TYPE": "x11"}) is SessionKind.X11
+    # A nested compositor inherits the signature, and a stale one names no live instance.
+    assert session_kind("linux", {**hyprland, "WAYLAND_DISPLAY": "wayland-2"}) is SessionKind.WAYLAND
+    assert session_kind("linux", {**hyprland, "HYPRLAND_INSTANCE_SIGNATURE": "gone"}) is SessionKind.WAYLAND
 
 
 @pytest.mark.parametrize(

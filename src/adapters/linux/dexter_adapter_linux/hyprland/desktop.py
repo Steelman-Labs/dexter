@@ -2,8 +2,8 @@ from collections.abc import Sequence
 from threading import Event
 
 from dexter_adapter_linux.hyprland import config, ipc
+from dexter_adapter_linux.hyprland.keys import resolve_keys
 from dexter_adapter_linux.hyprland.link import Link
-from dexter_adapter_linux.hyprland.virtual_keyboard import resolve_keys
 from dexter_client.mouse import drag_path
 from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo, sizeable
 from vla_protocol import Rect
@@ -12,6 +12,25 @@ from vla_protocol import Rect
 def window_info(client: dict) -> WindowInfo:
     identifier = int(client.get("stableId") or client["address"], 16)
     return WindowInfo(identifier, client["class"], client["title"], Rect(*client["at"], *client["size"]))
+
+
+def shown_workspaces(monitors: list[dict]) -> set[int]:
+    shown = set()
+    for monitor in monitors:
+        for key in ("activeWorkspace", "specialWorkspace"):
+            workspace = monitor.get(key) or {}
+            if workspace.get("id"):
+                shown.add(workspace["id"])
+    return shown
+
+
+def is_shown(client: dict, shown: set[int] | None) -> bool:
+    if not client["mapped"] or client["hidden"]:
+        return False
+    if "visible" in client:
+        return bool(client["visible"])
+    # Hyprland before 0.54 reports no visibility: a window shows on a shown workspace or pinned.
+    return bool(client.get("pinned")) or (shown is not None and client.get("workspace", {}).get("id") in shown)
 
 
 class HyprlandDesktop:
@@ -24,7 +43,8 @@ class HyprlandDesktop:
 
     def list_windows(self) -> tuple[WindowInfo, ...]:
         clients = ipc.query("clients")
-        return sizeable([window_info(c) for c in clients if c["mapped"] and not c["hidden"] and c["visible"]])
+        shown = None if all("visible" in c for c in clients) else shown_workspaces(ipc.query("monitors"))
+        return sizeable([window_info(c) for c in clients if is_shown(c, shown)])
 
     def position(self) -> ScreenPoint:
         return self.link.position()
@@ -35,10 +55,14 @@ class HyprlandDesktop:
             if down == (code in self.held):
                 return
             self.link.require_open()
-            self.link.input.button(code, down=down)
             if down:
+                # Held before it is sent: a press that fails halfway still gets its release.
                 self.held.add(code)
-            else:
+                self.link.input.button(code, down=True)
+                return
+            try:
+                self.link.input.button(code, down=False)
+            finally:
                 self.held.discard(code)
 
     def apply(self, command: MouseCommand) -> None:
@@ -89,16 +113,21 @@ class HyprlandDesktop:
             if self.link.closed:
                 self.held.clear()
                 return
+            # Every release is tried, so one failure leaves no other button held.
+            failure: BaseException | None = None
             for code in sorted(self.held):
-                self.link.input.button(code, down=False)
+                try:
+                    self.link.input.button(code, down=False)
+                except BaseException as error:  # noqa: BLE001
+                    failure = failure or error
                 self.held.discard(code)
+        if failure is not None:
+            raise failure
 
     def type_text(self, text: str, stopped: Event) -> None:
         # wtype maps each character to a keysym of its own keymap, so any Unicode text types.
-        if stopped.is_set():
-            return
         self.link.require_open()
-        ipc.run_tool([*config.WTYPE, "-"], text.encode())
+        ipc.type_text(text, stopped)
 
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
         if not keys:

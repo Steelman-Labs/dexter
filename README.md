@@ -60,7 +60,7 @@ Dexter runs under X11 and under Wayland.
 - Wayland needs `xdg-desktop-portal` with the RemoteDesktop and ScreenCast portals and PipeWire. GNOME 46 is tested.
 - On Wayland, the desktop asks once to share a screen. Tick "Allow Remote Interaction" and share. Dexter saves the portal's restore token, so later sessions open without asking.
 - On Wayland, Dexter types only printable ASCII, because the portal gives no access to the keyboard layout. Other characters raise an error before anything is typed.
-- Hyprland's portal has no RemoteDesktop, so under Hyprland Dexter uses its own protocols instead: a wlr virtual pointer, a virtual keyboard that presses keys by their US evdev keycodes, `wtype` for text in any language and `grim` for capture. Install `grim` and `wtype`. Hyprland asks for no consent.
+- Hyprland's portal has no RemoteDesktop, so under Hyprland Dexter uses its own protocols instead: a wlr virtual pointer, a virtual keyboard that presses keys by their US evdev keycodes, `wtype` for text in any language and `grim` for capture. Install `grim` and `wtype`. Hyprland asks for no consent. PyPI has `pywayland` wheels for x86-64 only; on other machines install it by hand, with the Wayland development headers.
 
 ## Running the server
 

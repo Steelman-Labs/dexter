@@ -1,5 +1,6 @@
 """One Wayland connection with a virtual pointer and a virtual keyboard."""
 
+import select
 import time
 from collections.abc import Sequence
 
@@ -13,13 +14,18 @@ from vla_protocol import Rect
 REQUIRED = (virtual_pointer.Manager.name, virtual_keyboard.Manager.name, WlSeat.name)
 
 
+class CompositorSilent(RuntimeError):
+    pass
+
+
 def millis() -> int:
     return int(time.monotonic() * 1000) & 0xFFFFFFFF
 
 
 class VirtualInput:
-    def __init__(self) -> None:
-        self.display = Display()
+    def __init__(self, display: Display | None = None) -> None:
+        self.display = Display() if display is None else display
+        self.broken: str | None = None
         self.display.connect()
         try:
             registry = self.display.get_registry()
@@ -43,24 +49,54 @@ class VirtualInput:
             self.close()
             raise
 
-    def sync(self) -> None:
-        if self.display.roundtrip() < 0:
-            raise RuntimeError("lost the connection to the Wayland compositor")
+    def require_usable(self) -> None:
+        if self.broken is not None:
+            raise RuntimeError(f"the Wayland connection is unusable: {self.broken}")
+
+    def sync(self, timeout_s: float = config.WAYLAND_SYNC_S) -> None:
+        """Wait until the compositor has handled every request, but never past the deadline.
+
+        roundtrip() blocks without one, and the caller holds the lock that the mouse
+        watch and the session teardown need.
+        """
+        self.require_usable()
+        done: list[bool] = []
+        callback = self.display.sync()
+        callback.dispatcher["done"] = lambda *_: done.append(True)
+        deadline = time.monotonic() + timeout_s
+        try:
+            while True:
+                self.display.flush()
+                self.display.dispatch(block=False)
+                if done:
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise CompositorSilent(f"the compositor did not answer within {timeout_s:g} s")
+                readable, _, _ = select.select([self.display.get_fd()], [], [], remaining)
+                if readable:
+                    self.display.read()
+        except BaseException as error:
+            self.broken = str(error)
+            raise
 
     def move(self, point: ScreenPoint, bounds: Rect) -> None:
         x, y = point.x - bounds.x, point.y - bounds.y
         if not (0 <= x < bounds.w and 0 <= y < bounds.h):
             raise ValueError(f"{point} is outside the desktop {bounds}")
+        self.require_usable()
         self.pointer.motion_absolute(millis(), x, y, bounds.w, bounds.h)
         self.pointer.frame()
         self.sync()
 
     def button(self, code: int, *, down: bool) -> None:
+        self.require_usable()
         self.pointer.button(millis(), code, down)
         self.pointer.frame()
         self.sync()
 
     def scroll(self, ticks: int) -> None:
+        self.require_usable()
         # Dexter counts up as positive, Wayland counts down as positive.
         self.pointer.axis_source(config.AXIS_SOURCE_WHEEL)
         self.pointer.axis_discrete(millis(), config.AXIS_VERTICAL, -config.SCROLL_DISTANCE_PER_TICK * ticks, -ticks)
@@ -68,8 +104,11 @@ class VirtualInput:
         self.sync()
 
     def press_keys(self, keys: Sequence[str]) -> None:
-        self.keyboard.press(keys, millis())
-        self.sync()
+        self.require_usable()
+        try:
+            self.keyboard.press(keys, millis())
+        finally:
+            self.sync()
 
     def close(self) -> None:
         self.display.disconnect()

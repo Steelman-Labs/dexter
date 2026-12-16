@@ -5,7 +5,6 @@ import time
 from collections.abc import Callable
 
 from dexter_adapter_linux.hyprland import config, ipc
-from dexter_adapter_linux.hyprland.input import VirtualInput
 from vla_client.screen import ScreenPoint
 from vla_protocol import Rect
 
@@ -19,17 +18,26 @@ def cursor() -> ScreenPoint:
     return ScreenPoint(position["x"], position["y"])
 
 
+def virtual_input():
+    # Imported here: only an open session needs pywayland.
+    from dexter_adapter_linux.hyprland.input import VirtualInput  # noqa: PLC0415
+
+    return VirtualInput()
+
+
 class Link:
     """Tells Dexter's own cursor moves from the user's.
 
-    The watch polls the cursor and compares it with where Dexter left it. A move
-    reads the cursor first, so motion of the user's between polls is not taken for
-    Dexter's, and the lock keeps a poll from landing between a move and its record.
+    The cursor is compared with where Dexter left it. A move reads the cursor
+    first, so motion of the user's between polls is not taken for Dexter's, and
+    the lock keeps a poll from landing between a move and its record. Moves only
+    note what they see: the watch thread reports it, so a takeover never starts
+    on the thread that is sending input.
     """
 
     def __init__(
         self,
-        input_factory: Callable[[], VirtualInput] = VirtualInput,
+        input_factory: Callable[[], object] = virtual_input,
         position: Callable[[], ScreenPoint] = cursor,
         rects: Callable[[], tuple[Rect, ...]] = ipc.monitor_rects,
     ) -> None:
@@ -37,27 +45,33 @@ class Link:
         self.bounds = ipc.layout(rects())
         self.lock = threading.RLock()
         self.expected = position()
-        self.user_moved: Callable[[float], None] | None = None
+        self.seen: list[float] = []
         self.input = input_factory()
         self.closed = False
 
-    def check(self) -> None:
+    def observe(self) -> None:
+        point = self.position()
+        if point != self.expected:
+            self.seen.append(time.monotonic())
+        self.expected = point
+
+    def check(self) -> list[float]:
+        """Return the times the user moved the mouse since the last check."""
         with self.lock:
-            point = self.position()
-            moved = point != self.expected
-            self.expected = point
-        callback = self.user_moved
-        if moved and callback is not None:
-            callback(time.monotonic())
+            if self.closed:
+                return []
+            self.observe()
+            seen, self.seen = self.seen, []
+        return seen
 
     def require_open(self) -> None:
         if self.closed:
             raise RuntimeError("the Hyprland session is closed")
 
     def move(self, to: ScreenPoint) -> None:
-        self.check()
         with self.lock:
             self.require_open()
+            self.observe()
             self.input.move(to, self.bounds)
             actual = self.position()
             self.expected = actual
