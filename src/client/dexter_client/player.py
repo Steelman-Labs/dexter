@@ -382,7 +382,7 @@ class Player:
         return None
 
     def begin(self, step: Step) -> tuple[Step, threading.Event]:
-        log.info("step %s starts: %s", step.id, step.action)
+        log.info("step %s starts: %s", step.id, type(step.action).__name__)
         self.playing = step
         self.started = time.monotonic()
         self.stopped = threading.Event()

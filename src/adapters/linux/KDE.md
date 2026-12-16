@@ -53,3 +53,12 @@ The image shows the selected client area by default. Raw `move`, `click`, `drag`
 | Option | Effect |
 | --- | --- |
 | `DEXTER_SMOOTH_MOUSE=1` | Smooth raw actions, enabled on KDE. Movement takes 40–180 ms, drag travel 120–320 ms. Sampling targets 120 Hz and skips late points. Set to `0` to disable. |
+| `DEXTER_OVERLAY=1` | Show a click-through ring and action history on KDE. Choose `ring`, `badge` or `0` to limit or disable feedback. |
+| `DEXTER_OVERLAY_TEXT=0` | Mask all typed text in the history. By default it shows a short single-line preview. |
+| `DEXTER_OVERLAY_VLA=1` | Show feedback during model actions. By default the history hides while the model runs and the instruction appears afterwards with the first press or scroll position, when available. Model commands keep their original timing. |
+
+The history labels direct input as **DIRECT** and model instructions as **VLA**. Each action gets one row, even when its motion spans many cursor samples. New rows appear at the bottom. Each expires after three seconds, with a maximum of five rows. Button and drag coordinates are global screen points. A row describes the action. Verify the effect in the application.
+
+For private input, add `"sensitive":true` to the `type` step to hide its text from the overlay and ordinary action reports. Common token patterns are masked in the overlay, but the desktop cannot reliably identify password fields. Visibility in the target application, clipboard managers, MCP caller and screen recordings is independent. A screenshot taken while notifications are visible may include them.
+
+The optional UI runs under `/usr/bin/python3`. On Ubuntu it uses `python3-pyqt6`, `python3-pyqt6.qtquick`, `python3-pyqt6.qtqml`, `qml6-module-qtquick` and `qml6-module-qtquick-window`. Wayland also uses `qt6-wayland`, `layer-shell-qt` and `qml6-module-org-kde-layershell`.

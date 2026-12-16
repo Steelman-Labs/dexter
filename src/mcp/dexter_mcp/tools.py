@@ -40,6 +40,7 @@ from dexter_client.actions import (
     Controls,
 )
 from dexter_client.config import UI_SETTLE_S
+from dexter_client.feedback import action_feedback
 from dexter_mcp.config import (
     DEFAULT_WAIT_S,
     ID_PATTERN,
@@ -167,13 +168,16 @@ class TypeSpec(StepSpec):
         description="Type in the focused field. Wayland Unicode requires clipboard support."
     )
     text: str
+    sensitive: bool = Field(
+        default=False, description="Hide private text in the on-screen history and action reports. Set for secrets."
+    )
     paste: Literal["app", "terminal"] = Field(
         default="app", description="Use terminal on Linux to paste with Ctrl+Shift+V."
     )
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
         action = TerminalPaste if self.paste == "terminal" else Type
-        return action(self.text, id=self.id)
+        return action(self.text, id=self.id, sensitive=self.sensitive)
 
 
 class KeySpec(StepSpec):
@@ -355,7 +359,8 @@ class SessionTools:
             if run.live_batch():
                 raise Refused("Finish or stop the batch before changing windows.")
             request = WindowRequest.for_target(args.window)
-            run.selected = manage_window(session, request, run.selected)
+            with action_feedback(session.desktop, "window", threading.Event(), detail=request.label()):
+                run.selected = manage_window(session, request, run.selected)
             run.frame = None
             run.frame_window = None
             time.sleep(UI_SETTLE_S)

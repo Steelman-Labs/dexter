@@ -110,7 +110,7 @@ def shown_action(action: Action, main_display: Rect) -> str:
     if isinstance(action, Pointer):
         return shown_pointer(action, main_display)
     if isinstance(action, Type):
-        return SHOWN[Type](action)
+        return "type (hidden)" if action.sensitive else SHOWN[Type](action)
     if type(action) not in SHOWN:
         raise TypeError(f"no text for the action {action!r}")
     return SHOWN[type(action)](action)
@@ -126,7 +126,7 @@ def done_line(action: Action, value: object) -> str:
     if isinstance(action, Key):
         return f"pressed {'+'.join(action.keys)}"
     if isinstance(action, Type):
-        return f"typed {action.text!r}"
+        return "typed (hidden)" if action.sensitive else f"typed {action.text!r}"
     if isinstance(action, Scroll):
         return "scrolled"
     if isinstance(action, Click):

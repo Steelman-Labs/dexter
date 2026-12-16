@@ -112,7 +112,8 @@ class Key(Action):
 
 @dataclass(frozen=True)
 class Type(Action):
-    text: str
+    text: str = field(repr=False)
+    sensitive: bool = field(default=False, kw_only=True)
     tool: ClassVar[str] = "type"
 
     def __post_init__(self) -> None:

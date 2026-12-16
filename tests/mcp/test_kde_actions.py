@@ -114,3 +114,17 @@ def test_window_geometry_change_rejects_coordinates_before_the_first_action(tool
     with pytest.raises(Refused, match="moved"):
         act(tools, actions=[{"id": "c", "tool": "click", "x": 0, "y": 0}])
     assert not desktop.events
+
+
+def test_private_text_is_typed_but_omitted_from_reports_and_action_repr(tools, thin_factory, caplog):
+    act(tools)
+    thin = thin_factory.made[0]
+    thin.ready()
+    caplog.set_level("INFO", logger="dexter_client.player")
+    result = act(tools, actions=[{"id": "p", "tool": "type", "text": "private", "sensitive": True}],
+                 wait_s=3)
+    tools.run.batch.wait()
+    result += act(tools)
+    assert "type:private" in thin.calls
+    assert "typed (hidden)" in result
+    assert "private" not in result + caplog.text + repr(tools.run.steps["p"])

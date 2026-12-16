@@ -173,6 +173,9 @@ class DexterSession:
         self.resources.add("permissions", access.close)
         ensure_permissions(permissions, prompt)
         self.desktop = self.adapter.desktop()
+        close_feedback = getattr(self.desktop, "close_feedback", None)
+        if close_feedback is not None:
+            self.resources.add("input feedback", close_feedback)
         self.resources.add("session access", self.close_thin)
         self.resources.add("mouse watch", self.stop_watch)
         self.resources.add("held input", self.release_input)

@@ -151,7 +151,7 @@ with end "status" plays until the model says its task is complete or impossible,
 - click, drag, move, scroll: raw mouse input at x and y, which are pixels of the frame in the last result you got. Use
 the pointer first. Use raw actions only for a target where a pointer action failed. click takes button left or right
 and count 1 to 3. scroll takes notches, and negative notches scroll down.
-- type: types text into the app in front.
+- type: types text into the app in front. Set sensitive=true for private text to suppress previews and action echoes.
 - key: presses keys together, such as ["cmd", "a"] for a shortcut or ["enter"] for one key.
 - wait: holds the batch for some seconds, such as while a page loads.
 
