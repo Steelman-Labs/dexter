@@ -1,15 +1,19 @@
+import errno
 import importlib
+import io
+import os
 import sys
 import threading
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from unittest.mock import Mock
 
 import pytest
+from PIL import Image
 
 from dexter_client.adapter import Adapter
-from dexter_client.permissions import ensure_permissions
-from tests.adapters.linux.wayland_fakes import FakeBus, child_command
+from dexter_client.permissions import PermissionMissing, ensure_permissions
+from tests.adapters.linux.wayland_fakes import FakeBus, MemoryStore, child_command
 from vla_client.screen import ScreenPoint
 from vla_protocol import Rect
 
@@ -84,6 +88,7 @@ def kde(monkeypatch):
     module = importlib.import_module("dexter_adapter_linux.kde")
     bridge = KWin()
     monkeypatch.setattr(module, "open_kwin", lambda: nullcontext(bridge))
+    monkeypatch.setattr(module, "open_device", Mock(side_effect=AssertionError("unexpected device access")))
     return module, bridge
 
 
@@ -180,6 +185,72 @@ def test_ambiguous_or_mismatched_monitors_never_open_input(kde):
     assert bus.names().count("Close") == 1
 
 
+def test_screencast_and_uinput_share_only_approved_monitors_and_close_all_resources(kde, monkeypatch):
+    module, bridge = kde
+    bus = FakeBus(properties={(SCREEN_CAST, "version"): 4}, streams=[stream(7, LEFT), stream(8, RIGHT)])
+    original_call = bus.call
+    descriptors = []
+
+    def call(path, interface, member, signature, body):
+        result = original_call(path, interface, member, signature, body)
+        if member == "OpenPipeWireRemote":
+            descriptors.append(os.dup(result[0]) if descriptors else result[0])
+            return (descriptors[-1],)
+        return result
+
+    monkeypatch.setattr(bus, "call", call)
+    devices = [Mock(), Mock()]
+    closed = []
+
+    @contextmanager
+    def device(*, pointer):
+        index = 0 if pointer else 1
+        try:
+            yield devices[index]
+        finally:
+            closed.append(index)
+
+    monkeypatch.setattr(module, "open_device", device)
+    remote_store, cast_store = MemoryStore("remote"), MemoryStore("cast")
+    adapter = wayland(module, bus, input_backend="uinput", token_store=remote_store, screencast_token_store=cast_store)
+    with adapter.permissions() as permissions:
+        ensure_permissions(permissions)
+        desktop = adapter.desktop()
+        assert desktop.display_rects() == (Rect(-800, 0, 2080, 800), LEFT, RIGHT)
+        assert not bus.requests("SelectDevices")
+        assert bus.requests("SelectSources")[0][-1]["restore_token"] == ("s", "cast")
+        assert cast_store.token == "next-token"
+        assert remote_store.token == "remote"
+        capture = adapter.capture()
+        capture.start(desktop.display_rects()[0])
+        assert Image.open(io.BytesIO(capture.newest(LEFT))).size == (800, 600)
+        assert Image.open(io.BytesIO(capture.newest(RIGHT))).size == (1280, 800)
+        capture.stop()
+        children = [link.child.process for link in adapter.link.sources]
+        desktop.move(bridge.cursor, threading.Event())
+        desktop.press_keys(["ctrl", "v"], threading.Event())
+        assert devices[0].send.call_count == 2
+        assert [call.args for call in devices[1].send.call_args_list] == [
+            (1, 29, 1),
+            (1, 47, 1),
+            (1, 47, 0),
+            (1, 29, 0),
+        ]
+        bus.revoke()
+        with pytest.raises(PermissionMissing):
+            desktop.press_keys(["a"], threading.Event())
+        assert cast_store.token is None
+        assert not bus.notifications()
+    assert closed == [1, 0]
+    assert bus.bus_closed
+    assert bus.names().count("Close") == 1
+    assert len(descriptors) == 2
+    for fd in descriptors:
+        with pytest.raises(OSError, check=lambda error: error.errno == errno.EBADF):
+            os.fstat(fd)
+    assert all(process.poll() is not None for process in children)
+
+
 def test_kde_resolves_missing_position_only_with_a_unique_monitor_size(kde):
     module, bridge = kde
     bus = FakeBus(streams=[(7, {"size": (LEFT.w, LEFT.h)})])
@@ -226,3 +297,16 @@ def test_x11_checks_the_client_input_shape_and_cross_checks_its_xid_with_kwin(kd
         assert real_send.call_count == 1
         desktop.send(module.X.ButtonRelease, 1)
         assert real_send.call_count == 2
+
+
+def test_device_failure_closes_granted_screencast_and_does_not_fall_back(kde, monkeypatch):
+    module, _ = kde
+    bus = FakeBus(properties={(SCREEN_CAST, "version"): 4})
+    monkeypatch.setattr(module, "open_device", Mock(side_effect=PermissionError("permission denied")))
+    adapter = wayland(module, bus, input_backend="uinput")
+    with pytest.raises(PermissionMissing, match="/dev/uinput"), adapter.permissions() as permissions:
+        ensure_permissions(permissions)
+    assert adapter.link is None
+    assert bus.bus_closed
+    assert "SelectDevices" not in bus.names()
+    assert bus.names().count("Close") == 1

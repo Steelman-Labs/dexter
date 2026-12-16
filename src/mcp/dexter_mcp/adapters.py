@@ -85,7 +85,12 @@ def make_adapter(
     if clipboard not in ("0", "1"):
         raise ValueError("DEXTER_WAYLAND_UNICODE must be 0 or 1")
     if kde:
-        return linux.KdeWaylandAdapter(tokens(), clipboard_typing=clipboard == "1")
+        backend = environ.get("DEXTER_LINUX_INPUT", "portal")
+        if backend == "uinput":
+            return linux.KdeWaylandAdapter(
+                screencast_token_store=tokens(), input_backend=backend, clipboard_typing=clipboard == "1"
+            )
+        return linux.KdeWaylandAdapter(tokens(), input_backend=backend, clipboard_typing=clipboard == "1")
     return linux.WaylandAdapter(tokens(), clipboard_typing=True) if clipboard == "1" else linux.WaylandAdapter(tokens())
 
 
@@ -197,7 +202,9 @@ def select_system(
 
     def token_store() -> object:
         if not tokens:
-            tokens.append(importer("dexter_setup.tokens").KeyringTokenStore())
+            store = importer("dexter_setup.tokens").KeyringTokenStore
+            screencast = use_kde(environ) and environ.get("DEXTER_LINUX_INPUT") == "uinput"
+            tokens.append(store(screencast=True) if screencast else store())
         return tokens[0]
 
     def adapter() -> Adapter:

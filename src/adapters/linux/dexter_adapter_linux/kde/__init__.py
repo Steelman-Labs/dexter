@@ -9,6 +9,8 @@ from Xlib import X
 
 from dexter_adapter_linux.clipboard import ClipboardUnavailable, paste_text
 from dexter_adapter_linux.kde.bridge import open_kwin
+from dexter_adapter_linux.kde.screencast import Screens, open_screens
+from dexter_adapter_linux.kde.uinput import UInput, open_device
 from dexter_adapter_linux.kde.windows import WindowControls, Workspace, bounds
 from dexter_adapter_linux.wayland import RestoreTokenStore, WaylandAdapter
 from dexter_adapter_linux.wayland.capture import CURSOR_ON_DISPLAY, Observation
@@ -22,7 +24,7 @@ from dexter_client.adapter import MouseWatch, UserMouseHandler, WatchFailureHand
 from dexter_client.permissions import Permission, PermissionMissing, Permissions
 from vla_client.screen import Desktop, FrameSource, ScreenPoint
 
-__all__ = ["KdeWaylandAdapter", "KdeX11Adapter", "ClipboardUnavailable", "paste_text", "PortalDenied", "Permission", "PermissionMissing"]
+__all__ = ["KdeWaylandAdapter", "KdeX11Adapter"]
 
 
 class KdeX11Desktop(WindowControls, X11Desktop):
@@ -97,9 +99,10 @@ class KdeX11Adapter(WindowControls, X11Adapter):
 class KdeInput:
     """WaylandDesktop transport with KWin checks at each individual press."""
 
-    def __init__(self, workspace: Workspace, link: Link) -> None:
+    def __init__(self, workspace: Workspace, link: Link, device: UInput | None) -> None:
         self.workspace = workspace
         self.link = link
+        self.device = device
         self.display = bounds(workspace.available)
         self.portal = link.portal
         self.sent = link.sent
@@ -123,12 +126,18 @@ class KdeInput:
             if motion:
                 point = ScreenPoint(self.display.x + round(body[1]), self.display.y + round(body[2]))
                 self.workspace.check(point, motion=not self.pressed)
+                if self.device:
+                    self.device.move(point)
+                    return
             elif member in ("NotifyPointerButton", "NotifyPointerAxisDiscrete"):
                 if member != "NotifyPointerButton" or body[1]:
                     self.workspace.check(cursor=True)
             else:
                 self.workspace.check()
-        self.link.notify(member, signature, body, releasing=releasing)
+        if self.device:
+            self.device.notify(member, body)
+        else:
+            self.link.notify(member, signature, body, releasing=releasing)
         if member == "NotifyPointerButton":
             if body[1]:
                 self.pressed.add(body[0])
@@ -144,6 +153,13 @@ class KdeWaylandDesktop(WindowControls, WaylandDesktop):
     def type_text(self, text: str, stopped: Event) -> None:
         if text and not stopped.is_set():
             self.check_window()
+            if self.link.device is not None:
+                # A physical key code would produce different text on another layout.
+                if not self.clipboard_typing:
+                    raise ClipboardUnavailable("typing with uinput requires Wayland clipboard typing")
+                self.link.require_alive()
+                paste_text(text, stopped, self.press_keys)
+                return
         super().type_text(text, stopped)
 
     def paste_terminal(self, text: str, stopped: Event) -> None:
@@ -155,8 +171,20 @@ class KdeWaylandAdapter(WindowControls, WaylandAdapter):
     # KWin observes the user cursor independently of the selected PipeWire stream.
     cursor_mode = CURSOR_HIDDEN
 
-    def __init__(self, token_store: RestoreTokenStore | None = None, *, clipboard_typing: bool = True, **kwargs):
-        super().__init__(token_store, clipboard_typing=clipboard_typing, **kwargs)
+    def __init__(
+        self,
+        token_store: RestoreTokenStore | None = None,
+        *,
+        input_backend: str = "portal",
+        screencast_token_store: RestoreTokenStore | None = None,
+        clipboard_typing: bool = True,
+        **kwargs,
+    ) -> None:
+        if input_backend not in ("portal", "uinput"):
+            raise ValueError("KDE Wayland input_backend must be 'portal' or 'uinput'")
+        self.input_backend = input_backend
+        store = screencast_token_store if input_backend == "uinput" else token_store
+        super().__init__(store, clipboard_typing=clipboard_typing, **kwargs)
         self.transport: KdeInput | None = None
 
     @contextmanager
@@ -174,25 +202,52 @@ class KdeWaylandAdapter(WindowControls, WaylandAdapter):
                 self.transport = None
                 self._workspace = None
 
+    def recovery(self) -> str:
+        if self.input_backend == "uinput":
+            return f"{self.denial or 'Screen sharing is required'}. Open a new session and share the needed monitors."
+        return super().recovery()
+
     def attempt(self) -> None:
-        super().attempt()
-        if self.link is None:
-            return
-        portal = self.link.portal
-        try:
-            portal.display = self.workspace.monitor(portal.display, position_known=portal.position_known)
-            self.workspace.bind((self.link.display,))
-        except ValueError:
-            # Do not keep restoring an obsolete layout after a monitor change.
-            self.tokens.clear()
-            raise
-        self.transport = KdeInput(self.workspace, self.link)
+        device = None
+        if self.input_backend == "portal":
+            super().attempt()
+            if self.link is None:
+                return
+            portal = self.link.portal
+            try:
+                portal.display = self.workspace.monitor(portal.display, position_known=portal.position_known)
+                self.workspace.bind((self.link.display,))
+            except ValueError:
+                # Do not keep restoring an obsolete layout after a monitor change.
+                self.tokens.clear()
+                raise
+        else:
+            self.denial = None
+            try:
+                self.link = open_screens(self.bus_factory(), self.tokens, self.child_command, self.workspace)
+            except PortalDenied as denied:
+                self.denial = str(denied)
+                return
+            try:
+                pointer = self.resources.enter_context(open_device(pointer=True))
+                keyboard = self.resources.enter_context(open_device(pointer=False))
+            except OSError as error:
+                raise PermissionMissing(
+                    [Permission.REMOTE_CONTROL], f"Cannot open /dev/uinput: {error}. Use the portal backend."
+                ) from error
+            device = UInput(self.workspace, pointer, keyboard)
+        self.transport = KdeInput(self.workspace, self.link, device)
 
     def desktop(self) -> Desktop:
         self.require_link("input")
         desktop = KdeWaylandDesktop(self.transport, clipboard_typing=self.clipboard_typing)
         self.resources.callback(desktop.release_all)
         return desktop
+
+    def capture(self) -> FrameSource:
+        if isinstance(self.link, Screens):
+            return self.link.capture()
+        return super().capture()
 
     def watch_mouse(self, callback: UserMouseHandler, on_failure: WatchFailureHandler) -> MouseWatch:
         self.require_link("mouse watching")
