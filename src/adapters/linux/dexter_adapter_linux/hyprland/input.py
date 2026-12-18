@@ -3,6 +3,7 @@
 import select
 import time
 from collections.abc import Sequence
+from threading import Event
 
 from pywayland.client import Display
 from pywayland.protocol.wayland import WlSeat
@@ -127,11 +128,14 @@ class VirtualInput:
         finally:
             self.sync()
 
-    def press_keys(self, keys: Sequence[str]) -> None:
+    def press_keys(self, keys: Sequence[str], stopped: Event | None = None) -> None:
         self.require_usable()
         if self.keymap != KEYMAP:
             # Key names mean US keys: a text keymap left by a failed restore would press other characters.
             self.use_keymap(KEYMAP)
+            # The restore waited for the compositor, and the action may have stopped meanwhile.
+            if stopped is not None and stopped.is_set():
+                return
         try:
             self.keyboard.press(keys, millis())
         finally:

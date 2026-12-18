@@ -177,9 +177,12 @@ class HyprlandDesktop:
             if uploaded:
                 try:
                     self.under_lock(None, self.link.input.use_keymap, KEYMAP)
-                except Exception:
+                except Exception as error:
                     if not failed:
-                        raise
+                        raise RuntimeError(
+                            f"cannot put the US keymap back after typing: {error}. Typed {typed} of {len(text)} "
+                            "characters, so check the field before typing again"
+                        ) from error
 
     def under_lock(self, stopped: Event | None, send, *args) -> bool:
         """Send under the link's lock unless the action stopped; return whether it was sent."""
@@ -202,4 +205,4 @@ class HyprlandDesktop:
             # Checked under the lock: a cursor poll can hold it while the action is stopped.
             if stopped.is_set():
                 return
-            self.link.input.press_keys(keys)
+            self.link.input.press_keys(keys, stopped)

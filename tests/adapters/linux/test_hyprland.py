@@ -158,6 +158,7 @@ def test_logical_monitors_and_visible_windows(monkeypatch):
     replies = {
         "monitors": [monitor, dict(monitor, mirrorOf="HDMI-1"), dict(monitor, disabled=True)],
         "clients": [window, dict(window, visible=False), dict(window, hidden=True)],
+        "getoption debug:disable_scale_checks": {"option": "debug:disable_scale_checks", "bool": False},
     }
     monkeypatch.setattr(ipc, "query", replies.__getitem__)
     hypr = desktop.HyprlandDesktop(Mock())
@@ -328,7 +329,8 @@ def test_keys_go_through_the_virtual_keyboard(hypr, cursor):
         hypr.press_keys([], threading.Event())
     with pytest.raises(ValueError, match="unknown key"):
         hypr.press_keys(["ctrl", "é"], threading.Event())
-    cursor.input.press_keys.assert_called_once_with(["cmd", "2"])
+    assert cursor.input.press_keys.call_args.args[0] == ["cmd", "2"]
+    cursor.input.press_keys.assert_called_once()
 
 
 def test_require_keys_matches_press_keys_and_sends_nothing(hypr, cursor):
@@ -823,3 +825,75 @@ def test_typing_refused_by_a_closed_session_counts_no_maybe(hypr, link, cursor, 
     cursor.input.tap.side_effect = lambda _code: link.close()
     with pytest.raises(RuntimeError, match="Typed 1 of 3 characters"):
         hypr.type_text("abc", threading.Event())
+
+
+def test_a_key_press_stopped_while_the_us_keymap_comes_back_sends_no_keys():
+    display = FakeDisplay(answers=True)
+    keyboard_input = make_input(display)
+    keyboard_input.keymap = "text keymap"
+    keyboard_input.keyboard = Mock()
+    stopped = threading.Event()
+    keyboard_input.keyboard.upload.side_effect = lambda _keymap: stopped.set()
+    try:
+        keyboard_input.press_keys(["enter"], stopped)
+        keyboard_input.keyboard.upload.assert_called_once_with(KEYMAP)
+        keyboard_input.keyboard.press.assert_not_called()
+    finally:
+        display.close()
+
+
+def test_closing_does_not_wait_forever_for_a_stuck_takeover_handler(link, cursor, monkeypatch):
+    monkeypatch.setattr(config, "STOP_JOIN_S", 0.1)
+    entered, release = threading.Event(), threading.Event()
+
+    def stuck(_at):
+        entered.set()
+        release.wait(5)
+
+    cursor.point = ScreenPoint(3, 3)
+    handler = threading.Thread(target=link.report, args=(stuck, threading.Event()))
+    handler.start()
+    assert entered.wait(1)
+    try:
+        start = time.monotonic()
+        link.close()
+        assert time.monotonic() - start < 2
+        assert link.closed
+        cursor.input.close.assert_called_once()
+    finally:
+        release.set()
+        handler.join(1)
+
+
+def test_a_stopped_command_releases_its_button_without_asking_for_the_cursor(hypr, link, cursor):
+    hypr.apply(MouseCommand(POINT, True, False, 0))
+    stopped = threading.Event()
+    stopped.set()
+    link.position = Mock(side_effect=TimeoutError("cursor query timed out"))
+    hypr.apply(MouseCommand(POINT, False, False, 0, stopped))
+    assert cursor.input.button.call_args_list == [call(LEFT, down=True), call(LEFT, down=False)]
+    assert hypr.held == set()
+    link.position.assert_not_called()
+
+
+def test_a_failed_restore_after_typing_still_says_how_much_was_typed(hypr, cursor, monkeypatch):
+    monkeypatch.setattr(config, "TEXT_KEYMAP_SETTLE_S", 0)
+    cursor.input.use_keymap.side_effect = [None, OSError("restore failed")]
+    with pytest.raises(RuntimeError, match="cannot put the US keymap back after typing: restore failed. Typed 2 of 2"):
+        hypr.type_text("ab", threading.Event())
+
+
+def test_unchecked_scales_take_the_size_hyprland_rounds(monkeypatch):
+    # debug:disable_scale_checks lets 1.23 stand as it is; Hyprland rounds 1920/1.23 to 1561.
+    assert ipc.logical_size(1920, 1080, 1.23, checked=False) == (1561, 878)
+    assert ipc.logical_size(2560, 1440, 1.33) == (1920, 1080)
+    for reply, disabled in [
+        ({"option": "debug:disable_scale_checks", "bool": True}, True),
+        ({"option": "debug:disable_scale_checks", "int": 1}, True),
+        ({"option": "debug:disable_scale_checks", "bool": False}, False),
+    ]:
+        monkeypatch.setattr(ipc, "query", lambda _command, reply=reply: reply)
+        assert ipc.scale_checks_disabled() is disabled
+    # An unknown option answers in plain text, which is no JSON.
+    monkeypatch.setattr(ipc, "query", Mock(side_effect=ValueError("no such option")))
+    assert ipc.scale_checks_disabled() is False

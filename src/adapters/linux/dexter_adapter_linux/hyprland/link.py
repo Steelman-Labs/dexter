@@ -81,8 +81,10 @@ class Link:
     def move(self, to: ScreenPoint, stopped: Event | None = None) -> None:
         with self.lock:
             self.require_open()
+            # Checked under the lock, and again after the cursor query: both can wait while the action stops.
+            if stopped is not None and stopped.is_set():
+                return
             self.observe()
-            # Checked under the lock and after the cursor query, both of which can wait while the action stops.
             if stopped is not None and stopped.is_set():
                 return
             self.input.move(to, self.bounds)
@@ -95,8 +97,14 @@ class Link:
             )
 
     def close(self) -> None:
-        with self.lock:
+        # Input holds the lock for at most a Wayland sync; past STOP_JOIN_S a takeover handler is stuck,
+        # and the session closes without the lock rather than never.
+        acquired = self.lock.acquire(timeout=config.STOP_JOIN_S)
+        try:
             if self.closed:
                 return
             self.closed = True
             self.input.close()
+        finally:
+            if acquired:
+                self.lock.release()

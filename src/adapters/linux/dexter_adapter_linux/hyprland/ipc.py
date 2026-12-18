@@ -63,16 +63,30 @@ def query(command: str):
             return json.load(response)
 
 
-def logical_size(width: int, height: int, scale: float) -> tuple[int, int]:
+def scale_checks_disabled() -> bool:
+    """Whether debug:disable_scale_checks lets Hyprland take any scale and round the logical size."""
+    try:
+        reply = query("getoption debug:disable_scale_checks")
+    except (OSError, ValueError):
+        # An unknown option answers in plain text: this Hyprland checks its scales.
+        return False
+    if not isinstance(reply, dict):
+        return False
+    # Hyprland 0.57 answers with "bool", earlier versions with "int".
+    return bool(reply.get("bool", reply.get("int", False)))
+
+
+def logical_size(width: int, height: int, scale: float, *, checked: bool = True) -> tuple[int, int]:
     """Return the logical size of a monitor whose scale Hyprland reports rounded to two decimals.
 
     Hyprland's scales are steps of 1/120, the fractional-scale protocol's unit, chosen to
     divide the mode into a whole logical size. So 1.33 stands for 160/120: 2560x1440 is
     1920x1080 and 2560x1600 is 1920x1200. Among the steps the rounding allows, the one that
     divides both sides most exactly wins, then the one nearest the reported scale.
+    Unchecked, as debug:disable_scale_checks allows, any scale goes and Hyprland rounds the size.
     """
-    if (width / scale).is_integer() and (height / scale).is_integer():
-        return int(width / scale), int(height / scale)
+    if not checked or ((width / scale).is_integer() and (height / scale).is_integer()):
+        return round(width / scale), round(height / scale)
     steps = config.SCALE_STEPS
     low = math.ceil((scale - config.SCALE_ROUNDING) * steps - 1e-9)
     high = math.floor((scale + config.SCALE_ROUNDING) * steps + 1e-9)
@@ -85,16 +99,17 @@ def logical_size(width: int, height: int, scale: float) -> tuple[int, int]:
     return round(width * steps / best), round(height * steps / best)
 
 
-def monitor_rect(monitor: dict) -> Rect:
+def monitor_rect(monitor: dict, *, checked: bool = True) -> Rect:
     width, height = monitor["width"], monitor["height"]
     if monitor["transform"] % 2:
         width, height = height, width
-    return Rect(monitor["x"], monitor["y"], *logical_size(width, height, monitor["scale"]))
+    return Rect(monitor["x"], monitor["y"], *logical_size(width, height, monitor["scale"], checked=checked))
 
 
 def monitor_rects() -> tuple[Rect, ...]:
+    checked = not scale_checks_disabled()
     return tuple(
-        monitor_rect(monitor)
+        monitor_rect(monitor, checked=checked)
         for monitor in query("monitors")
         if not monitor["disabled"] and monitor.get("mirrorOf") in ("none", "", None)
     )

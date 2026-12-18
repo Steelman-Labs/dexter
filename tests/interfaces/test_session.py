@@ -487,6 +487,8 @@ def test_a_status_play_whose_step_ends_with_the_button_down_hands_back_with_the_
         commands = play.desktop.mouse.applied
         assert [command.left_down for command in commands] == [True, True, True, False]
         assert commands[-2].position == commands[-1].position
+        # Every command, the hand-back release too, carries the step's stop for the desktop to check.
+        assert all(command.stopped is play.stopped for command in commands)
 
 
 def test_a_capture_that_raises_ends_the_play_and_releases_the_inputs(rig, monkeypatch):

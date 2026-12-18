@@ -511,6 +511,8 @@ class StepPlayer:
         self.commanded: ScreenPoint | None = None
         self.holding = False
         self.ending = False
+        # The play's stop, carried by every command: a desktop waiting for its input sends only releases once it is set.
+        self.stopped: threading.Event | None = None
 
     @property
     def acted(self) -> bool:
@@ -557,7 +559,7 @@ class StepPlayer:
         self.require_in_view_or_release(command)
         if decision.released and self.end_rule is EndRule.RELEASE:
             self.released = True
-        self.mouse.apply(command)
+        self.mouse.apply(replace(command, stopped=self.stopped))
         self.commanded = command.position
         self.holding = command.left_down or command.right_down
         if command.left_down and not left_was_down:
@@ -577,7 +579,7 @@ class StepPlayer:
     def release_held(self) -> None:
         if not self.holding:
             return
-        self.mouse.apply(MouseCommand(self.commanded_point(), False, False, 0))
+        self.mouse.apply(MouseCommand(self.commanded_point(), False, False, 0, self.stopped))
         self.holding = False
 
     def require_in_view(self, command: MouseCommand) -> None:
@@ -1972,6 +1974,7 @@ class ThinSession:
             if trace is not None:
                 trace.capture(capture)
             play = self.new_play(link, capture, instruction, uuid.uuid4().hex, end_rule, wanted, idle_s, trace)
+            play.player.stopped = stopped
             self.play = play
             play.begin()
         play.run(stopped, deadline)
