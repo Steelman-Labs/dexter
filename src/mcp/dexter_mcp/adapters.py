@@ -24,16 +24,38 @@ class SessionKind(Enum):
     WINDOWS = "windows"
     X11 = "x11"
     WAYLAND = "wayland"
+    HYPRLAND = "hyprland"
 
 
 class UnsupportedSession(Exception):
     pass
 
 
+def hyprland_display(environ: Mapping[str, str]) -> str | None:
+    """Return the Wayland socket of the Hyprland instance that HYPRLAND_INSTANCE_SIGNATURE names."""
+    signature, runtime_dir = environ.get("HYPRLAND_INSTANCE_SIGNATURE"), environ.get("XDG_RUNTIME_DIR")
+    if not signature or not runtime_dir:
+        return None
+    try:
+        lines = (Path(runtime_dir) / "hypr" / signature / "hyprland.lock").read_text().splitlines()
+    except OSError:
+        return None
+    return lines[1].strip() if len(lines) > 1 else None
+
+
+def wayland_kind(environ: Mapping[str, str]) -> SessionKind:
+    # Hyprland's portal has no RemoteDesktop, so Dexter drives it through its own protocols.
+    # A nested compositor inherits the signature, so it counts only for Hyprland's own display.
+    display = hyprland_display(environ)
+    if display is not None and display == environ.get("WAYLAND_DISPLAY"):
+        return SessionKind.HYPRLAND
+    return SessionKind.WAYLAND
+
+
 def linux_kind(environ: Mapping[str, str]) -> SessionKind:
     declared = environ.get("XDG_SESSION_TYPE") or None
     if declared == "wayland":
-        return SessionKind.WAYLAND
+        return wayland_kind(environ)
     if declared == "x11":
         return SessionKind.X11
     if declared is not None:
@@ -41,7 +63,7 @@ def linux_kind(environ: Mapping[str, str]) -> SessionKind:
             f"XDG_SESSION_TYPE is {declared!r}. Dexter-1 needs a graphical X11 or Wayland session."
         )
     if environ.get("WAYLAND_DISPLAY"):
-        return SessionKind.WAYLAND
+        return wayland_kind(environ)
     if environ.get("DISPLAY"):
         return SessionKind.X11
     raise UnsupportedSession(
@@ -67,6 +89,8 @@ def make_adapter(kind: SessionKind, importer: Importer, tokens: Callable[[], obj
         return importer("dexter_adapter_windows").WindowsAdapter()
     if kind is SessionKind.X11:
         return importer("dexter_adapter_linux").X11Adapter()
+    if kind is SessionKind.HYPRLAND:
+        return importer("dexter_adapter_linux").HyprlandAdapter()
     return importer("dexter_adapter_linux").WaylandAdapter(tokens())
 
 

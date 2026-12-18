@@ -219,10 +219,13 @@ def test_a_pointer_before_ready_is_refused_and_keys_play_before_and_after(sessio
         opened = ready(session_on(ready_api(server.url), desktop))
         opened.send_keys(["cmd", "a"], threading.Event())
         opened.type_text("hello", threading.Event())
-        opened.scroll(10.4, 20.6, -3, threading.Event())
+        scroll_stopped = threading.Event()
+        opened.scroll(10.4, 20.6, -3, scroll_stopped)
         assert (desktop.keys, desktop.typed) == ([["cmd", "a"]], ["hello"])
         command = desktop.mouse.applied[-1]
         assert (command.position.x, command.position.y, command.scroll_ticks) == (10, 21, -3)
+        # The desktop gets the step's stop, to check once it may send.
+        assert command.stopped is scroll_stopped
 
 
 def test_a_drop_is_reconnected_and_the_api_is_asked_again(session_on):
@@ -484,6 +487,8 @@ def test_a_status_play_whose_step_ends_with_the_button_down_hands_back_with_the_
         commands = play.desktop.mouse.applied
         assert [command.left_down for command in commands] == [True, True, True, False]
         assert commands[-2].position == commands[-1].position
+        # Every command, the hand-back release too, carries the step's stop for the desktop to check.
+        assert all(command.stopped is play.stopped for command in commands)
 
 
 def test_a_capture_that_raises_ends_the_play_and_releases_the_inputs(rig, monkeypatch):

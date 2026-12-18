@@ -1,9 +1,11 @@
 import threading
+import time
 
 import pytest
 
 from tests.interfaces.protocol_fakes import (
     DISPLAY,
+    HZ,
     RECT,
     FakeDesktop,
     FakeMouse,
@@ -97,6 +99,95 @@ def test_a_held_button_is_one_press():
     assert player.acted
 
 
+@pytest.mark.parametrize(
+    ("frames", "ended"),
+    [((2, 3, 4, 5), [False, False, False, True]), ((2, 6), [False, True])],
+    ids=["every-frame", "missed-frames"],
+)
+def test_a_double_click_plays_both_presses_before_its_release_ends_it(frames, ended):
+    mouse = FakeMouse()
+    player = StepPlayer(server_config(), RECT, mouse, view=RECT)
+    player.take_step(rows_message(2, [LEFT_DOWN, OPEN, LEFT_DOWN, OPEN, OPEN]), 2)
+    released = []
+    for frame in frames:
+        player.tick(frame)
+        released.append(player.released)
+    assert player.presses == [Press(ScreenPoint(600, 350), MouseButton.LEFT)] * 2
+    assert [command.left_down for command in mouse.applied] == [True, False, True, False]
+    assert released == ended
+
+
+def test_a_release_ends_the_play_when_the_step_holds_no_second_press():
+    player = StepPlayer(server_config(), RECT, FakeMouse(), view=RECT)
+    player.take_step(rows_message(2, [LEFT_DOWN, OPEN, OPEN, OPEN]), 2)
+    player.tick(2)
+    assert not player.released
+    player.tick(3)
+    assert player.released
+
+
+def test_a_double_click_under_the_release_rule_reaches_the_desktop_whole(session_on):
+    rows = [LEFT_DOWN, OPEN, LEFT_DOWN, OPEN, OPEN]
+    with FakeSessionServer(on_message=answering(rows)) as server:
+        desktop = FakeDesktop()
+        session = ready(session_on(ready_api(server.url), desktop))
+        end = session.play_pointer("double-click", None, 5.0, threading.Event())
+    presses, _ = posted(desktop)
+    assert end.how is PointerHow.RELEASED
+    assert len(end.presses) == 2
+    assert list(end.presses) == presses
+    assert not desktop.mouse.applied[-1].left_down
+
+
+def test_a_double_click_step_that_drops_a_held_button_ends_at_the_drop():
+    player = StepPlayer(server_config(), RECT, FakeMouse(), view=RECT)
+    player.take_step(rows_message(2, [LEFT_DOWN, LEFT_DOWN]), 2)
+    player.take_step(rows_message(4, [LEFT_DOWN, OPEN, LEFT_DOWN, OPEN]), 2)
+    for frame in range(2, 5):
+        player.tick(frame)
+    assert not player.released
+    player.tick(5)
+    assert player.released
+    assert len(player.presses) == 1
+
+
+@pytest.mark.parametrize("how", [PointerHow.STOPPED, PointerHow.TIMED_OUT])
+def test_a_play_that_must_end_between_two_clicks_replays_no_second_press(rig, monkeypatch, how):
+    with rig() as opened:
+        play = opened.start("double-click")
+        opened.arrive([LEFT_DOWN, OPEN, LEFT_DOWN, OPEN], read=0)
+        deadline = time.monotonic() + 0.5
+        apply = opened.desktop.mouse.apply
+
+        def falls_behind(command) -> None:
+            apply(command)
+            if command.left_down:
+                opened.now = 5.5 / HZ
+            elif how is PointerHow.STOPPED:
+                opened.stopped.set()
+            else:
+                time.sleep(max(0.0, deadline - time.monotonic()))
+
+        monkeypatch.setattr(opened.desktop.mouse, "apply", falls_behind)
+        opened.now = 2.5 / HZ
+        play.run_frames(opened.stopped, deadline if how is PointerHow.TIMED_OUT else None)
+        end = opened.finished()
+    assert isinstance(end, PointerEnd), end
+    assert (end.how, len(end.presses)) == (how, 1)
+    assert [command.left_down for command in opened.desktop.mouse.applied] == [True, False]
+
+
+def test_a_late_release_still_plays_after_a_stop():
+    mouse = FakeMouse()
+    player = StepPlayer(server_config(), RECT, mouse, view=RECT)
+    player.take_step(rows_message(2, [LEFT_DOWN, LEFT_DOWN, OPEN]), 2)
+    player.tick(2)
+    player.must_end = lambda: True
+    player.tick(4)
+    assert player.released
+    assert not mouse.applied[-1].left_down
+
+
 def test_a_press_outside_the_view_fails_before_it_reaches_the_mouse():
     mouse = FakeMouse()
     view = Rect(RECT.x, RECT.y, 200, 200)
@@ -121,6 +212,18 @@ def test_a_failed_action_releases_the_button_it_held():
     last = mouse.applied[-1]
     assert (last.left_down, last.right_down, last.scroll_ticks, last.position) == (False, False, 0, ScreenPoint(200, 110))
     assert not player.holding
+
+
+def test_the_model_s_commands_and_their_release_carry_the_play_s_stop():
+    mouse = FakeMouse()
+    player = StepPlayer(server_config(), RECT, mouse, view=Rect(RECT.x, RECT.y, 200, 200))
+    player.stopped = threading.Event()
+    player.take_step(rows_message(2, [[0.1, 0.1, 1.0, 0, 0], [0.9, 0.9, 1.0, 0, 0]]), 2)
+    player.tick(2)
+    with pytest.raises(ActionFailed, match="outside the view"):
+        player.tick(3)
+    assert [command.left_down for command in mouse.applied] == [True, False]
+    assert all(command.stopped is player.stopped for command in mouse.applied)
 
 
 def test_a_scroll_outside_the_view_fails_and_a_move_outside_it_does_not():

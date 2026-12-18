@@ -4,7 +4,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from threading import Event
 from typing import Literal, Protocol, runtime_checkable
@@ -28,6 +28,8 @@ class MouseCommand:
     left_down: bool
     right_down: bool
     scroll_ticks: int
+    # A desktop that waits for its input checks this once it may send: a stopped command sends releases only.
+    stopped: Event | None = field(default=None, compare=False, repr=False)
 
 
 class MouseButton(str, Enum):
