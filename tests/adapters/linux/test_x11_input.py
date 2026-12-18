@@ -158,6 +158,16 @@ def test_an_unknown_key_name_is_refused(desktop):
         desktop.press_keys(["ctrl", "nonsense"], threading.Event())
 
 
+def test_require_keys_matches_press_keys_and_sends_nothing(desktop):
+    with recorder() as shown:
+        desktop.require_keys(["ctrl", "a"])
+        with pytest.raises(ValueError, match="unknown key"):
+            desktop.require_keys(["ctrl", "notakey"])
+        with pytest.raises(ValueError, match="no keys"):
+            desktop.require_keys([])
+        assert shown.snapshot() == []
+
+
 def test_no_keys_are_refused(desktop):
     with pytest.raises(ValueError, match="no keys"):
         desktop.press_keys([], threading.Event())

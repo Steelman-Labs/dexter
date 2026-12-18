@@ -161,6 +161,9 @@ class FakeDesktop:
     def press_keys(self, keys, stopped) -> None:
         self.keys.append(list(keys))
 
+    def require_keys(self, keys) -> None:
+        pass
+
 
 class FakeApiServer:
     def __init__(self, answers: list[dict] | None = None, model: str = "dexter") -> None:

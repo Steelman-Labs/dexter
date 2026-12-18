@@ -95,6 +95,9 @@ class Keyboard:
                     f"cannot type {character!r} at position {index}; the {index} characters before it were typed: {error}"
                 ) from error
 
+    def require_keys(self, keys: Sequence[str]) -> None:
+        resolve_keys(keys)
+
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
         pressed: list[PynputKey] = []
         try:

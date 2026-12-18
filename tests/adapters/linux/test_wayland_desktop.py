@@ -200,6 +200,16 @@ def test_an_unknown_key_name_is_refused_before_any_key_goes_down(rig):
     assert bus.notifications() == []
 
 
+def test_require_keys_matches_press_keys_and_sends_nothing(rig):
+    desktop, bus, _ = rig
+    desktop.require_keys(["ctrl", "shift", "a"])
+    with pytest.raises(ValueError, match="unknown key"):
+        desktop.require_keys(["ctrl", "notakey"])
+    with pytest.raises(ValueError, match="no keys"):
+        desktop.require_keys([])
+    assert bus.notifications() == []
+
+
 def test_a_failure_halfway_through_a_shortcut_releases_the_pressed_keys(rig):
     desktop, bus, link = rig
     original = link.notify

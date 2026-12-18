@@ -1,0 +1,251 @@
+import threading
+
+import pytest
+
+from tests.interfaces.protocol_fakes import (
+    DISPLAY,
+    RECT,
+    FakeDesktop,
+    FakeMouse,
+    FakeSessionServer,
+    ready_api,
+    rows_message,
+    server_config,
+    wait_until,
+)
+from tests.interfaces.test_session import ready
+from vla_client.screen import MouseButton, ScreenPoint, WindowInfo
+from vla_client.session import (
+    ActionFailed,
+    EndRule,
+    OutsideView,
+    PointerEnd,
+    PointerHow,
+    Press,
+    Refused,
+    StepPlayer,
+    WheelTurn,
+)
+from vla_protocol import ActionsMessage, InstructionMessage, ObsMessage, Rect, StepStatus, ViewMessage, ViewSetMessage
+
+LEFT_DOWN = (0.5, 0.5, 1.0, 0.0, 0.0)
+OPEN = (0.5, 0.5, 0.0, 0.0, 0.0)
+
+
+def answering(rows, status=StepStatus.NONE, at_obs=1):
+    answered: set[str] = set()
+    seen: dict[str, int] = {}
+
+    def on_message(conn, message) -> None:
+        if not isinstance(message, ObsMessage) or message.jpeg is None or message.session_id in answered:
+            return
+        seen[message.session_id] = seen.get(message.session_id, 0) + 1
+        if seen[message.session_id] < at_obs:
+            return
+        answered.add(message.session_id)
+        conn.send(ActionsMessage(message.session_id, tuple(rows), message.frame_id + 2, message.frame_id, 1.0, status))
+
+    return on_message
+
+
+def instructions(server) -> int:
+    return sum(isinstance(message, InstructionMessage) for conn in server.connections for message in conn.received)
+
+
+def posted(desktop) -> tuple[list[Press], list[WheelTurn]]:
+    presses, scrolls = [], []
+    left, right = False, False
+    for command in desktop.mouse.applied:
+        if command.left_down and not left:
+            presses.append(Press(command.position, MouseButton.LEFT))
+        if command.right_down and not right:
+            presses.append(Press(command.position, MouseButton.RIGHT))
+        if command.scroll_ticks:
+            scrolls.append(WheelTurn(command.position, command.scroll_ticks))
+        left, right = command.left_down, command.right_down
+    return presses, scrolls
+
+
+class WideCaptureServer(FakeSessionServer):
+    def answer(self, conn, message) -> None:
+        if isinstance(message, ViewMessage):
+            conn.send(ViewSetMessage(DISPLAY))
+            return
+        super().answer(conn, message)
+
+
+def test_presses_and_scrolls_are_reported_as_posted(session_on):
+    rows = [LEFT_DOWN, LEFT_DOWN, (0.25, 0.75, 0.0, 1.0, 0.0), (0.25, 0.75, 0.0, 0.0, 2.0), (0.25, 0.75, 0.0, 0.0, -1.0)]
+    with FakeSessionServer(on_message=answering(rows, StepStatus.COMPLETE)) as server:
+        desktop = FakeDesktop()
+        session = ready(session_on(ready_api(server.url), desktop))
+        end = session.play_pointer("click", None, 5.0, threading.Event(), EndRule.STATUS)
+    assert end.view == DISPLAY
+    presses, scrolls = posted(desktop)
+    assert [press.button for press in end.presses] == [MouseButton.LEFT, MouseButton.RIGHT]
+    assert (list(end.presses), list(end.scrolls)) == (presses, scrolls)
+    assert [turn.ticks for turn in end.scrolls] == [2, -1]
+    assert (end.how, end.tries, end.acted) == (PointerHow.COMPLETE, 1, True)
+
+
+def test_a_held_button_is_one_press():
+    mouse = FakeMouse()
+    player = StepPlayer(server_config(), RECT, mouse, view=RECT)
+    player.take_step(rows_message(2, [[0.1, 0.1, 1.0, 0, 0], [0.3, 0.3, 1.0, 0, 0], [0.5, 0.5, 0, 0, 0]]), 2)
+    for frame in range(2, 5):
+        player.tick(frame)
+    assert player.presses == [Press(ScreenPoint(200, 110), MouseButton.LEFT)]
+    assert player.scrolls == []
+    assert player.acted
+
+
+def test_a_press_outside_the_view_fails_before_it_reaches_the_mouse():
+    mouse = FakeMouse()
+    view = Rect(RECT.x, RECT.y, 200, 200)
+    player = StepPlayer(server_config(), RECT, mouse, view=view)
+    player.take_step(rows_message(2, [[0.1, 0.1, 0, 0, 0], [0.9, 0.9, 1.0, 0, 0]]), 2)
+    player.tick(2)
+    with pytest.raises(ActionFailed, match="outside the view at"):
+        player.tick(3)
+    assert not any(command.left_down for command in mouse.applied)
+    assert player.presses == []
+
+
+def test_a_scroll_outside_the_view_fails_and_a_move_outside_it_does_not():
+    mouse = FakeMouse()
+    view = Rect(RECT.x, RECT.y, 200, 200)
+    player = StepPlayer(server_config(), RECT, mouse, view=view)
+    player.take_step(rows_message(2, [[0.9, 0.9, 0, 0, 0], [0.9, 0.9, 0, 0, 3.0]]), 2)
+    player.tick(2)
+    assert mouse.applied[-1].position == ScreenPoint(1000, 590)
+    with pytest.raises(ActionFailed, match="outside the view"):
+        player.tick(3)
+    assert all(command.scroll_ticks == 0 for command in mouse.applied)
+
+
+def test_a_session_whose_capture_is_wider_than_the_view_refuses_a_press_outside_the_view(session_on):
+    with WideCaptureServer(on_message=answering([(0.9, 0.9, 1.0, 0.0, 0.0)] * 3)) as server:
+        desktop = FakeDesktop()
+        session = ready(session_on(ready_api(server.url), desktop))
+        released = desktop.released
+        view = Rect(0, 0, 300, 300)
+        with pytest.raises(OutsideView, match="outside the view") as failed:
+            session.play_pointer("click", view, 5.0, threading.Event())
+        assert failed.value.view == view
+    assert not any(command.left_down for command in desktop.mouse.applied)
+    assert desktop.released > released
+
+
+def test_the_idle_cap_ends_a_try_with_no_input_and_counts_from_the_first_answer(session_on):
+    with FakeSessionServer(on_message=answering([OPEN] * 3, at_obs=15)) as server:
+        session = ready(session_on(ready_api(server.url)))
+        end = session.play_pointer("click", None, 10.0, threading.Event(), idle_s=0.3)
+    assert (end.how, end.tries, end.acted) == (PointerHow.TIMED_OUT, 1, False)
+    assert 0.7 <= end.seconds < 5.0
+
+
+def test_the_idle_cap_never_cuts_a_try_that_pressed(session_on):
+    with FakeSessionServer(on_message=answering([LEFT_DOWN] * 3)) as server:
+        desktop = FakeDesktop()
+        session = ready(session_on(ready_api(server.url), desktop))
+        end = session.play_pointer("click", None, 1.0, threading.Event(), idle_s=0.2, timeout_retries=3)
+    assert (end.how, end.tries, end.acted) == (PointerHow.TIMED_OUT, 1, True)
+    assert end.seconds >= 1.0
+    assert list(end.presses) == posted(desktop)[0]
+    assert instructions(server) == 1
+
+
+def test_a_timeout_with_no_input_plays_again_for_each_timeout_retry(session_on):
+    with FakeSessionServer(on_message=answering([OPEN] * 3)) as server:
+        session = ready(session_on(ready_api(server.url)))
+        end = session.play_pointer("click", None, 5.0, threading.Event(), idle_s=0.2, timeout_retries=2, idle_replays=5)
+    assert (end.how, end.tries, end.acted) == (PointerHow.TIMED_OUT, 3, False)
+    assert end.seconds >= 0.6
+    assert instructions(server) == 3
+
+
+def test_a_complete_with_no_input_plays_again_for_each_idle_replay(session_on):
+    with FakeSessionServer(on_message=answering([OPEN] * 3, StepStatus.COMPLETE)) as server:
+        session = ready(session_on(ready_api(server.url)))
+        end = session.play_pointer("click", None, 5.0, threading.Event(), EndRule.STATUS, timeout_retries=5, idle_replays=1)
+    assert (end.how, end.tries, end.acted) == (PointerHow.COMPLETE, 2, False)
+    assert instructions(server) == 2
+
+
+def test_a_try_that_pressed_and_ended_complete_is_never_played_again(session_on):
+    rows = [LEFT_DOWN] * 3 + [OPEN] * 3
+    with FakeSessionServer(on_message=answering(rows, StepStatus.COMPLETE)) as server:
+        session = ready(session_on(ready_api(server.url)))
+        end = session.play_pointer("click", None, 5.0, threading.Event(), EndRule.STATUS, idle_replays=3)
+    assert (end.how, end.tries, len(end.presses)) == (PointerHow.COMPLETE, 1, 1)
+    assert instructions(server) == 1
+
+
+def test_an_impossible_try_is_never_played_again(session_on):
+    with FakeSessionServer(on_message=answering([OPEN] * 3, StepStatus.IMPOSSIBLE)) as server:
+        session = ready(session_on(ready_api(server.url)))
+        end = session.play_pointer("click", None, 5.0, threading.Event(), EndRule.STATUS, timeout_retries=3, idle_replays=3)
+    assert (end.how, end.tries) == (PointerHow.IMPOSSIBLE, 1)
+    assert instructions(server) == 1
+
+
+def test_a_stop_during_a_try_ends_it_and_it_does_not_play_again(session_on):
+    with FakeSessionServer() as server:
+        session = ready(session_on(ready_api(server.url)))
+        stopped = threading.Event()
+        ends: list[PointerEnd] = []
+        thread = threading.Thread(
+            target=lambda: ends.append(session.play_pointer("click", None, 30.0, stopped, timeout_retries=4)),
+            daemon=True,
+        )
+        thread.start()
+        assert wait_until(lambda: instructions(server) == 1)
+        stopped.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert (ends[0].how, ends[0].tries) == (PointerHow.STOPPED, 1)
+    assert instructions(server) == 1
+
+
+@pytest.mark.parametrize(
+    ("idle_s", "timeout_retries", "idle_replays", "named"),
+    [
+        (0, 0, 0, "idle_s"),
+        (-1.0, 0, 0, "idle_s"),
+        (6.0, 0, 0, "idle_s"),
+        (True, 0, 0, "idle_s"),
+        (None, -1, 0, "timeout_retries"),
+        (None, True, 0, "timeout_retries"),
+        (None, 0, 1.5, "idle_replays"),
+    ],
+)
+def test_bad_try_rules_are_refused_before_anything_plays(session_on, idle_s, timeout_retries, idle_replays, named):
+    with FakeSessionServer() as server:
+        session = ready(session_on(ready_api(server.url)))
+        with pytest.raises(ValueError, match=named):
+            session.play_pointer("click", None, 5.0, threading.Event(), EndRule.RELEASE, idle_s, timeout_retries, idle_replays)
+    assert instructions(server) == 0
+
+
+def test_a_scroll_on_the_release_rule_plays_until_its_timeout_and_reports_its_scrolls(session_on):
+    rows = [(0.5, 0.5, 0.0, 0.0, -2.0)] * 3 + [OPEN] * 3
+    with FakeSessionServer(on_message=answering(rows)) as server:
+        session = ready(session_on(ready_api(server.url)))
+        end = session.play_pointer("Scroll down until Total shows", None, 0.6, threading.Event(), idle_s=0.3)
+    assert (end.how, end.presses, end.tries) == (PointerHow.TIMED_OUT, (), 1)
+    assert sum(turn.ticks for turn in end.scrolls) < 0
+
+
+def test_a_window_partly_off_the_display_is_seen_by_its_visible_part(session_on):
+    window = WindowInfo(7, "Editor", "Draft", Rect(-50, 40, 500, 300))
+    with FakeSessionServer() as server:
+        session = ready(session_on(ready_api(server.url), FakeDesktop(windows=(window,))))
+        assert session.resolve_view(7) == Rect(0, 40, 450, 300)
+
+
+def test_a_window_wholly_off_the_display_is_refused(session_on):
+    window = WindowInfo(7, "Editor", "Draft", Rect(-900, 40, 500, 300))
+    with FakeSessionServer() as server:
+        session = ready(session_on(ready_api(server.url), FakeDesktop(windows=(window,))))
+        with pytest.raises(Refused, match="is not on the display"):
+            session.resolve_view(7)

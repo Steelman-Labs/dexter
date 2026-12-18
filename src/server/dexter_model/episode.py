@@ -715,6 +715,7 @@ class ObservationHistory[Frame]:
         self.input_frame_stride_ms = input_frame_stride_ms
         self.frames_kept = frames_kept
         self.control_hz = control_hz
+        self.horizon_s = (1 - offsets[0]) / control_hz
         self._frames: list[Frame | None] = []
         self._states: list[list[float]] = []
         self._frame_ids: list[int] = []
@@ -863,7 +864,9 @@ class ObservationHistory[Frame]:
         return frame
 
     def _rows(self, end: int) -> list[int]:
-        return obs_history_rows(np.array([end]), self.offsets, end + 1)[0].tolist()
+        first = bisect_right(self._times, self._times[end] - self.horizon_s)
+        rows = obs_history_rows(np.array([end]), self.offsets, end + 1)[0].tolist()
+        return [max(row, first) for row in rows]
 
 
 def _is_down(state: list[float], dim: int) -> bool:

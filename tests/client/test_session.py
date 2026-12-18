@@ -516,6 +516,51 @@ def test_stop_cancels_the_active_action_discards_the_queue_and_keeps_the_session
     opened.stop()
 
 
+def test_each_pointer_step_traces_into_its_own_folder(fake_adapter, thin_factory, local_address, ready, tmp_path):
+    session = open_session(fake_adapter, local_address, trace_dir=tmp_path)
+    try:
+        session.pointer("Click Save", 1)
+        session.submit([Pointer("Click Open", 1, id="open")]).wait()
+    finally:
+        session.close()
+    thin = thin_factory.made[0]
+    assert [trace.directory for trace in thin.traces] == [tmp_path / "s1", tmp_path / "open"]
+
+
+@pytest.mark.parametrize("bad", ["..", "../up", "a/b", ".hidden", "a b"])
+def test_a_traced_session_refuses_an_id_that_cannot_name_a_folder(fake_adapter, thin_factory, local_address, ready, tmp_path, bad):
+    session = open_session(fake_adapter, local_address, trace_dir=tmp_path / "trace")
+    try:
+        with pytest.raises(ValueError, match="cannot name a trace folder"):
+            session.submit([Pointer("Click Save", 1, id=bad)])
+        assert session.submit([Type("a", id="ok.1-b_c")]).wait().status is BatchStatus.COMPLETE
+    finally:
+        session.close()
+    assert not (tmp_path / "up").exists()
+
+
+def test_a_session_without_a_trace_folder_traces_nothing(opened, thin_factory):
+    opened.pointer("Click Save", 1)
+    assert thin_factory.made[0].traces == [None]
+
+
+def test_the_session_checks_key_names_with_its_desktop(opened):
+    opened.require_keys(["cmd", "a"])
+    with pytest.raises(ValueError, match="unknown key"):
+        opened.require_keys(["notakey"])
+
+
+def test_a_paused_session_plays_a_batch_only_after_resume(opened, thin_factory):
+    thin = thin_factory.made[0]
+    opened.pause("the user typing")
+    batch = opened.submit([Type("a")])
+    assert opened.report(0.2).paused_for == ("the user typing",)
+    assert not [call for call in thin.calls if call.startswith("type:")]
+    opened.resume("the user typing")
+    assert waited(batch).status is BatchStatus.COMPLETE
+    assert "type:a" in thin.calls
+
+
 def test_a_report_lists_the_state_the_queue_and_the_events_without_a_screenshot(opened, thin_factory):
     thin = thin_factory.made[0]
     thin.block_play = True
@@ -797,6 +842,15 @@ def test_displays_windows_and_frames_come_from_the_adapter_desktop(
     session.close()
     with pytest.raises(StaleFrame):
         frame.point(0, 0)
+
+
+def test_a_frame_of_a_window_partly_off_the_display_shows_its_visible_part(thin_factory, local_address, ready):
+    editor = WindowInfo(8, "Editor", "", Rect(DISPLAY.x - 50, 40, 500, 300))
+    session = open_session(FakeAdapter(desktop=FakeDesktop(windows=(editor,))), local_address)
+    try:
+        assert session.frame(8).rect == Rect(DISPLAY.x, 40, 450, 300)
+    finally:
+        session.close()
 
 
 def test_a_frame_has_no_image_limits_unless_the_caller_gives_them(thin_factory, local_address, ready):

@@ -46,6 +46,8 @@ pi mcp add dexter --env DEXTER_SERVER_URL=ws://127.0.0.1:8765/ws -- sh ~/.pi/age
 
 Add `--env DEXTER_API_KEY=<key>` when a key is required.
 
+For the hosted API, set `DEXTER_MODEL` to a model name that `GET /api/vla/models` lists, or leave it unset for the API default.
+
 #### What the launchers need
 
 - macOS: the launcher installs the plugin with `uv` from this repository. Grant Screen Recording and Accessibility when macOS asks.
@@ -165,13 +167,25 @@ with connect(MacAdapter(), ServerAddress("ws://127.0.0.1:8765/ws", None)) as ses
 
 Send `screenshot` to your planner, turn its answer into actions, and repeat. A failed step holds the batch at itself, so later steps never land in the wrong place.
 
+- A `Pointer` step returns a `PointerEnd`. It lists each press and scroll the model made as screen points. `Frame.pixel` turns a screen point into a pixel of a frame.
+- A `Pointer` step fails with `PointerFailed` and holds the batch when the model says impossible, when it ends with no press and no scroll, or when it times out with a button held. With `EndRule.STATUS`, every timeout fails. The error's `end` holds what the model did. Pass `needs_input=False` for a hover, which never presses.
+- A press outside the pointer's view fails the step before it reaches the screen.
+- `Pointer` takes `idle_s` to end a try that has not pressed or scrolled that many seconds after the model's first answer. `timeout_retries` plays again a try that timed out with no input. `idle_replays` plays again a try the model ended complete with no input. A try that pressed or scrolled never plays again.
+- `pointer_outcome(end, frame_place(frame))` describes a `PointerEnd` in words, with each press as a pixel of the frame your planner saw.
+- `session.pause(reason)` lets the playing step end and starts no other step until `session.resume(reason)`. Use it while the user types or answers a question. The report lists the paused reasons in `paused_for`.
+- `Wait(seconds, still_s=0.5)` ends early once the screen has changed and then stayed still for `still_s`.
+- A batch or edit with a key name the system does not know is refused before anything plays. `session.require_keys(keys)` checks key names on their own.
+- Each `StepResult` counts in `failures` how often its id failed in the session.
+- `connect` and `open_session` take `trace_dir`. Each pointer step then writes `pointer.jsonl` and the frames the model got into a folder named after the step id.
+- `dexter_client` exports the screen, state and model types an app needs, such as `Rect`, `ScreenPoint`, `WindowInfo`, `SessionState` and `ModelInfo`. `hosted_models(address)` lists the models of the hosted server.
+
 - Pick the adapter for your system: `MacAdapter` from `dexter_adapter_mac`, `WindowsAdapter` from `dexter_adapter_windows`, and `X11Adapter` or `WaylandAdapter` from `dexter_adapter_linux`. The Linux package also exports `KdeX11Adapter` and `KdeWaylandAdapter`. `WaylandAdapter` takes a store with `load`, `replace` and `clear` for the portal restore token.
-- For the hosted server, use `ServerAddress("https://api.steelmanlabs.com", key)`.
+- For the hosted server, use `ServerAddress("https://api.steelmanlabs.com", key)`, and pass a model name as a third argument to pick a model.
 - The hosted server ends a session after 300 seconds without activity. Call `session.keepalive()` when your planner thinks longer than that.
 - When the user moves the mouse during a step, the session ends with `UserTookControl`. When Dexter can no longer watch the user's mouse, it ends with `TakeoverLost`. Open a new session to go on.
 - Only one session holds the screen at a time. A second one raises `ScreenBusy`.
 - A missing system permission raises `PermissionMissing` with what is missing and how to grant it.
-- Every error the client raises is a `SessionError`, so `except SessionError` catches `ScreenBusy`, `PermissionMissing`, `KeyRefused`, `UserTookControl` and `TakeoverLost`.
+- Every error the client raises is a `SessionError`, so `except SessionError` catches `ScreenBusy`, `PermissionMissing`, `KeyRefused`, `UserTookControl`, `TakeoverLost` and `PointerFailed`.
 - One adapter instance serves one session at a time. `connect` drives it in order: it takes the screen lock, enters `permissions()`, then asks for `desktop()`, `capture()` and `watch_mouse()`. A custom caller that skips `permissions()` gets a `RuntimeError`.
 
 ## Development

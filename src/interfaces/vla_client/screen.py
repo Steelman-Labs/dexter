@@ -173,6 +173,8 @@ class Desktop(Protocol):
 
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None: ...
 
+    def require_keys(self, keys: Sequence[str]) -> None: ...
+
 
 def sizeable(windows: list[WindowInfo]) -> tuple[WindowInfo, ...]:
     usable = [w for w in windows if w.rect.w >= MIN_WINDOW_SIDE and w.rect.h >= MIN_WINDOW_SIDE]

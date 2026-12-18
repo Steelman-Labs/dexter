@@ -17,8 +17,8 @@ from PIL import Image
 from dexter_client import Ended, KeyRefused, Report, StepResult, StepStatus, TakeoverLost, UserTookControl
 from dexter_client.actions import Click, Step
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
-from dexter_mcp.render import build_content
-from dexter_mcp.tools import TOOL_DEFINITIONS, KeyRefusedError, Pixels, PointerSpec, SessionTools
+from dexter_mcp.render import build_content, shown_action
+from dexter_mcp.tools import TOOL_DEFINITIONS, KeyRefusedError, Pixels, PointerSpec, SessionTools, WaitSpec
 from dexter_setup.settings import Settings
 from mcp import ClientSession, StdioServerParameters
 from tests.client.fake_helpers import wait_until
@@ -203,6 +203,14 @@ def test_bad_arguments_are_refused(tools, thin_factory):
         act(tools, actions=[{"tool": "type", "text": "x"}])
     with pytest.raises(ValueError, match="count"):
         act(tools, actions=[{"id": "s1", "tool": "click", "x": 1, "y": 1, "count": 4}])
+
+
+def test_an_unknown_key_name_refuses_the_whole_act_and_nothing_plays(tools, thin_factory):
+    thin = ready_session(tools, thin_factory)
+    with pytest.raises(ValueError, match="unknown key"):
+        act(tools, actions=[{"id": "s1", "tool": "type", "text": "a"}, {"id": "s2", "tool": "key", "keys": ["notakey"]}])
+    assert wait_until(lambda: False, 0.2) is False
+    assert "type:a" not in thin.calls
 
 
 def test_an_id_that_ended_is_refused_in_the_news_and_the_new_actions_still_play(tools, thin_factory):
@@ -465,13 +473,22 @@ def test_the_news_of_a_session_that_ended_between_acts_comes_with_the_refusal(to
 
 def test_a_session_that_ended_shows_no_hold():
     step = Step("s1", Click(ScreenPoint(1, 1), id="s1"))
-    held = StepResult(step, StepStatus.FAILED, None, RuntimeError("x"))
+    held = StepResult(step, StepStatus.FAILED, None, RuntimeError("x"), 1)
     steps = {"s1": step}
-    ended = Report(SessionState(Phase.FAILED, "screen capture lost: x"), (), None, ("s1",), held)
+    ended = Report(SessionState(Phase.FAILED, "screen capture lost: x"), (), None, ("s1",), held, ())
     assert "held:" not in text_of(build_content(ended, steps, DISPLAY, None, None))
-    live = Report(SessionState(Phase.READY), (), None, ("s1",), held)
+    live = Report(SessionState(Phase.READY), (), None, ("s1",), held, ())
     assert "held: s1 failed: x" in text_of(build_content(live, steps, DISPLAY, None, None))
     assert "queued: s1 click left at screen point (1, 1)" in text_of(build_content(live, steps, DISPLAY, None, None))
+
+
+def test_a_held_step_that_failed_more_than_once_says_how_often():
+    step = Step("s1", Click(ScreenPoint(1, 1), id="s1"))
+    steps = {"s1": step}
+    once = Report(SessionState(Phase.READY), (), None, ("s1",), StepResult(step, StepStatus.FAILED, None, RuntimeError("x"), 1), ())
+    thrice = Report(SessionState(Phase.READY), (), None, ("s1",), StepResult(step, StepStatus.FAILED, None, RuntimeError("x"), 3), ())
+    assert "held: s1 failed: x. The next act" in text_of(build_content(once, steps, DISPLAY, None, None))
+    assert "held: s1 failed: x, failed 3 times. The next act" in text_of(build_content(thrice, steps, DISPLAY, None, None))
 
 
 @pytest.mark.parametrize(
@@ -489,7 +506,7 @@ def test_a_session_that_ended_shows_no_hold():
     ],
 )
 def test_a_takeover_and_a_lost_mouse_watch_end_the_session_with_the_same_advice(error, line):
-    report = Report(SessionState(Phase.CLOSED), (Ended(error),), None, (), None)
+    report = Report(SessionState(Phase.CLOSED), (Ended(error),), None, (), None, ())
     text = text_of(build_content(report, {}, DISPLAY, None, None))
     assert f"news: {line}" in text
     assert "Then call close, and the next act opens a new session" in text
@@ -513,3 +530,15 @@ def test_the_user_taking_the_mouse_stops_the_batch_and_frees_the_screen(tools, t
         "session closed (session closed: the user took control of the mouse. Ask the user before you go on. "
         "Then call close, and the next act opens a new session)"
     )
+
+
+def test_a_wait_spec_passes_still_s_to_the_action_and_shows_it():
+    spec = {"id": "s1", "tool": "wait", "seconds": 10}
+    assert WaitSpec(**spec).action(Pixels(None), DISPLAY).still_s is None
+    action = WaitSpec(**spec, still_s=2).action(Pixels(None), DISPLAY)
+    assert action.still_s == 2
+    assert shown_action(action, DISPLAY) == "wait seconds=10.0 still_s=2.0"
+    with pytest.raises(ValueError, match="still_s"):
+        WaitSpec(**spec, still_s=0)
+    with pytest.raises(ValueError, match="still_s"):
+        WaitSpec(**spec, still_s=11).action(Pixels(None), DISPLAY)

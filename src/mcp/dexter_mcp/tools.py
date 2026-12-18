@@ -56,20 +56,18 @@ from dexter_mcp.config import (
     WATCH_DESCRIPTION,
 )
 from dexter_mcp.mouse_mode import DIRECT, MouseMode
-from dexter_mcp.pointer import PointerResult, UnreachedTarget, ViewGuard
 from dexter_mcp.render import (
     IMAGE_LIMITS,
     build_content,
     describe_targets,
     ended_shown,
     event_lines,
-    pointer_line,
     refusal_line,
     text_block,
 )
 from dexter_mcp.targets import Area, Selector, WindowRequest, manage_window, resolve_view, target_details
 from mcp import types
-from vla_client.session import LIVE_PHASES, EndRule, PointerEnd, PointerHow, Refused, View, pointer_output
+from vla_client.session import LIVE_PHASES, EndRule, Refused, View
 from vla_protocol import Rect
 
 log = logging.getLogger(__name__)
@@ -102,28 +100,6 @@ class StepSpec(BaseModel):
         raise NotImplementedError
 
 
-class McpPointer(Pointer):
-    """Keep later MCP steps on hold when the pointer could not reach its target."""
-
-    def run(self, controls: Controls, stopped: threading.Event) -> PointerEnd:
-        events: list[str] = []
-        # A window id resolves at playback, potentially long after submission.
-        target = self.view if isinstance(self.view, Rect) else None
-
-        def guard(view, mouse):
-            nonlocal target
-            target = view
-            return ViewGuard(view, mouse, events)
-
-        with pointer_output(guard):
-            end = super().run(controls, stopped)
-        if events:
-            end = PointerResult(end.how, end.seconds, tuple(events))
-        if end.how in (PointerHow.IMPOSSIBLE, PointerHow.TIMED_OUT) and not stopped.is_set():
-            raise UnreachedTarget(pointer_line(end), target)
-        return end
-
-
 class PointerSpec(StepSpec):
     tool: Literal["pointer"] = Field(
         description="Ask the VLA model to perform one mouse gesture, including clicks, drags, drawing and scrolling."
@@ -147,14 +123,24 @@ class PointerSpec(StepSpec):
         default=DEFAULT_POINTER_TIMEOUT_S,
         gt=0,
         le=MAX_POINTER_TIMEOUT_S,
-        description="Time limit for the gesture. Exceeding timeout_s holds the batch. wait_s only limits the current call.",
+        description="timeout_s limits the gesture. wait_s only limits the current call.",
     )
     end: Literal["release", "status"] = Field(default="release", description=POINTER_END)
+    needs_input: bool = Field(
+        default=True,
+        description="False for a hover, which never presses or scrolls. Otherwise a pointer that ends with no press "
+        "and no scroll fails and holds the batch.",
+    )
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
         view = pixels.selected if self.view is None else resolve_view(self.view, pixels.session, pixels.frame)
-        return McpPointer(
-            self.instruction, main_display if view is None else view, self.timeout_s, EndRule(self.end), id=self.id
+        return Pointer(
+            self.instruction,
+            main_display if view is None else view,
+            self.timeout_s,
+            EndRule(self.end),
+            needs_input=self.needs_input,
+            id=self.id,
         )
 
 
@@ -235,9 +221,15 @@ class KeySpec(StepSpec):
 class WaitSpec(StepSpec):
     tool: Literal["wait"] = Field(description="Hold the batch for some seconds.")
     seconds: float = Field(ge=0, le=MAX_WAIT_S)
+    still_s: float | None = Field(
+        default=None,
+        gt=0,
+        le=MAX_WAIT_S,
+        description="End the wait once the screen has changed and then stayed still this many seconds.",
+    )
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
-        return Wait(self.seconds, id=self.id)
+        return Wait(self.seconds, still_s=self.still_s, id=self.id)
 
 
 ActionSpec = Annotated[
@@ -408,7 +400,7 @@ class SessionTools:
             raise KeyRefusedError
         report = await anyio.to_thread.run_sync(session.report, 0)
         run = self.run
-        lines = [] if run is None else event_lines(report, run.main_display())
+        lines = [] if run is None else event_lines(report, run.main_display(), None)
         news = "".join(f"\nnews: {line}" for line in lines)
         raise Refused(
             f"the session ended ({ended_shown(error, session.state())}). Call close, then act to start a new session{news}"

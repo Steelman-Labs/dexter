@@ -67,3 +67,25 @@ def test_frames_fit_the_image_limits():
     frame = make_frame(jpeg_of(3008, 1692), Rect(0, 0, 3008, 1692), LIMITS, live)
     assert (2576, 1449) == Image.open(io.BytesIO(frame.jpeg)).size
     assert (frame.width, frame.height) == (2576, 1449)
+
+
+def test_on_an_enlarged_frame_every_screen_point_comes_back_from_its_pixel():
+    frame = Frame(b"", Rect(100, 50, 600, 400), 1280, 853, live)
+    for x in range(100, 700, 7):
+        for y in range(50, 450, 7):
+            assert frame.point(*frame.pixel(ScreenPoint(x, y))) == ScreenPoint(x, y)
+
+
+def test_on_a_shrunk_frame_every_pixel_comes_back_from_its_screen_point():
+    frame = Frame(b"", DISPLAY, 756, 491, live)
+    for x in range(0, 756, 5):
+        for y in range(0, 491, 5):
+            assert frame.pixel(frame.point(x, y)) == (x, y)
+
+
+@pytest.mark.parametrize("point", [ScreenPoint(99, 60), ScreenPoint(700, 60), ScreenPoint(150, 450), ScreenPoint(150, 49)])
+def test_a_screen_point_outside_the_frame_has_no_pixel(point):
+    frame = Frame(b"", Rect(100, 50, 600, 400), 1280, 853, live)
+    assert not frame.covers(point)
+    with pytest.raises(ValueError, match="outside the frame"):
+        frame.pixel(point)

@@ -27,7 +27,7 @@ from dexter_setup.settings import DEFAULT_OWN_URL, HOSTED_URL, SETUP_FILE, Saved
 from mcp import types
 from tests.client.fake_helpers import wait_until
 from tests.client.fake_permissions_flow import FakePermissions
-from vla_client.session import Phase, ProbeOutcome, ProbeResult, SessionState
+from vla_client.session import ModelInfo, ModelState, Phase, ProbeOutcome, ProbeResult, SessionState
 
 from .support import text_of
 
@@ -52,6 +52,13 @@ class HostedApi:
     def __init__(self, good_key: str = "good") -> None:
         self.good_key = good_key
         self.checked: list[str] = []
+        self.catalog = [
+            ModelInfo("dexter", True, 2, ModelState.READY, None),
+            ModelInfo("dexter-2", False, 1, ModelState.COLD, None),
+        ]
+
+    def models(self, address: ServerAddress) -> list[ModelInfo]:
+        return self.catalog
 
     def check(self, url: str, key: str) -> None:
         self.checked.append(key)
@@ -72,6 +79,8 @@ class Waitlist:
 
 HAVE_KEY = {"access": HAVE_KEY_CHOICE}
 NO_KEY = {"access": JOIN_CHOICE}
+DEFAULT_MODEL = {"model": "dexter (default)"}
+OTHER_MODEL = {"model": "dexter-2"}
 JOIN = {"waitlist": JOIN_CHOICE}
 NO_THANKS = {"waitlist": NO_THANKS_CHOICE}
 PERSON = {"name": " Ada ", "work_email": " ada@example.com ", "use_case": " Test it "}
@@ -172,6 +181,7 @@ class Built:
             None if env_fixed else self.saved,
             probe=servers.probe,
             check_key=hosted.check,
+            list_models=hosted.models,
             join=self.waitlist.join,
             local_start_s=LOCAL_START_S,
         )
@@ -207,7 +217,7 @@ def server_file(tmp_path) -> dict:
 def test_hosted_asks_only_for_the_key_and_uses_the_hosted_url(rig, tmp_path, memory_keyring):
     hosted = HostedApi()
     built = Built(rig, tmp_path, Servers({}), hosted)
-    user = User([{"server": HOSTED_CHOICE}, HAVE_KEY, {"key": " good "}])
+    user = User([{"server": HOSTED_CHOICE}, HAVE_KEY, {"key": " good "}, DEFAULT_MODEL])
     (result,) = built.call(user, ("act", {"wait_s": 0}))
     assert not result.isError, text_of(result.content)
     assert "Dexter-1 is set up with the Steelman hosted API." in text_of(result.content)
@@ -218,10 +228,30 @@ def test_hosted_asks_only_for_the_key_and_uses_the_hosted_url(rig, tmp_path, mem
     assert built.addresses == [ServerAddress(HOSTED_URL, "good")]
 
 
+def test_the_model_form_lists_the_catalog_with_the_default_marked_and_saves_the_pick(rig, tmp_path, memory_keyring):
+    built = Built(rig, tmp_path, Servers({}), HostedApi())
+    user = User([{"server": HOSTED_CHOICE}, HAVE_KEY, {"key": "good"}, OTHER_MODEL])
+    (result,) = built.call(user, ("act", {"wait_s": 0}))
+    assert not result.isError, text_of(result.content)
+    model_property = user.schemas[3]["properties"]["model"]
+    assert ["dexter (default)", "dexter-2"] == model_property["enum"]
+    assert "dexter (default)" == model_property["default"]
+    assert {"url": HOSTED_URL, "model": "dexter-2"} == server_file(tmp_path)
+    assert [ServerAddress(HOSTED_URL, "good", "dexter-2")] == built.addresses
+    assert ServerAddress(HOSTED_URL, "good", "dexter-2") == built.saved.load()
+
+
+def test_picking_the_default_model_saves_no_model(rig, tmp_path, memory_keyring):
+    built = Built(rig, tmp_path, Servers({}), HostedApi())
+    user = User([{"server": HOSTED_CHOICE}, HAVE_KEY, {"key": "good"}, DEFAULT_MODEL])
+    built.call(user, ("setup", {}))
+    assert {"url": HOSTED_URL} == server_file(tmp_path)
+
+
 def test_a_refused_hosted_key_is_asked_again_with_the_reason(rig, tmp_path, memory_keyring):
     hosted = HostedApi()
     built = Built(rig, tmp_path, Servers({}), hosted)
-    user = User([{"server": HOSTED_CHOICE}, HAVE_KEY, {"key": "bad"}, {"key": ""}, {"key": "good"}])
+    user = User([{"server": HOSTED_CHOICE}, HAVE_KEY, {"key": "bad"}, {"key": ""}, {"key": "good"}, DEFAULT_MODEL])
     (result,) = built.call(user, ("setup", {}))
     assert text_of(result.content) == "Dexter-1 is set up with the Steelman hosted API."
     assert hosted.checked == ["bad", "good"]

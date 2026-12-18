@@ -197,5 +197,8 @@ class FeedbackDesktop:
     def type_text(self, text: str, stopped: Event) -> None:
         self.desktop.type_text(text, stopped)
 
+    def require_keys(self, keys: Sequence[str]) -> None:
+        self.desktop.require_keys(keys)
+
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
         self.desktop.press_keys(keys, stopped)

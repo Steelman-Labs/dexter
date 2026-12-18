@@ -1,6 +1,6 @@
 import math
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any
 
 import msgpack
@@ -52,7 +52,7 @@ SESSION_TYPES = frozenset(
 SIGNAL_TYPES = frozenset({MessageType.WARMUP_DONE, MessageType.KEEPALIVE})
 
 
-class Platform(str, Enum):
+class Platform(StrEnum):
     MACOS = "macos"
     LINUX = "linux"
     WINDOWS = "windows"
@@ -99,7 +99,7 @@ class Rect:
 @dataclass(frozen=True)
 class ConfigMessage:
     package_version: str
-    platform: Platform
+    platform: str
     protocol_version: int = PROTOCOL_VERSION
     features: frozenset[Feature] = frozenset()
 
@@ -107,7 +107,7 @@ class ConfigMessage:
         raw = {
             "protocol_version": self.protocol_version,
             "package_version": self.package_version,
-            "platform": self.platform.value,
+            "platform": str(self.platform),
         }
         return raw | write_features("features", self.features)
 
@@ -117,7 +117,7 @@ class ConfigMessage:
         features = read_features(raw, "features")
         return cls(
             read_str(raw, "package_version"),
-            Platform(read_str(raw, "platform")),
+            read_str(raw, "platform"),
             version,
             features,
         )

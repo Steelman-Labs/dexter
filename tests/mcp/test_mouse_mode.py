@@ -9,14 +9,13 @@ from concurrent.futures import ThreadPoolExecutor
 import anyio
 import pytest
 
-from dexter_client import BatchStatus
+from dexter_client import BatchStatus, WheelTurn
 from dexter_mcp.mouse_mode import MouseMode
-from dexter_mcp.pointer import OutsideView, ViewGuard
 from dexter_mcp.tools import ActArgs, SessionTools
 from tests.mcp.support import NOTES, text_of
 from tests.mcp.test_tools import home_env, initialize_with
-from vla_client.screen import MouseCommand, ScreenPoint
-from vla_client.session import PointerHow, Refused
+from vla_client.screen import ScreenPoint
+from vla_client.session import OutsideView, PointerHow, Refused
 from vla_protocol import Rect
 
 VIEW = {"x": 20, "y": 30, "w": 100, "h": 80}
@@ -209,9 +208,7 @@ def test_an_unknown_mode_never_silently_enables_auto(tmp_path):
 
 def test_vla_first_allows_correction_after_the_view_guard_blocks_a_press(holder, thin_factory, desktop):
     tools, thin = ready(holder, thin_factory, MouseMode.VLA_FIRST)
-    with pytest.raises(OutsideView) as miss:
-        ViewGuard(Rect(**VIEW), desktop, []).apply(MouseCommand(ScreenPoint(120, 35), True, False, 0))
-    thin.pointer_error = miss.value
+    thin.pointer_error = OutsideView(ScreenPoint(120, 35), Rect(**VIEW))
     act(tools, POINTER, wait_s=2)
     assert not desktop.events
     act(tools, CLICK, wait_s=2)
@@ -258,3 +255,26 @@ def test_two_simultaneous_corrections_cannot_reuse_one_failure(holder, thin_fact
         attempts = [pool.submit(try_correction) for _ in range(2)]
         assert sorted(future.result(timeout=5) for future in attempts) == [False, True]
     assert desktop.events.count(("down", "left", 1)) == 1
+
+
+def test_scroll_that_ends_at_its_timeout_keeps_playing_without_a_direct_retry(holder, thin_factory):
+    tools, thin = ready(holder, thin_factory, MouseMode.VLA_FIRST)
+    thin.ends_with = PointerHow.TIMED_OUT
+    thin.end_presses = ()
+    thin.end_scrolls = (WheelTurn(ScreenPoint(30, 40), -1),)
+    act(tools, {**POINTER, "instruction": "Scroll down"}, TYPE, wait_s=3)
+    assert tools.run.batch.progress().status is BatchStatus.COMPLETE
+    assert "type:bread" in thin.calls
+    with pytest.raises(Refused, match="vla-first"):
+        act(tools, CLICK)
+
+
+def test_no_input_is_a_failure_but_does_not_authorize_a_direct_retry(holder, thin_factory):
+    tools, thin = ready(holder, thin_factory, MouseMode.VLA_FIRST)
+    thin.ends_with = PointerHow.COMPLETE
+    thin.end_presses = ()
+    act(tools, POINTER, TYPE, wait_s=3)
+    assert tools.run.batch.progress().status is BatchStatus.HELD
+    assert "type:bread" not in thin.calls
+    with pytest.raises(Refused, match="vla-first"):
+        act(tools, CLICK)

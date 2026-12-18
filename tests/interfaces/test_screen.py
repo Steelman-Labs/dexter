@@ -90,7 +90,7 @@ def test_a_source_that_has_jpeg_reaches_the_server_as_it_is():
         session.close()
     assert end.how is PointerHow.RELEASED
     messages = server.connections[0].received
-    assert messages[0].platform.value == "linux"
+    assert messages[0].platform == "linux"
     sent = [m.jpeg for m in messages if isinstance(m, WarmupMessage | ObsMessage) and m.jpeg is not None]
     assert sent == [jpeg] * len(sent)
     assert len(sent) >= 2

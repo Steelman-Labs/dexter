@@ -2,11 +2,36 @@
 
 from enum import StrEnum
 
-from dexter_client import Action, Click, DexterSession, Drag, Move, Pointer, Scroll, StepResult
-from dexter_mcp.pointer import OutsideView, UnreachedTarget, inside_view
-from vla_client.session import Refused
+from dexter_client import (
+    Action,
+    Click,
+    DexterSession,
+    Drag,
+    Move,
+    Pointer,
+    PointerFailed,
+    PointerHow,
+    Rect,
+    ScreenPoint,
+    Scroll,
+    StepResult,
+)
+from vla_client.session import OutsideView, Refused
 
 DIRECT = (Click, Drag, Move, Scroll)
+
+
+def inside_view(point: ScreenPoint, view: Rect) -> bool:
+    return view.x <= point.x < view.x + view.w and view.y <= point.y < view.y + view.h
+
+
+def failed_view(error: Exception | None, target: Rect | int) -> Rect | None:
+    if isinstance(error, OutsideView):
+        return error.view
+    if isinstance(error, PointerFailed) and error.end.how in (PointerHow.IMPOSSIBLE, PointerHow.TIMED_OUT):
+        # Window IDs resolve at playback. A correction needs the exact rectangle used then.
+        return error.end.view or (target if isinstance(target, Rect) else None)
+    return None
 
 
 class MouseMode(StrEnum):
@@ -48,15 +73,12 @@ class MouseMode(StrEnum):
         if self is MouseMode.VLA_ONLY or editing or len(actions) != 1:
             raise Refused(self.guidance)
         action = actions[0]
-        if (
-            held is None
-            or action.id != held.id
-            or not isinstance(held.step.action, Pointer)
-            or not isinstance(held.error, (UnreachedTarget, OutsideView))
-        ):
+        if held is None or action.id != held.id or not isinstance(held.step.action, Pointer):
             raise Refused(self.guidance)
-        view = held.error.view
-        if view is None or session.view_rect(held.step.action.view) != view:
+        view = failed_view(held.error, held.step.action.view)
+        if view is None:
+            raise Refused(self.guidance)
+        if session.view_rect(held.step.action.view) != view:
             raise Refused("vla-first: the original view is unavailable or changed. Retry with pointer.")
         if isinstance(action, Drag):
             points = (action.start, action.end)

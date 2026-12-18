@@ -404,5 +404,8 @@ class WindowsDesktop:
     def type_text(self, text: str, stopped: Event) -> None:
         self.keyboard.type_text(text, stopped)
 
+    def require_keys(self, keys: Sequence[str]) -> None:
+        self.keyboard.require_keys(keys)
+
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
         self.keyboard.press_keys(keys, stopped)
