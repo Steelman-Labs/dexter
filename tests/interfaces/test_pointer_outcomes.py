@@ -97,6 +97,46 @@ def test_a_held_button_is_one_press():
     assert player.acted
 
 
+@pytest.mark.parametrize(
+    ("frames", "ended"),
+    [((2, 3, 4, 5), [False, False, False, True]), ((2, 6), [False, True])],
+    ids=["every-frame", "missed-frames"],
+)
+def test_a_double_click_plays_both_presses_before_its_release_ends_it(frames, ended):
+    mouse = FakeMouse()
+    player = StepPlayer(server_config(), RECT, mouse, view=RECT)
+    player.take_step(rows_message(2, [LEFT_DOWN, OPEN, LEFT_DOWN, OPEN, OPEN]), 2)
+    released = []
+    for frame in frames:
+        player.tick(frame)
+        released.append(player.released)
+    assert player.presses == [Press(ScreenPoint(600, 350), MouseButton.LEFT)] * 2
+    assert [command.left_down for command in mouse.applied] == [True, False, True, False]
+    assert released == ended
+
+
+def test_a_release_ends_the_play_when_the_step_holds_no_second_press():
+    player = StepPlayer(server_config(), RECT, FakeMouse(), view=RECT)
+    player.take_step(rows_message(2, [LEFT_DOWN, OPEN, OPEN, OPEN]), 2)
+    player.tick(2)
+    assert not player.released
+    player.tick(3)
+    assert player.released
+
+
+def test_a_double_click_under_the_release_rule_reaches_the_desktop_whole(session_on):
+    rows = [LEFT_DOWN, OPEN, LEFT_DOWN, OPEN, OPEN]
+    with FakeSessionServer(on_message=answering(rows)) as server:
+        desktop = FakeDesktop()
+        session = ready(session_on(ready_api(server.url), desktop))
+        end = session.play_pointer("double-click", None, 5.0, threading.Event())
+    presses, _ = posted(desktop)
+    assert end.how is PointerHow.RELEASED
+    assert len(end.presses) == 2
+    assert list(end.presses) == presses
+    assert not desktop.mouse.applied[-1].left_down
+
+
 def test_a_press_outside_the_view_fails_before_it_reaches_the_mouse():
     mouse = FakeMouse()
     view = Rect(RECT.x, RECT.y, 200, 200)

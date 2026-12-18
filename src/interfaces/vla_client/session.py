@@ -532,15 +532,18 @@ class StepPlayer:
         for missed_frame in missed:
             intent = self.plan(missed_frame)
             if intent is not None and self.policy.has_input(intent):
-                self.execute(intent)
+                self.execute(intent, missed_frame)
             if self.released:
                 return
         intent = self.plan(frame)
         if intent is not None:
-            self.execute(intent)
+            self.execute(intent, frame)
+
+    def step_at(self, frame: int) -> Step | None:
+        return next((step for step in self.steps if step.start <= frame < step.end), None)
 
     def plan(self, frame: int) -> MouseIntent | None:
-        step = next((step for step in self.steps if step.start <= frame < step.end), None)
+        step = self.step_at(frame)
         if step is None:
             return None
         row = frame - step.start
@@ -548,14 +551,22 @@ class StepPlayer:
         x, y = self.cursor.advance((x, y))
         return MouseIntent(x, y, left, right, scroll)
 
-    def execute(self, intent: MouseIntent) -> None:
+    def presses_again(self, frame: int) -> bool:
+        step = self.step_at(frame)
+        if step is None:
+            return False
+        rest = step.source.rows[frame - step.start + 1 :]
+        return any(max(left, right) > self.policy.play.button_threshold for _, _, left, right, _ in rest)
+
+    def execute(self, intent: MouseIntent, frame: int) -> None:
         left_was_down, right_was_down = self.policy.left_down, self.policy.right_down
         decision = self.policy.decide(intent, self.rect)
         command = decision.command
         if decision.released:
             command = replace(command, position=self.commanded_point())
         self.require_in_view_or_release(command)
-        if decision.released and self.end_rule is EndRule.RELEASE:
+        # A double click is one step with two presses, so its first release does not end the play.
+        if decision.released and self.end_rule is EndRule.RELEASE and not self.presses_again(frame):
             self.released = True
         self.mouse.apply(command)
         self.commanded = command.position

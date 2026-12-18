@@ -25,7 +25,7 @@ For example: `Click the "Apply" button in the "Filters" panel`.
 
 Give each instruction one target or gesture. Split `Click "Sort" and select "Price"` into `Click the "Sort" button` and `Click "Price" in the menu`. Put both actions in the same batch.
 
-By default, a Dexter-1 action ends at the first button release or its timeout. This does not mean the target was reached. Use `"end": "status"` when the action must continue until Dexter-1 reports complete or impossible; the timeout still applies.
+By default, a Dexter-1 action ends at the first button release or its timeout. A double-click ends at its second release. This does not mean the target was reached. Use `"end": "status"` when the action must continue until Dexter-1 reports complete or impossible; the timeout still applies.
 
 Each result names where Dexter-1 pressed and scrolled, in pixels of the returned frame. A Dexter-1 action fails and holds the batch when Dexter-1 reports impossible, when it ends with no press and no scroll, or when it times out with a button held. With `"end": "status"`, every timeout fails. Set `"needs_input": false` for a hover, which never presses. A press outside the action's `view` fails the action before it reaches the screen.
 
