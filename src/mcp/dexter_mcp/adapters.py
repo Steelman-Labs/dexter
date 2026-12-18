@@ -118,12 +118,12 @@ class System:
     refusal_text: Callable[[PermissionMissing, str | None], str]
     local: Callable[[], LocalRuntime] | None
     change_display: Callable[[], None] | None
+    intel: Callable[[], LocalRuntime] | None = None
 
 
 def local_runtime_factory(
-    system: str, importer: Importer, data_dir: Path, logs: Path, local_server_from: str | None
+    system: str, hooks: LocalServerHooks, data_dir: Path, logs: Path, local_server_from: str | None
 ) -> Callable[[], LocalRuntime] | None:
-    hooks = make_hooks(system, importer)
     try:
         hooks.device()
     except LocalServerError:
@@ -184,8 +184,12 @@ def select_system(
     def adapter() -> Adapter:
         return make_adapter(session_kind(system, environ), importer, token_store)
 
-    local = local_runtime_factory(system, importer, data_dir, logs, local_server_from)
+    local = local_runtime_factory(system, make_hooks(system, importer), data_dir, logs, local_server_from)
+    intel = None
+    if system == "win32":
+        hooks = importer("dexter_setup.windows").WindowsHooks(intel=True)
+        intel = local_runtime_factory(system, hooks, data_dir, logs, None)
     change_display = display_changer(system, environ, token_store)
     if system == "darwin":
         return mac_system(importer, adapter, local, change_display)
-    return System(adapter, lambda: None, generic_prompt, lambda error, _app: str(error), local, change_display)
+    return System(adapter, lambda: None, generic_prompt, lambda error, _app: str(error), local, change_display, intel)

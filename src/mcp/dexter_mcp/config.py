@@ -1,6 +1,12 @@
 import sys
 
 SERVER_NAME = "dexter"
+INTEL_CHOICE = "This PC (Intel Arc, experimental)"
+INTEL_DONE = (
+    "Dexter-1 will use this PC's Intel GPU. The first act installs the XPU server, checks the GPU and runs "
+    "a prediction. Downloading the model and compiling GPU kernels can take several minutes."
+)
+INTEL_UNAVAILABLE = "The saved Intel Arc GPU is unavailable. Check the graphics driver or choose another server."
 DISTRIBUTION = "dexter-mcp"
 SETUP_FROM_ENVIRONMENT = (
     "DEXTER_SERVER_URL is set in the environment of this MCP, so setup is off. "

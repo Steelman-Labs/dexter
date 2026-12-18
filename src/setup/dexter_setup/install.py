@@ -25,6 +25,7 @@ from dexter_setup.local_server import (
     LocalServerError,
     LocalServerHooks,
 )
+from dexter_setup.settings import INTEL_GPU
 
 RELEASE_REPOSITORY = "Steelman-Labs/dexter"
 MODEL_REPOSITORY = "SteelmanLabs/Dexter-1-0.8B"
@@ -40,6 +41,21 @@ UNPACKED_PER_DOWNLOADED = 2
 PYTHON_TAG = f"cp{SERVER_PYTHON.replace('.', '')}"
 GIGABYTE = 1_000_000_000
 MEGABYTE = 1_000_000
+# Estimate for the Windows CPython 3.13 XPU wheels, including the Intel runtime.
+XPU_DOWNLOAD_BYTES = 1_500 * MEGABYTE
+TORCH_PACKAGES = ("torch", "torchvision")
+
+XPU_CHECK = """
+import sys
+
+import torch
+
+if not torch.xpu.is_available():
+    raise SystemExit("PyTorch cannot use an Intel GPU. Check the Intel graphics driver.")
+device = sys.argv[1]
+print("Intel GPU", torch.xpu.get_device_name(device), "torch", torch.__version__)
+torch.ones(1, device=device).cpu()
+"""
 
 PROBE_SCRIPT = """
 import io
@@ -58,6 +74,11 @@ device = sys.argv[1]
 if torch.device(device).type == "cuda" and not torch.cuda.is_available():
     raise SystemExit(f"torch in the server environment cannot use {device}")
 runner = load_runner(download_model_dir(), device)
+if torch.device(device).type == "xpu":
+    actual = {p.device for p in runner.backend.policy.parameters()}
+    if actual != {torch.device(device)}:
+        raise SystemExit(f"Expected weights on {device}, got {actual}")
+    print("model weights on", device)
 size = CAPTURE_SIZES[0]
 buffer = io.BytesIO()
 Image.new("RGB", (size.width, size.height)).save(buffer, "JPEG")
@@ -169,11 +190,13 @@ def artifact_bytes(artifact: dict) -> int:
     return int(length)
 
 
-def environment_bytes(lock: bytes, system: str, machine: str) -> int:
+def environment_bytes(lock: bytes, system: str, machine: str, *, xpu: bool = False) -> int:
     if system not in ("Windows", "Linux"):
         raise LocalServerError(f"Local inference installs on Windows and Linux, not on {system}.")
-    total = 0
+    total = XPU_DOWNLOAD_BYTES if xpu else 0
     for package in tomllib.loads(lock.decode())["package"]:
+        if xpu and package["name"] in TORCH_PACKAGES:
+            continue
         wheels = package.get("wheels")
         if wheels is None:
             sdist = package.get("sdist")
@@ -186,6 +209,23 @@ def environment_bytes(lock: bytes, system: str, machine: str) -> int:
         ]
         total += max(fitting, default=0)
     return total
+
+
+def xpu_packages(server_dir: Path) -> list[str]:
+    # Keep the versions selected for Windows and change only the PyTorch build.
+    lock = tomllib.loads((server_dir / "uv.lock").read_text(encoding="utf-8"))
+    versions = {
+        p["name"]: p["version"].split("+")[0]
+        for p in lock["package"]
+        if p["name"] in TORCH_PACKAGES and "+cu" in p["version"]
+    }
+    if set(versions) != set(TORCH_PACKAGES):
+        raise InstallError("The server lock does not specify the Windows PyTorch builds.")
+    return [f"{name}=={versions[name]}+xpu" for name in TORCH_PACKAGES]
+
+
+def release_folder(version: str, device: str) -> str:
+    return f"{version}-xpu" if device == INTEL_GPU else version
 
 
 @dataclass(frozen=True)
@@ -390,21 +430,27 @@ class Installer:
             return None
         return self.ready(self.layout.current.read_text().strip(), self.hooks.device())
 
-    def ready(self, version: str, device: str) -> Installed | None:
-        path = self.layout.ready_file(version)
+    def ready(self, folder: str, device: str) -> Installed | None:
+        path = self.layout.ready_file(folder)
         if not path.exists():
             return None
         record = json.loads(path.read_text())
         if record["device"] != device:
             return None
-        return Installed(version, device, self.layout.release(version) / "server")
+        server = self.layout.release(folder) / "server"
+        if device == INTEL_GPU:
+            env = server / ".venv"
+            if not (env / "pyvenv.cfg").is_file() or not (env / "Scripts" / "dexter-server.exe").is_file():
+                return None
+        return Installed(record["version"], device, server)
 
     def plan(self) -> InstallPlan:
         device = self.hooks.device()
         free = self.free_space(self.layout.data_dir)
-        if self.ready(self.version, device) is not None:
+        folder = release_folder(self.version, device)
+        if self.ready(folder, device) is not None:
             return InstallPlan(self.version, device, free, (), 0, ready=True)
-        release = self.layout.release(self.version)
+        release = self.layout.release(folder)
         missing: list[Download] = []
         required = 0
         if (release / "server" / "pyproject.toml").is_file():
@@ -414,8 +460,8 @@ class Installer:
             missing.append(Download("server source", size))
             required += size
             lock = self.remote.lock(self.version)
-        if not (release / "server" / ".venv" / "pyvenv.cfg").is_file():
-            size = environment_bytes(lock, self.system, self.machine)
+        if device == INTEL_GPU or not (release / "server" / ".venv" / "pyvenv.cfg").is_file():
+            size = environment_bytes(lock, self.system, self.machine, xpu=device == INTEL_GPU)
             missing.append(Download("server packages", size))
             required += size * UNPACKED_PER_DOWNLOADED
         model = self.missing_model_bytes()
@@ -439,8 +485,11 @@ class Installer:
 
     def install(self, progress: Callable[[str], None], cancel: threading.Event) -> Installed:
         plan = self.plan()
+        folder = release_folder(self.version, plan.device)
+        release = self.layout.release(folder)
+        server_dir = release / "server"
         if plan.ready:
-            return self.finish(Installed(self.version, plan.device, self.layout.release(self.version) / "server"))
+            return self.finish(Installed(self.version, plan.device, server_dir))
         if not plan.enough_space:
             raise InstallError(
                 f"Local inference needs {format_size(plan.required_bytes)} of free space in {self.layout.data_dir}, "
@@ -449,33 +498,54 @@ class Installer:
         self.layout.logs.mkdir(parents=True, exist_ok=True)
         log = self.layout.logs / f"install-{stamp()}.log"
         self.remove_stale_releases()
-        release = self.layout.release(self.version)
-        server_dir = release / "server"
         if not (server_dir / "pyproject.toml").is_file():
             progress("Downloading the server source")
             self.fetch_source(release, cancel)
         self.layout.env_file.parent.mkdir(parents=True, exist_ok=True)
         self.layout.env_file.write_text(f"HF_HOME='{self.layout.models.as_posix()}'\n")
         sync = [self.uv, "sync", "--frozen", "--no-dev", "--python", SERVER_PYTHON, "--project", str(server_dir)]
+        if plan.device == INTEL_GPU:
+            # A repair can recreate the launcher before the XPU packages are installed.
+            self.layout.ready_file(folder).unlink(missing_ok=True)
+            for package in TORCH_PACKAGES:
+                sync.extend(["--no-install-package", package])
         progress("Installing the server packages")
         self.step("server packages", sync, log, cancel)
+        if plan.device == INTEL_GPU:
+            progress("Installing PyTorch for Intel Arc")
+            install = [
+                self.uv,
+                "pip",
+                "install",
+                "--python",
+                str(server_dir / ".venv"),
+                "--torch-backend=xpu",
+                "--only-binary=:all:",
+                *xpu_packages(server_dir),
+            ]
+            self.step("Intel XPU packages", install, log, cancel)
+            check = run_command(self.uv, server_dir, self.layout.env_file, "python", "-I", "-c", XPU_CHECK, plan.device)
+            try:
+                self.step("Intel GPU check", check, log, cancel)
+            except InstallError as error:
+                raise InstallError(f"Check the Intel graphics driver or choose another server. {error}") from error
         progress("Downloading the model")
         download = run_command(self.uv, server_dir, self.layout.env_file, "python", "-I", "-c", DOWNLOAD_SCRIPT)
         self.step("model download", download, log, cancel)
         progress(f"Running a prediction on {plan.device}")
         probe = run_command(self.uv, server_dir, self.layout.env_file, "python", "-I", "-c", PROBE_SCRIPT, plan.device)
         self.step("prediction", probe, log, cancel)
-        self.layout.ready_file(self.version).write_text(json.dumps({"version": self.version, "device": plan.device}))
+        self.layout.ready_file(folder).write_text(json.dumps({"version": self.version, "device": plan.device}))
         return self.finish(Installed(self.version, plan.device, server_dir))
 
     def finish(self, installed: Installed) -> Installed:
         pointer = self.layout.current.with_name("current.tmp")
-        pointer.write_text(installed.version + "\n")
+        pointer.write_text(release_folder(installed.version, installed.device) + "\n")
         os.replace(pointer, self.layout.current)
         return installed
 
     def remove_stale_releases(self) -> None:
-        keep = {self.version}
+        keep = {self.version, release_folder(self.version, INTEL_GPU)}
         if self.layout.current.exists():
             keep.add(self.layout.current.read_text().strip())
         for child in self.layout.servers.glob("*") if self.layout.servers.is_dir() else ():

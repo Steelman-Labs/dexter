@@ -10,6 +10,8 @@ from dexter_setup.credentials import Credential
 SETUP_FILE = "server.json"
 API_KEY_ACCOUNT = "api-key"
 RUNS_HERE = "runs_here"
+LOCAL_DEVICE = "local_device"
+INTEL_GPU = "xpu:0"
 MODEL = "model"
 HOSTED_URL = "https://api.steelmanlabs.com"
 DEFAULT_OWN_URL = "ws://127.0.0.1:8765/ws"
@@ -60,7 +62,13 @@ class SavedSetup:
             return False
         return self.read().get(RUNS_HERE) is True
 
-    def save(self, address: ServerAddress, *, runs_here: bool = False) -> None:
+    def local_device(self) -> str | None:
+        device = self.read().get(LOCAL_DEVICE)
+        if device is not None and device != INTEL_GPU:
+            raise ValueError(f"Unknown local device in {self.path}. Run setup again.")
+        return device
+
+    def save(self, address: ServerAddress, *, runs_here: bool = False, local_device: str | None = None) -> None:
         if address.key is None:
             self.key.delete()
         else:
@@ -71,4 +79,6 @@ class SavedSetup:
             fields[MODEL] = address.model
         if runs_here:
             fields[RUNS_HERE] = True
+            if local_device is not None:
+                fields[LOCAL_DEVICE] = local_device
         self.path.write_text(json.dumps(fields))

@@ -105,9 +105,15 @@ Important: make sure to expose a TCP port over the usual HTTP.
 
 ### GPU on Windows
 
-The pytorch server also runs on Windows with an NVIDIA GPU. On Windows, `uv sync` takes torch and torchvision with CUDA 12.8 from the PyTorch index:
+On Windows x64, run the plugin's `setup` to choose a local GPU. If Windows reports an Intel Arc GPU, the form offers **This PC (Intel Arc, experimental)**. When both NVIDIA and Intel Arc are available, NVIDIA is listed first. Run `setup` again to switch.
+
+The first `act` installs the Intel XPU builds of PyTorch and torchvision in a separate server environment. It checks that PyTorch can use `xpu:0` before downloading the model, then runs a prediction before marking the installation ready. Both GPU choices share the model cache. The first run can take several minutes.
+
+The Intel option was tested on an Intel Arc B390. It uses the first XPU device and requires a compatible Intel graphics driver. If the GPU check fails, update the driver and retry. Close any Dexter server already listening on port 8765, or choose **My own server** to connect to it.
+
+For a manual NVIDIA installation, `uv sync` on Windows selects the CUDA 12.8 builds of PyTorch and torchvision.
 ```
-cd server
+cd src/server
 uv sync
 uv run dexter-server serve --host 127.0.0.1 --port 8765 --device cuda:0
 ```

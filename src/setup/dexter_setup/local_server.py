@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO, Protocol, runtime_checkable
 
-from dexter_setup.settings import DEFAULT_OWN_URL
-from vla_client.session import ProbeResult, probe_server
+from dexter_setup.settings import DEFAULT_OWN_URL, INTEL_GPU
+from vla_client.session import ProbeOutcome, ProbeResult, probe_server
 
 Probe = Callable[[str, str | None], ProbeResult]
 
@@ -87,10 +87,18 @@ class LocalServer:
         self.log_path: Path | None = None
 
     def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> None:
-        self.hooks.device()
-        if self.process is None and self.probe(self.url, None).found:
-            return
-        if self.process is None or self.process.poll() is not None:
+        device = self.hooks.device()
+        stopped = self.process is None or self.process.poll() is not None
+        if self.process is None or (device == INTEL_GPU and stopped):
+            probe = self.probe(self.url, None)
+            if device == INTEL_GPU and probe.outcome is not ProbeOutcome.NONE:
+                raise LocalServerError(
+                    f"Another server is already running at {self.url}. Close it to start Intel Arc "
+                    "or select your own server in setup."
+                )
+            if probe.found:
+                return
+        if stopped:
             self.start()
         self.wait_ready(within_s, on_wait)
 
