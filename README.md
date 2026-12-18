@@ -112,6 +112,14 @@ uv run dexter-server serve --host 127.0.0.1 --port 8765 --device cuda:0
 
 The setup form of the plugin can also install and run this server for you on Windows, Linux and Mac.
 
+### Fast path
+
+For the Qwen3.5 linear-attention layers to use the Triton fast path instead of
+the torch fallback (~3x faster inference), `flash-linear-attention` and
+`causal-conv1d` must both be installed. The default `uv sync` does not install
+`causal-conv1d`; see [docs/fast-path.md](docs/fast-path.md) for install steps
+on Linux/WSL2, an experimental native Windows recipe, and benchmark numbers.
+
 ## Using Dexter in your own harness
 
 Skip the MCP and drive Dexter from your own agent loop with the `dexter-client` package. Your planner reads a screenshot and decides the steps. Dexter plays them on the real screen.
