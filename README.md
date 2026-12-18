@@ -56,12 +56,32 @@ For the hosted API, set `DEXTER_MODEL` to a model name that `GET /api/vla/models
 
 #### Linux desktops
 
-Dexter runs under X11 and under Wayland.
+Dexter runs under X11 and under Wayland. See [KDE Plasma 6](src/adapters/linux/KDE.md) for KWin window selection and focus checks.
 
 - X11 needs the XTEST and XInput2 extensions, which every common X server has.
 - Wayland needs `xdg-desktop-portal` with the RemoteDesktop and ScreenCast portals and PipeWire. GNOME 46 is tested.
 - On Wayland, the desktop asks once to share a screen. Tick "Allow Remote Interaction" and share. Dexter saves the portal's restore token, so later sessions open without asking.
-- On Wayland, Dexter types only printable ASCII, because the portal gives no access to the keyboard layout. Other characters raise an error before anything is typed.
+- Wayland uses printable ASCII by default. Set `DEXTER_WAYLAND_UNICODE=1` to paste Unicode through the clipboard, or pass `clipboard_typing=True` to `WaylandAdapter`. Use `paste="terminal"` on a type action for Ctrl+Shift+V.
+
+Wayland clipboard typing needs one seat, `ext-data-control-v1` and PyWayland. The Linux x86-64 install includes PyWayland. On other architectures install a compatible PyWayland 0.4.19 build separately.
+
+The clipboard helper snapshots the formats offered by the current owner, up to 32 MiB total and six seconds. It restores them after the transfer unless it observes a new owner. A new copy in the narrow gap between the last check and publication can still race the paste. A clipboard manager can read and retain the text. A read does not prove that the intended field received it. Check the frame before submitting a form.
+
+## MCP mouse modes
+
+Set `DEXTER_MOUSE_MODE` in the MCP launch environment. Reconnect that server and check `setup` with `{"check":true}` for the effective mode. The host chooses the policy for the whole server process. A tool call cannot override it. The Python client remains independent.
+
+| Mode | Allowed mouse input |
+| --- | --- |
+| `auto` (default) | Both `pointer` and direct mouse actions. Only this mode accepts `local_only=true`. |
+| `vla-first` | Start each target with `pointer`. One direct correction can replace a held pointer after a timeout, an impossible verdict or a press or scroll blocked by the view guard. |
+| `vla-only` | All mouse gestures go through `pointer`. The server omits `click`, `move`, `drag` and `scroll` from the schema and rejects any request containing one, including queue edits. |
+
+All modes retain typing, shortcuts, waits, window management and queue controls. A rejected request leaves any existing batch alone. Use a separate `{"stop":true}` to cancel it.
+
+In `vla-first`, use a tight `view` around the target. After an eligible failure, verify the frame and the remaining queue. Send **one** replacement with the same step ID, without `remove` or `stop`. Coordinates are pixels of the last returned frame. The server checks the resulting screen points against the failed step's original view, including both ends of a drag. A successful replacement resumes the queued steps. Dropping the failed step, retrying it or closing the session discards the previous opportunity.
+
+For example, if the held step was `save` and the Save button is visible at (66, 124) inside the original view, use `{"actions":[{"id":"save","tool":"click","x":66,"y":124}]}`. The server can verify the ID and bounds but cannot identify which control within that rectangle was intended. A `released` or `complete` result never grants a correction. For a visible miss, send a new `pointer` with a fresh ID and refine the instruction or view.
 
 ## Running the server
 
@@ -159,7 +179,7 @@ Send `screenshot` to your planner, turn its answer into actions, and repeat. A f
 - `connect` and `open_session` take `trace_dir`. Each pointer step then writes `pointer.jsonl` and the frames the model got into a folder named after the step id.
 - `dexter_client` exports the screen, state and model types an app needs, such as `Rect`, `ScreenPoint`, `WindowInfo`, `SessionState` and `ModelInfo`. `hosted_models(address)` lists the models of the hosted server.
 
-- Pick the adapter for your system: `MacAdapter` from `dexter_adapter_mac`, `WindowsAdapter` from `dexter_adapter_windows`, and `X11Adapter` or `WaylandAdapter` from `dexter_adapter_linux`. `WaylandAdapter` takes a store with `load`, `replace` and `clear` for the portal restore token.
+- Pick the adapter for your system: `MacAdapter` from `dexter_adapter_mac`, `WindowsAdapter` from `dexter_adapter_windows`, and `X11Adapter` or `WaylandAdapter` from `dexter_adapter_linux`. The Linux package also exports `KdeX11Adapter` and `KdeWaylandAdapter`. `WaylandAdapter` takes a store with `load`, `replace` and `clear` for the portal restore token.
 - For the hosted server, use `ServerAddress("https://api.steelmanlabs.com", key)`, and pass a model name as a third argument to pick a model.
 - The hosted server ends a session after 300 seconds without activity. Call `session.keepalive()` when your planner thinks longer than that.
 - When the user moves the mouse during a step, the session ends with `UserTookControl`. When Dexter can no longer watch the user's mouse, it ends with `TakeoverLost`. Open a new session to go on.
@@ -169,6 +189,21 @@ Send `screenshot` to your planner, turn its answer into actions, and repeat. A f
 - One adapter instance serves one session at a time. `connect` drives it in order: it takes the screen lock, enters `permissions()`, then asks for `desktop()`, `capture()` and `watch_mouse()`. A custom caller that skips `permissions()` gets a `RuntimeError`.
 
 ## Development
+
+### Run the Linux plugin from a checkout
+
+From the repository root, install the workspace and build the PipeWire helper for Wayland. The build needs a C compiler, pkg-config and the development files for libpipewire-0.3. On Ubuntu the packages are `build-essential pkg-config libpipewire-0.3-dev`. X11 can skip the helper.
+
+```sh
+uv sync --frozen --package dexter-mcp --group dev
+.venv/bin/python src/adapters/linux/hatch_build.py
+```
+
+Set the MCP command to the absolute path of `.venv/bin/dexter-mcp`. Run the client in the graphical session so it inherits the correct session bus, display and runtime directory. Use the existing setup flow or set `DEXTER_SERVER_URL` to an existing server. A local server usually listens at `ws://127.0.0.1:8765/ws`.
+
+The Codex and Claude Code manifests in [plugins/dexter](plugins/dexter) register the same stdio server. The plugin also includes the planning skill, a launcher for pinned dependencies, and a Playground that opens once on a normal installation. The standard launcher uses release packages. To test the plugin from this checkout, set `DEXTER_MCP_BIN` in the host environment to the absolute path above. This explicitly skips the download and first-run page. Enable only one registration named `dexter`.
+
+### Run the test suites
 
 ```
 uv sync

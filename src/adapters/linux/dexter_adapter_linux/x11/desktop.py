@@ -1,6 +1,6 @@
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 
@@ -11,7 +11,7 @@ from dexter_adapter_linux.x11 import windows
 from dexter_adapter_linux.x11.capture import monitor_rects
 from dexter_adapter_linux.x11.display import XTEST_EXTENSION, has_xtest, open_display
 from dexter_adapter_linux.x11.keys import SHIFT_KEYSYM, KeyMap, cannot_type, character_keysym, resolve_keys
-from dexter_client.mouse import ButtonName, drag_path
+from dexter_client.mouse import ButtonName, paced_drag
 from vla_client.screen import MouseCommand, ScreenPoint, WindowInfo
 from vla_protocol import Rect
 
@@ -71,11 +71,14 @@ class X11Desktop:
         return ScreenPoint(pointer.root_x, pointer.root_y)
 
     def apply(self, command: MouseCommand) -> None:
+        self.apply_cancellable(command, None)
+
+    def apply_cancellable(self, command: MouseCommand, stopped: threading.Event | None) -> None:
         self.go_to(command.position)
         self.set_button("left", down=command.left_down)
         self.set_button("right", down=command.right_down)
         if command.scroll_ticks:
-            self.scroll(command.scroll_ticks)
+            self.scroll(command.scroll_ticks, stopped)
 
     def move(self, to: ScreenPoint, stopped: threading.Event) -> None:
         if stopped.is_set():
@@ -93,20 +96,22 @@ class X11Desktop:
             self.tap_button(pressed)
 
     def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: threading.Event) -> None:
-        pressed = self.button("left")
+        self.drag_with_path(start, paced_drag(start, end, stopped, DRAG_STEP_S), stopped)
+
+    def drag_with_path(self, start: ScreenPoint, path: Iterable[ScreenPoint], stopped: threading.Event) -> None:
         self.move(start, stopped)
         if stopped.is_set():
             return
-        self.press_button(pressed)
+        self.set_button("left", down=True)
         try:
             if stopped.wait(DRAG_HOLD_S):
                 return
-            for point in drag_path(start, end):
-                self.go_to(point)
-                if stopped.wait(DRAG_STEP_S):
+            for point in path:
+                if stopped.is_set():
                     return
+                self.go_to(point)
         finally:
-            self.release_button(pressed)
+            self.set_button("left", down=False)
 
     def release_all(self) -> None:
         for name in list(self.pressed_buttons):
@@ -286,9 +291,11 @@ class X11Desktop:
             self.press_button(number)
             self.release_button(number)
 
-    def scroll(self, ticks: int) -> None:
+    def scroll(self, ticks: int, stopped: threading.Event | None = None) -> None:
         number = SCROLL_UP_BUTTON if ticks > 0 else SCROLL_DOWN_BUTTON
         for _ in range(abs(ticks)):
+            if stopped is not None and stopped.is_set():
+                return
             self.tap_button(number)
 
     def set_button(self, name: ButtonName, *, down: bool) -> None:

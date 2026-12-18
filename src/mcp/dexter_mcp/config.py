@@ -1,5 +1,7 @@
 import sys
 
+from dexter_mcp.mouse_mode import MouseMode
+
 SERVER_NAME = "dexter"
 DISTRIBUTION = "dexter-mcp"
 SETUP_FROM_ENVIRONMENT = (
@@ -132,49 +134,73 @@ EMPTY_KEY = "The key is empty."
 CANCELLED = "Setup was cancelled. Nothing was saved."
 
 DEFAULT_WAIT_S = 10.0
-INSTRUCTIONS = """Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
-model moves the real mouse for pointer actions, and you can also click, drag, move and scroll by pixel yourself.
+MOUSE_INTRO = "model moves the real mouse for pointer actions, and you can also click, drag, move and scroll by pixel yourself."
+LOCAL_INSTRUCTIONS = """ For explicitly model-free work, open with local_only=true and
+use raw actions. Call close before switching modes."""
+DIRECT_INSTRUCTIONS = """- click, drag, move, scroll: raw mouse input at x and y, which are pixels of the frame in the last result you got. Use
+the pointer first. Use raw actions only for a target where a pointer action failed. click takes button left or right
+and count 1 to 3. scroll takes notches, and negative notches scroll down.
+"""
+ACT_DESCRIPTION = r"""Open the session with no actions. Read the returned frame before sending a batch.
+{}
+Use a fresh ID per step. This drag example fits the 1280x920 Playground. Measure view on your own frame.
+{"actions":[{"id":"milk","tool":"pointer","instruction":"Drag \"Buy milk\" onto \"Fix the bike\"","view":{"relative_to":"frame","x":228,"y":40,"w":492,"h":340}}],"wait_until":"idle"}
+By default act returns on the first update. Use wait_until=idle to wait for the batch, bounded by wait_s.
+Poll with {} while work remains. Retry a held step with the same ID. If a released gesture missed, use a new ID.
+Use inspect=true to list windows. On KDE select a window in a separate idle call."""
+POINTER_GUIDANCE = (
+    "Describe one gesture in English. Start with a verb, quote visible labels exactly in their original language "
+    "and omit the final period. For a drag, name both the item and a visible destination."
+)
+POINTER_END = (
+    "Use release for a click or drag. It stops at the first button release. "
+    "A released result only means the button went up. Verify the effect in the frame. "
+    "Use status for gestures such as scrolling that may have no release. It waits for the model to report "
+    "complete or impossible. Timeouts fail with status. A scroll alone can end at timeout with release."
+)
+INSTRUCTIONS = f"""Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
+{MOUSE_INTRO}
 
 The first act opens the session. Send it with no actions, because it refuses them: no frame came yet. It returns at
 the first news, or after wait_s, with the displays, the visible windows with their numbers and a frame. Plan the first
 batch from that frame and send it in the next act. It plays the moment the session is ready. The news "session ready"
 names the model when the server reports it. If the session ends before it is ready, the news says so and lists the
-queued steps that did not play.
+queued steps that did not play. Use setup with check=true to diagnose a missing model. Start the configured local
+server or ask the user to start a remote server.{LOCAL_INSTRUCTIONS}
 
 Work in batches. One act holds every action the next part of the task needs, in order. A batch can cross screens:
 name a control that an earlier action of the batch opens by its visible label. Give every action an id that is new in
 the session. The next action plays as soon as the previous one ends.
 
 Action kinds:
-- pointer: the VLA model plays one short instruction until the first button release or timeout_s. Use it for clicks,
-drags and scrolls on targets you name by their visible text. One target per instruction works best. A pointer action
-with end "status" plays until the model says its task is complete or impossible, so it can hold up to about 3 targets.
+- pointer: the VLA operates the mouse for clicks, drags, drawing and scrolling. {POINTER_GUIDANCE}
+{POINTER_END}
 Its result names each press and scroll the model made, in pixels of the frame. A pointer action fails and holds the
 batch when the model says impossible, when it ends with no press and no scroll, or when it times out with a button
 held. With end "status", every timeout fails. Set needs_input false for a hover, which never presses. A press outside
 the pointer's view fails the action before it reaches the screen.
-- click, drag, move, scroll: raw mouse input at x and y, which are pixels of the frame in the last result you got. Use
-the pointer first. Use raw actions only for a target where a pointer action failed. click takes button left or right
-and count 1 to 3. scroll takes notches, and negative notches scroll down.
-- type: types text into the app in front.
+{DIRECT_INSTRUCTIONS}- type: types text into the app in front. Set sensitive=true for private text to suppress previews and action echoes.
 - key: presses keys together, such as ["cmd", "a"] for a shortcut or ["enter"] for one key. An unknown key name
 refuses the whole act, and none of it plays.
 - wait: holds the batch for some seconds, such as while a page loads. With still_s it ends early once the screen has
 changed and then stayed still for that many seconds. It never runs longer than seconds.
 
-act returns at the first action that ends, or after wait_s. Then call act with no actions again and again until the
-queue is empty. Each result brings the result of each action that ended, what plays, the queue and the newest frame.
+By default act returns on the first news or after wait_s. With wait_until="idle", it waits until the batch
+finishes, is held or paused, or reaches wait_s. Poll with act while work remains. Each reply includes the completed
+actions, what is playing, the queue and the newest frame.
 The batch plays on while you read it. The frame shows what you name as watch: a window number or a screen area in
-points. It is the whole main display when you name none. A pointer action's view is what the model sees and does not
-change your frame. A small window or area comes back enlarged, so watch a small area to check a small detail, such as
-whether a checkbox is checked. Do not stop to check a frame before you queue the next action of the batch.
+points. Both watch and view accept relative_to="frame" for pixels of the last image. The defaults are the selected
+window or main display. The server may expand the model crop. A pointer press or scroll outside view holds the batch.
+Keep the target and a distinguishing label in view. For drags include the full path and both ends.
+Batch predictable steps. Check the frame before a step that depends on where a previous gesture landed.
 
 Steer the batch with act:
 - An action with a queued id rewrites that action. An action with a new id is added after the queue.
 - remove drops queued ids. stop empties the queue and stops the playing action.
-- An action that started cannot be rewritten or removed. To play it again, send it with a new id.
+- A playing action cannot be rewritten or removed. Use a new id to repeat a completed action.
 
-A failed action holds the batch at itself, and the actions after it wait. Look at the frame. An act with no actions
+A pointer timeout or an impossible verdict holds the batch, just like any other failed action.
+The actions after it wait. Look at the frame. An act with no actions
 and no remove keeps the hold. The next act with actions or remove lets the batch go on from the head of its queue: send
 the failed action again by its id to retry or rewrite it, or remove it to skip it. A new action you add then plays after
 the failed one.
@@ -193,16 +219,16 @@ Call close when done. A session that ends, for example at the server's idle time
 next act opens a new session. When the user moves the mouse for a second while a batch plays, the session ends and
 the news says the user took control. Ask the user before you close it and act again.
 
-The first call opens setup forms when none is set up. They ask where the model runs. A user who picks the hosted API
-and has no key can join the waitlist for the Dexter-1 4B API there. Call setup when the server refuses the key or the
-user wants another server or the waitlist. The act that opens a session walks the user through the macOS permissions
+With DEXTER_SERVER_URL set, setup only supports check=true. Otherwise setup can configure the server in forms.
+The act that opens a session walks the user through the macOS permissions
 in forms when one is off. No restart is needed. Once the user has played enough pointer actions, one close asks the
 user in a form whether to join the waitlist.
 """
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,40}$"
 WATCH_DESCRIPTION = (
-    "What the frame shows: a window number or a screen area in points. The whole main display when omitted. A "
-    "pointer action's view does not change it."
+    "Choose the image returned to you. Use a window ID, KDE selector or rectangle in screen points. "
+    "Set relative_to=frame for pixels of the last image. Defaults to the selected window or main display. "
+    "Use pointer.view separately to aim the model."
 )
 OPENING_TAKES_NO_ACTIONS = (
     "the first act opens the session and takes no actions, because no frame came yet. Send act with no actions, then "
@@ -283,7 +309,11 @@ if ON_WINDOWS:
         "whatever the keyboard layout."
     )
 elif ON_LINUX:
-    INSTRUCTIONS = with_changes(MAC_INSTRUCTIONS, LINUX_INSTRUCTION_CHANGES)
+    INSTRUCTIONS = with_changes(MAC_INSTRUCTIONS, LINUX_INSTRUCTION_CHANGES) + """
+On KDE use act with inspect=true for window IDs. Use window=<id> in a separate idle act to focus and select
+the target. Check the returned frame before sending actions. Use window={"op":"release"} to clear the selection.
+For a Wayland terminal use type with paste="terminal". On Linux both enter and Return mean the Enter key.
+"""
     THIS_MAC_CHOICE = "This computer"
     THIS_MAC_UNSUPPORTED = LOCAL_UNSUPPORTED_TEXT
     THIS_MAC_DONE = (
@@ -293,5 +323,17 @@ elif ON_LINUX:
     HOSTED_KEY_TEXT = "Paste your Steelman API key. It goes to the Dexter-1 MCP and the system keyring, not to Claude."
     KEYS_DESCRIPTION = (
         f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
-        "cmd is the Super key."
+        "cmd is the Super key. Return is an alias for enter."
     )
+
+
+def instructions_for(mode: MouseMode) -> str:
+    if mode is MouseMode.AUTO:
+        return INSTRUCTIONS
+    changes = (
+        (MOUSE_INTRO, "model moves the real mouse for pointer actions. " + mode.guidance),
+        (LOCAL_INSTRUCTIONS, ""),
+    )
+    if mode is MouseMode.VLA_ONLY:
+        changes += ((DIRECT_INSTRUCTIONS, ""),)
+    return with_changes(INSTRUCTIONS, changes)

@@ -26,6 +26,7 @@ from dexter_client.events import (
     StepsNotPlayed,
     StepStatus,
 )
+from dexter_client.feedback import action_feedback
 from dexter_client.permissions import PermissionMissing
 from vla_client.session import ENDED_PHASES, Phase, PointerEnd, PointerHow, SessionState
 
@@ -335,12 +336,12 @@ class Player:
         batch.final = BatchResult(status, results, None, batch.discarded, None, error)
         return batch.final
 
-    def wait_events(self, wait_s: float) -> None:
+    def wait_events(self, wait_s: float, *, until_idle: bool = False) -> None:
         require_wait(wait_s)
         deadline = time.monotonic() + wait_s
         with self.cond:
             self.observe_state()
-            while not self.events and not self.quit and self.news_can_come():
+            while (until_idle or not self.events) and not self.quit and self.news_can_come():
                 left = deadline - time.monotonic()
                 if left <= 0:
                     return
@@ -429,7 +430,7 @@ class Player:
         return None
 
     def begin(self, step: Step) -> tuple[Step, threading.Event]:
-        log.info("step %s starts: %s", step.id, step.action)
+        log.info("step %s starts: %s", step.id, type(step.action).__name__)
         self.playing = step
         self.started = time.monotonic()
         self.stopped = threading.Event()
@@ -438,7 +439,8 @@ class Player:
     def play(self, step: Step, stopped: threading.Event) -> None:
         try:
             self.session.keepalive()
-            value = step.action.run(self.controls_for(step), stopped)
+            with action_feedback(self.controls.desktop, step.action, stopped):
+                value = step.action.run(self.controls_for(step), stopped)
         except PermissionMissing as lost:
             self.finish(step, None, lost, fatal=True, stopped=stopped.is_set())
         except Exception as error:

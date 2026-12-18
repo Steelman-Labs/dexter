@@ -176,6 +176,9 @@ class DexterSession:
         self.resources.add("permissions", access.close)
         ensure_permissions(permissions, prompt)
         self.desktop = self.adapter.desktop()
+        close_feedback = getattr(self.desktop, "close_feedback", None)
+        if close_feedback is not None:
+            self.resources.add("input feedback", close_feedback)
         self.resources.add("session access", self.close_thin)
         self.resources.add("mouse watch", self.stop_watch)
         self.resources.add("held input", self.release_input)
@@ -354,9 +357,9 @@ class DexterSession:
         self.require_live()
         return self.require_started().player.submit(actions)
 
-    def report(self, wait_s: float) -> Report:
+    def report(self, wait_s: float, *, until_idle: bool = False) -> Report:
         player = self.require_started().player
-        player.wait_events(wait_s)
+        player.wait_events(wait_s, until_idle=until_idle)
         return player.take_report(self.state())
 
     def stop(self) -> None:
@@ -520,7 +523,7 @@ class SessionHolder:
     def __init__(
         self,
         adapter: Adapter,
-        address: ServerAddress,
+        address: ServerAddress | None,
         *,
         prompt: Callable[[Permission], bool] | None = None,
         takeover_s: float = DEFAULT_TAKEOVER_S,
@@ -540,7 +543,11 @@ class SessionHolder:
         with self.lifecycle:
             if self.session is None:
                 self.session = open_session(
-                    self.adapter, self.address, prompt=self.prompt, takeover_s=self.takeover_s
+                    self.adapter,
+                    self.address,
+                    prompt=self.prompt,
+                    takeover_s=self.takeover_s,
+                    link_loss=LinkLoss.KEEP_LOCAL if self.address is None else LinkLoss.END_SESSION,
                 )
                 return self.session, True
             error = self.session.ended_error()

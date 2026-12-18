@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import anyio
 from mcp.server.lowlevel import Server
@@ -26,7 +27,6 @@ from dexter_mcp.adapters import System
 from dexter_mcp.config import (
     DISPLAY_CHANGED,
     DISTRIBUTION,
-    INSTRUCTIONS,
     LOG_RETENTION_S,
     NO_FORMS,
     SERVER_NAME,
@@ -35,16 +35,20 @@ from dexter_mcp.config import (
     THIS_MAC_DONE,
     THIS_MAC_UNSUPPORTED,
     WAITLIST_OFFER_AFTER_POINTERS,
+    instructions_for,
 )
 from dexter_mcp.forms import Ask, FormClosed
 from dexter_mcp.local import LocalRuntime
+from dexter_mcp.mouse_mode import MouseMode
 from dexter_mcp.render import text_block
 from dexter_mcp.setup import DisplayChange, SetupCancelled, SetupFlow
 from dexter_mcp.tools import (
+    CLOSE_TOOL,
     SESSION_TOOL_NAMES,
     SETUP_TOOL,
-    TOOL_DEFINITIONS,
     SessionTools,
+    SetupArgs,
+    act_tool,
 )
 from dexter_mcp.waitlist import JoinWaitlist, Usage, join_waitlist, offer_waitlist
 from dexter_setup.flow import Configuration, Selection, Source, commit
@@ -89,7 +93,9 @@ class App:
         *,
         takeover_s: float = 1.0,
         local_start_s: float = 0.0,
+        mouse_mode: MouseMode = MouseMode.AUTO,
     ) -> None:
+        self.mouse_mode = MouseMode(mouse_mode)
         self.system = system
         self.app_support = app_support
         self.usage = Usage(app_support)
@@ -125,14 +131,17 @@ class App:
         self.holder = None
         self.tools = None
 
-    def session_tools(self) -> SessionTools:
-        if self.tools is None:
+    def session_tools(self, *, local_only: bool = False) -> SessionTools:
+        address = None if local_only else self.configuration.address
+        if self.tools is None or self.holder.address != address:
+            if self.tools is not None and self.tools.held():
+                raise Refused("Call close before switching the session mode.")
             if self.adapter is None:
                 self.adapter = self.system.adapter()
             self.holder = SessionHolder(
-                self.adapter, self.configuration.address, prompt=self.prompt_user, takeover_s=self.takeover_s
+                self.adapter, address, prompt=self.prompt_user, takeover_s=self.takeover_s
             )
-            self.tools = SessionTools(self.holder, self.count_closed)
+            self.tools = SessionTools(self.holder, self.count_closed, mouse_mode=self.mouse_mode)
         return self.tools
 
     def prompt_user(self, permission: Permission) -> bool:
@@ -168,27 +177,68 @@ class App:
                 local.close()
 
     def tool_list(self) -> list[types.Tool]:
-        return [*TOOL_DEFINITIONS, SETUP_TOOL]
+        return [act_tool(self.mouse_mode), CLOSE_TOOL, SETUP_TOOL]
 
     def configured(self) -> bool:
         return self.configuration.address is not None
+
+    def check_setup(self) -> str:
+        adapter = self.adapter if self.adapter is not None else self.system.adapter()
+        lines = [f"adapter: {type(adapter).__name__}", f"mouse mode: {self.mouse_mode}"]
+        if hasattr(adapter, "child_command"):
+            lines.append(f"input: {getattr(adapter, 'input_backend', 'portal')}")
+            lines.append(f"clipboard typing: {adapter.clipboard_typing}")
+            lines.append(f"capture helper: {bool(shutil.which(adapter.child_command[0]))}")
+        address = self.configuration.address
+        if address is None:
+            lines.append("model: unset")
+            if self.mouse_mode is MouseMode.AUTO:
+                lines.append("act with local_only=true works without a model")
+        elif address.hosted:
+            lines.append("model: hosted API configured (not contacted)")
+        else:
+            endpoint = urlsplit(address.url)
+            if self.configuration.runs_here:
+                lines.append("model endpoint: managed locally (act starts it)")
+            elif endpoint.hostname in ("localhost", "127.0.0.1", "::1"):
+                lines.append(f"model endpoint: loopback port {endpoint.port or (443 if endpoint.scheme == 'wss' else 80)}")
+            else:
+                lines.append("model endpoint: network")
+            result = self.probe(address.url, address.key)
+            lines.append(f"model probe: {result.outcome.value}")
+        return "\n".join(lines)
+
+    def session_mode(self, *, requested: bool | None) -> bool:
+        held = self.tools is not None and self.tools.held()
+        local_only = held and self.holder.address is None
+        if requested is None:
+            return local_only
+        if not isinstance(requested, bool):
+            raise ValueError("local_only must be a boolean")
+        self.mouse_mode.check_local(local_only=requested)
+        if held and requested != local_only:
+            raise Refused("Call close before switching the session mode.")
+        return requested
 
     async def call_tool(
         self, name: str, arguments: dict, ask: Ask | None
     ) -> list[types.ContentBlock] | types.CallToolResult:
         if name == SETUP_TOOL.name:
+            if SetupArgs.model_validate(arguments).check:
+                return [text_block(await anyio.to_thread.run_sync(self.check_setup))]
             async with self.setup_lock:
                 return [text_block(await self.set_up(ask))]
         if name not in SESSION_TOOL_NAMES:
             raise ValueError(f"Unknown tool: {name}")
         done = None
-        if not self.configured():
+        local_only = self.session_mode(requested=arguments.get("local_only") if name == "act" else None)
+        if not local_only and not self.configured():
             if name == "close":
                 return [text_block("no session was open")]
             async with self.setup_lock:
                 done = None if self.configured() else await self.set_up(ask)
-        tools = self.session_tools()
-        if name == "act" and self.local is not None and not tools.held():
+        tools = self.session_tools(local_only=local_only)
+        if name == "act" and not local_only and self.local is not None and not tools.held():
             if self.local_start_lock.locked():
                 raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
             async with self.local_start_lock:
@@ -200,7 +250,7 @@ class App:
         except PermissionMissing as error:
             app = await anyio.to_thread.run_sync(self.system.launcher_app)
             raise Refused(self.system.refusal_text(error, app)) from error
-        if deliberate_close and ask is not None:
+        if deliberate_close and not local_only and ask is not None:
             result = [*result, *await self.offer_waitlist(ask)]
         return result if done is None else [text_block(done), *result]
 
@@ -324,7 +374,7 @@ def build_server(app: App) -> Server:
     server = Server(
         SERVER_NAME,
         version=importlib.metadata.version(DISTRIBUTION),
-        instructions=INSTRUCTIONS,
+        instructions=instructions_for(app.mouse_mode),
         lifespan=lambda _server: app_lifespan(app),
     )
 

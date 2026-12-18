@@ -177,6 +177,7 @@ class PointerEnd:
     presses: tuple[Press, ...]
     scrolls: tuple[WheelTurn, ...]
     tries: int
+    view: Rect | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     @property
     def acted(self) -> bool:
@@ -568,10 +569,7 @@ class StepPlayer:
             return
         point, view = command.position, self.view
         if not (view.x <= point.x < view.x + view.w and view.y <= point.y < view.y + view.h):
-            raise ActionFailed(
-                f"the model pressed outside the view at ({point.x}, {point.y}); the view covers "
-                f"{view.w}x{view.h} at ({view.x}, {view.y})"
-            )
+            raise OutsideView(point, view)
 
     def commanded_point(self) -> ScreenPoint:
         if self.commanded is None:
@@ -1214,6 +1212,15 @@ ENDING_HOWS = {StepStatus.COMPLETE: PointerHow.COMPLETE, StepStatus.IMPOSSIBLE: 
 class ActionFailed(RuntimeError): ...
 
 
+class OutsideView(ActionFailed):
+    def __init__(self, point: ScreenPoint, view: Rect) -> None:
+        super().__init__(
+            f"the model pressed outside the view at ({point.x}, {point.y}); the view covers "
+            f"{view.w}x{view.h} at ({view.x}, {view.y})"
+        )
+        self.view = view
+
+
 class ActionDropped(Exception):
 
     def __init__(self, close: CloseInfo, *, input_sent: bool):
@@ -1664,7 +1671,10 @@ class ThinSession:
         except Cancelled:
             log.info("the open was cancelled")
         except Exception as error:
-            log.exception("the live session did not open")
+            if isinstance(self.endpoint, NoServer):
+                log.info("using local input without a pointer model")
+            else:
+                log.exception("the live session did not open")
             self.failure = error
             self.lose_link(reason_of(error))
 
@@ -1869,7 +1879,7 @@ class ThinSession:
                 trace.begin_try()
             end = self.play_try(link, wanted, instruction, timeout_s, stopped, end_rule, idle_s, trace)
             if end.acted or stopped.is_set() or tries_left.get(end.how, 0) == 0:
-                return replace(end, seconds=round(time.monotonic() - started, 2), tries=tries)
+                return replace(end, seconds=round(time.monotonic() - started, 2), tries=tries, view=wanted)
             tries_left[end.how] -= 1
             log.info("the pointer try %d ended %s with no input, so it plays again", tries, end.how.value)
             link = self.require_ready("the pointer action")

@@ -18,6 +18,7 @@ from vla_client.screen import MouseButton, ScreenPoint, WindowInfo
 from vla_client.session import (
     ActionFailed,
     EndRule,
+    OutsideView,
     PointerEnd,
     PointerHow,
     Press,
@@ -79,6 +80,7 @@ def test_presses_and_scrolls_are_reported_as_posted(session_on):
         desktop = FakeDesktop()
         session = ready(session_on(ready_api(server.url), desktop))
         end = session.play_pointer("click", None, 5.0, threading.Event(), EndRule.STATUS)
+    assert end.view == DISPLAY
     presses, scrolls = posted(desktop)
     assert [press.button for press in end.presses] == [MouseButton.LEFT, MouseButton.RIGHT]
     assert (list(end.presses), list(end.scrolls)) == (presses, scrolls)
@@ -126,8 +128,10 @@ def test_a_session_whose_capture_is_wider_than_the_view_refuses_a_press_outside_
         desktop = FakeDesktop()
         session = ready(session_on(ready_api(server.url), desktop))
         released = desktop.released
-        with pytest.raises(ActionFailed, match="outside the view"):
-            session.play_pointer("click", Rect(0, 0, 300, 300), 5.0, threading.Event())
+        view = Rect(0, 0, 300, 300)
+        with pytest.raises(OutsideView, match="outside the view") as failed:
+            session.play_pointer("click", view, 5.0, threading.Event())
+        assert failed.value.view == view
     assert not any(command.left_down for command in desktop.mouse.applied)
     assert desktop.released > released
 

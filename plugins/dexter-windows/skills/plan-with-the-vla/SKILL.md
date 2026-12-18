@@ -15,7 +15,13 @@ Use Dexter-1 for sequences of mouse actions, moving targets, maps, canvases, and
 
 The tools are `act`, `close`, and `setup`. Send each Dexter-1 instruction inside `act.actions` with `"tool": "pointer"`. This field selects the action type inside the batch.
 
-Use Dexter-1 first for mouse work. Use raw `click`, `drag`, `move`, or `scroll` actions to correct a missed step. Use `key` for a known keyboard shortcut and `type` for text.
+Use `pointer` for mouse work, `key` for known shortcuts and `type` for text. Check the mouse mode with `setup` and `{"check":true}` when the schema supports it. Follow the active server policy even if a cached tool list or a saved example offers more actions.
+
+- `vla-only` requires `pointer` for every mouse gesture, including drawing. Do not emulate mouse input through scripts, other tools or a second MCP server. If the task cannot be completed through VLA, report which step failed.
+- `vla-first` allows one direct correction only for a pointer held after timeout, impossible or blocked out-of-view input. Check the frame. Send one replacement with the held ID and keep all points inside its original view. Do not combine the correction with `stop`, `remove` or other actions.
+- `auto` allows direct mouse corrections. Only this mode supports opening with `local_only=true`.
+
+A released click can miss. For a new VLA attempt after release, use a fresh ID, quote the label exactly as displayed and narrow the view.
 
 ## Prompting
 
@@ -42,7 +48,7 @@ Keep instructions specific:
 
 For scrolling, name the direction and quote the exact text that should become visible: `Scroll down until "Nordic cabinet" is visible`. Use `up` to scroll up.
 
-You can name the scroll area: `Scroll the "Category" list until "Cable Splitters" shows`. Avoid vague targets such as "until the product prices show" or a bare `Scroll down`. Use a raw `scroll` action when there is no target text to name.
+You can name the scroll area: `Scroll the "Category" list until "Cable Splitters" shows`. Avoid vague targets such as "until the product prices show" or a bare `Scroll down`. When no label is visible, identify the scrollable region and direction.
 
 A vague scroll instruction can be read as a click.
 
@@ -97,7 +103,7 @@ Finish only when nothing is playing, the queue is empty, and the visible result 
 
 ## Recovery
 
-A failed action holds the batch at that action. Empty `act` calls preserve the hold. Inspect the screen before retrying or replacing the failed action with the same `id`.
+A failed action holds the batch at that action. A pointer fails on `impossible` or when required input is missing. In `status` mode every timeout fails. A scroll in `release` mode can succeed at timeout. Empty `act` calls preserve the hold. Inspect the screen before retrying or replacing the failed action with the same `id`.
 
 If `search_focus` failed and the frame shows the field at the top, send:
 
@@ -109,7 +115,7 @@ If `search_focus` failed and the frame shows the field at the top, send:
 }
 ```
 
-If Dexter-1 missed the target, replace that step with a raw mouse action. Its coordinates are pixels of the last returned frame. Raw actions can share a batch with Dexter-1 actions.
+If the active mode permits a raw correction, use pixels of the last returned frame. Only `auto` accepts a batch mixing raw mouse actions with model instructions.
 
 For raw `click`, use `button` as `left` or `right` and `count: 2` for a double-click. A raw `scroll` uses `notches`; negative values scroll down.
 
