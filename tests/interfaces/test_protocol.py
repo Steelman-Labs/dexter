@@ -360,14 +360,18 @@ def test_platform_wire_values_are_stable():
     }
 
 
+def test_a_config_names_any_platform_as_a_plain_name():
+    raw = msgpack.packb(
+        {"type": "config", "protocol_version": 106, "package_version": "0.1.2", "platform": "freebsd", "features": []}
+    )
+    assert ConfigMessage("0.1.2", "freebsd") == decode(raw)
+
+
+def test_a_config_writes_its_platform_as_the_plain_name():
+    assert "windows" == msgpack.unpackb(encode(ConfigMessage("0.1.0", Platform.WINDOWS)))["platform"]
+
+
 @pytest.mark.parametrize("platform", list(Platform))
 def test_config_message_round_trips_every_platform(platform):
     message = ConfigMessage("0.1.0", platform)
     assert decode(encode(message)) == message
-
-
-def test_config_message_rejects_an_unknown_platform():
-    raw = msgpack.unpackb(encode(ConfigMessage("0.1.0", Platform.MACOS)))
-    raw["platform"] = "beos"
-    with pytest.raises(ValueError, match="beos"):
-        decode(msgpack.packb(raw))

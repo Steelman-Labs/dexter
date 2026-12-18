@@ -10,6 +10,7 @@ from dexter_setup.credentials import Credential
 SETUP_FILE = "server.json"
 API_KEY_ACCOUNT = "api-key"
 RUNS_HERE = "runs_here"
+MODEL = "model"
 HOSTED_URL = "https://api.steelmanlabs.com"
 DEFAULT_OWN_URL = "ws://127.0.0.1:8765/ws"
 
@@ -20,11 +21,12 @@ class Settings(BaseSettings):
 
     server_url: str | None = None
     api_key: str | None = None
+    model: str | None = None
     takeover_s: float = Field(default=1.0, gt=0)
     local_server_from: str | None = None
     local_start_s: float = Field(default=1800.0, gt=0)
 
-    @field_validator("server_url", "api_key", "local_server_from")
+    @field_validator("server_url", "api_key", "model", "local_server_from")
     @classmethod
     def read_empty_as_none(cls, value: str | None) -> str | None:
         return value or None
@@ -49,7 +51,7 @@ class SavedSetup:
             return None
         fields = self.read()
         try:
-            return ServerAddress(fields["url"], self.key.get())
+            return ServerAddress(fields["url"], self.key.get(), fields.get(MODEL))
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise ValueError(f"The saved setup in {self.path} is broken: {error!r}.") from error
 
@@ -64,5 +66,9 @@ class SavedSetup:
         else:
             self.key.set(address.key)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fields = {"url": address.url, RUNS_HERE: True} if runs_here else {"url": address.url}
+        fields: dict = {"url": address.url}
+        if address.model is not None:
+            fields[MODEL] = address.model
+        if runs_here:
+            fields[RUNS_HERE] = True
         self.path.write_text(json.dumps(fields))

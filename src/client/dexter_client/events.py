@@ -32,6 +32,7 @@ class StepResult:
     status: StepStatus
     value: object
     error: Exception | None
+    failures: int
 
     @property
     def id(self) -> str:
@@ -105,3 +106,4 @@ class Report:
     active: ActiveStep | None
     pending: tuple[str, ...]
     held: StepResult | None
+    paused_for: tuple[str, ...]

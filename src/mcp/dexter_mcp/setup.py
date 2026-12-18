@@ -1,8 +1,10 @@
+from dataclasses import replace
+
 import anyio
 
-from dexter_client import KeyRefusal, ServerAddress, ServerNotFound, discover, verify_address
+from dexter_client import KeyRefusal, ServerAddress, ServerNotFound, discover, hosted_models, verify_address
 from dexter_client.address import API_SCHEME, SELF_HOSTED_SCHEMES
-from dexter_client.discovery import CheckHostedKey, Probe
+from dexter_client.discovery import CheckHostedKey, ListModels, Probe
 from dexter_mcp.config import (
     CANCELLED,
     CHANGE_DISPLAY_CHOICE,
@@ -15,6 +17,7 @@ from dexter_mcp.config import (
     HOSTED_KEY_TEXT,
     JOIN_CHOICE,
     KEY_FORM,
+    MODEL_TEXT,
     OWN_CHOICE,
     THIS_MAC_CHOICE,
     URL_FORM,
@@ -24,6 +27,9 @@ from dexter_mcp.forms import Ask, with_note
 from dexter_mcp.waitlist import JoinWaitlist, ask_to_join
 from dexter_setup.flow import InvalidInput, Selection, own_address, this_computer_address
 from dexter_setup.settings import DEFAULT_OWN_URL, HOSTED_URL
+from vla_client.session import ModelInfo
+
+DEFAULT_MARK = " (default)"
 
 
 class SetupCancelled(Exception):
@@ -33,6 +39,10 @@ class SetupCancelled(Exception):
 
 class DisplayChange:
     pass
+
+
+def model_label(model: ModelInfo) -> str:
+    return f"{model.name}{DEFAULT_MARK}" if model.default else model.name
 
 
 def choice_text(choices: list[str]) -> str:
@@ -47,6 +57,7 @@ class SetupFlow:
         probe: Probe,
         check_key: CheckHostedKey,
         join: JoinWaitlist,
+        list_models: ListModels = hosted_models,
         *,
         offer_this_computer: bool,
         offer_display_change: bool = False,
@@ -56,6 +67,7 @@ class SetupFlow:
         self.probe = probe
         self.check_key = check_key
         self.join = join
+        self.list_models = list_models
         self.local_note = local_note
         self.choices = [THIS_MAC_CHOICE, OWN_CHOICE, HOSTED_CHOICE] if offer_this_computer else [OWN_CHOICE, HOSTED_CHOICE]
         if offer_display_change:
@@ -95,7 +107,22 @@ class SetupFlow:
     async def hosted(self) -> Selection:
         key = await self.ask_key(HOSTED_KEY_TEXT, None)
         address = await self.verified(HOSTED_URL, key)
-        return Selection(address, runs_here=False)
+        models = await anyio.to_thread.run_sync(lambda: self.list_models(address))
+        model = await self.ask_model(models)
+        return Selection(replace(address, model=model), runs_here=False)
+
+    async def ask_model(self, models: list[ModelInfo]) -> str | None:
+        if not models:
+            raise InvalidInput("The Steelman API lists no models.")
+        labels = {model_label(model): model for model in models}
+        default = next((label for label, model in labels.items() if model.default), next(iter(labels)))
+        form = {
+            "type": "object",
+            "properties": {"model": {"type": "string", "title": "Model", "enum": list(labels), "default": default}},
+            "required": ["model"],
+        }
+        picked = labels[(await self.ask(MODEL_TEXT, form))["model"]]
+        return None if picked.default else picked.name
 
     async def own(self) -> Selection:
         found = await anyio.to_thread.run_sync(lambda: discover(DEFAULT_OWN_URL, None, probe=self.probe))

@@ -445,13 +445,13 @@ def test_actions_carry_five_columns_and_the_offset_from_the_frame_they_read(clie
 @pytest.mark.parametrize(
     ("task_status", "expected"),
     [
-        ((0.11, 0.89, 0.0), thin.StepStatus.NONE),
-        ((0.1, 0.9, 0.0), thin.StepStatus.COMPLETE),
-        ((0.11, 0.0, 0.89), thin.StepStatus.NONE),
-        ((0.1, 0.0, 0.9), thin.StepStatus.IMPOSSIBLE),
-        ((0.0, 0.92, 0.95), thin.StepStatus.IMPOSSIBLE),
-        ((0.0, 0.95, 0.92), thin.StepStatus.COMPLETE),
-        ((0.0, 0.93, 0.93), thin.StepStatus.COMPLETE),
+        ((0.41, 0.59, 0.0), thin.StepStatus.NONE),
+        ((0.4, 0.6, 0.0), thin.StepStatus.COMPLETE),
+        ((0.41, 0.0, 0.59), thin.StepStatus.NONE),
+        ((0.4, 0.0, 0.6), thin.StepStatus.IMPOSSIBLE),
+        ((0.0, 0.62, 0.65), thin.StepStatus.IMPOSSIBLE),
+        ((0.0, 0.65, 0.62), thin.StepStatus.COMPLETE),
+        ((0.0, 0.63, 0.63), thin.StepStatus.COMPLETE),
     ],
 )
 def test_the_step_status_is_the_crossed_threshold(task_status, expected):
@@ -488,6 +488,9 @@ class StillDesktop:
         pass
 
     def press_keys(self, keys: Sequence[str], stopped) -> None:
+        pass
+
+    def require_keys(self, keys: Sequence[str]) -> None:
         pass
 
 

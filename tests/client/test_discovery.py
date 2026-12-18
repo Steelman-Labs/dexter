@@ -9,9 +9,11 @@ from dexter_client.discovery import (
     ServerNotFound,
     check_hosted_key,
     discover,
+    hosted_models,
     verify_address,
 )
-from vla_client.session import KeyRefused, ProbeOutcome, ProbeResult
+from dexter_client.errors import KeyRefused as ClientKeyRefused
+from vla_client.session import KeyRefused, ModelInfo, ModelState, ProbeOutcome, ProbeResult
 
 FOUND = ProbeResult(ProbeOutcome.FOUND, "a Dexter-1 server answers")
 BUSY = ProbeResult(ProbeOutcome.BUSY, "a Dexter-1 server answers and is busy")
@@ -94,6 +96,28 @@ def test_a_hosted_key_check_raises_key_refused(status):
     with pytest.raises(KeyRefused, match="bad key"):
         check_hosted_key(HOSTED_URL, "bad", transport=refusing_api(status))
     check_hosted_key(HOSTED_URL, "good", transport=refusing_api(status))
+
+
+def models_api(request: httpx.Request) -> httpx.Response:
+    if request.headers["Authorization"] != "Bearer good":
+        return httpx.Response(401, json={"detail": "bad key"})
+    item = {"name": "dexter-1", "default": True, "sessions_at_once": 2, "state": "ready", "ready_in_s": None}
+    return httpx.Response(200, json={"items": [item]})
+
+
+def test_hosted_models_lists_the_models_of_a_hosted_address():
+    models = hosted_models(ServerAddress(HOSTED_URL, "good"), transport=httpx.MockTransport(models_api))
+    assert models == [ModelInfo("dexter-1", True, 2, ModelState.READY, None)]
+
+
+def test_hosted_models_raises_the_client_key_refusal_for_a_bad_key():
+    with pytest.raises(ClientKeyRefused, match="bad key"):
+        hosted_models(ServerAddress(HOSTED_URL, "bad"), transport=httpx.MockTransport(models_api))
+
+
+def test_hosted_models_refuses_a_local_address():
+    with pytest.raises(ValueError, match="not a hosted address"):
+        hosted_models(ServerAddress("ws://a/ws", None))
 
 
 def test_a_hosted_refusal_asks_for_a_replacement_before_trying_again():

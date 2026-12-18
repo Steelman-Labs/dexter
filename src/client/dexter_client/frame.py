@@ -36,6 +36,23 @@ class Frame:
             self.rect.y + min(round(y * self.rect.h / self.height), self.rect.h - 1),
         )
 
+    def covers(self, point: ScreenPoint) -> bool:
+        rect = self.rect
+        return rect.x <= point.x < rect.x + rect.w and rect.y <= point.y < rect.y + rect.h
+
+    def pixel(self, point: ScreenPoint) -> tuple[int, int]:
+        if not self.alive():
+            raise StaleFrame
+        if not self.covers(point):
+            raise ValueError(
+                f"({point.x}, {point.y}) is outside the frame, which shows {self.rect.w}x{self.rect.h} at "
+                f"({self.rect.x}, {self.rect.y})"
+            )
+        return (
+            min(round((point.x - self.rect.x) * self.width / self.rect.w), self.width - 1),
+            min(round((point.y - self.rect.y) * self.height / self.rect.h), self.height - 1),
+        )
+
 
 def fits_limits(limits: ImageLimits, width: int, height: int) -> bool:
     tiles_w = math.ceil(width / limits.token_side)
