@@ -9,3 +9,4 @@ dist/
 .worktrees/
 docs/tasks/
 .import_linter_cache/
+/src/adapters/linux/dexter_adapter_linux/wayland/dexter-wayland-capture

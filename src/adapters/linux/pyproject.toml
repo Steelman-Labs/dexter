@@ -14,11 +14,16 @@ dependencies = [
     "python-xlib>=0.33,<1; sys_platform == 'linux'",
     "mss>=10.2,<11; sys_platform == 'linux'",
     "jeepney>=0.9,<1; sys_platform == 'linux'",
+    "pywayland>=0.4.19,<0.5; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
 
 [tool.uv.sources]
 dexter-client = { workspace = true }
 dexter-interfaces = { workspace = true }
+
+[tool.hatch.build]
+# The native hook force-includes its own build only in platform wheels.
+exclude = ["/dexter_adapter_linux/wayland/dexter-wayland-capture"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["dexter_adapter_linux"]

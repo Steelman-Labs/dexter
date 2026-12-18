@@ -12,7 +12,6 @@ BUILD_VARIABLE = "DEXTER_BUILD_CAPTURE_CHILD"
 SOURCE = Path("native") / "wayland_capture.c"
 CHILD_NAME = "dexter-wayland-capture"
 CHILD_PACKAGE_PATH = f"dexter_adapter_linux/wayland/{CHILD_NAME}"
-GLIBC = "2.39"
 WARNINGS = ["-O2", "-Wall", "-Wextra", "-Werror"]
 
 
@@ -44,9 +43,9 @@ def platform_tag() -> str:
     library, glibc = platform.libc_ver()
     if library != "glibc":
         raise RuntimeError(f"the capture child wheel needs glibc, this system reports {library!r}")
-    if glibc.split(".")[:2] != GLIBC.split("."):
-        raise RuntimeError(f"the capture child builds against glibc {GLIBC}, the launcher expects that tag, this system has {glibc}")
-    major, minor = GLIBC.split(".")
+    # Tag local builds for the actual host. The release workflow checks
+    # the exact filename consumed by the packaged plugin.
+    major, minor = glibc.split(".")[:2]
     return f"manylinux_{major}_{minor}_{platform.machine()}"
 
 
@@ -56,3 +55,13 @@ def compile_child(source: Path, output: Path) -> None:
         ["pkg-config", "--cflags", "--libs", "libpipewire-0.3"], check=True, capture_output=True, text=True
     ).stdout.split()
     subprocess.run([compiler, *WARNINGS, "-o", str(output), str(source), *flags], check=True)
+
+
+if __name__ == "__main__":
+    # Editable installs have no wheel build step. Build the same helper in place.
+    root = Path(__file__).resolve().parent
+    destination = root / CHILD_PACKAGE_PATH
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+        child = Path(temp) / CHILD_NAME
+        compile_child(root / SOURCE, child)
+        child.replace(destination)
