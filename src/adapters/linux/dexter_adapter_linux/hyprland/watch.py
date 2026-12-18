@@ -29,10 +29,7 @@ class HyprlandMouseWatch:
     def poll(self) -> None:
         try:
             while not self.stopped.wait(config.CURSOR_POLL_S):
-                for at in self.link.check():
-                    if self.stopped.is_set():
-                        return
-                    self.callback(at)
+                self.link.report(self.callback, self.stopped)
         except Exception as error:  # noqa: BLE001
             if not self.stopped.is_set():
                 self.on_failure(error)

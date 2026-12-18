@@ -1,4 +1,5 @@
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, suppress
 from threading import Event
 
 from dexter_adapter_linux.hyprland import config, ipc
@@ -68,14 +69,33 @@ class HyprlandDesktop:
                 self.held.discard(code)
 
     def apply(self, command: MouseCommand) -> None:
-        # One lock for the whole command: the watch cannot report a takeover between its move and its press.
+        # One lock for the whole command, and the watch reports a takeover under it too:
+        # a takeover lands between commands, never between a move and its press.
+        stopped = command.stopped
         with self.link.lock:
-            self.link.move(command.position)
-            self.set_button("left", down=command.left_down)
-            self.set_button("right", down=command.right_down)
-            if command.scroll_ticks:
+            self.link.move(command.position, stopped)
+            # A stopped command still releases: set_button skips only presses.
+            self.set_button("left", down=command.left_down, stopped=stopped)
+            self.set_button("right", down=command.right_down, stopped=stopped)
+            if command.scroll_ticks and not (stopped is not None and stopped.is_set()):
                 self.link.require_open()
                 self.link.input.scroll(command.scroll_ticks)
+
+    @contextmanager
+    def pressed(self, button: ButtonName, stopped: Event) -> Iterator[None]:
+        """Hold a button for the body, and release it however the press or the body ends.
+
+        The press is inside the try: one whose sync timed out may have reached the compositor.
+        """
+        try:
+            self.set_button(button, down=True, stopped=stopped)
+            yield
+        except BaseException:
+            # The release must not hide why the press or the body failed.
+            with suppress(Exception):
+                self.set_button(button, down=False)
+            raise
+        self.set_button(button, down=False)
 
     def move(self, to: ScreenPoint, stopped: Event) -> None:
         self.link.move(to, stopped)
@@ -87,11 +107,8 @@ class HyprlandDesktop:
         for index in range(count):
             if stopped.is_set():
                 return
-            self.set_button(button, down=True, stopped=stopped)
-            try:
+            with self.pressed(button, stopped):
                 stopped.wait(config.CLICK_HOLD_S)
-            finally:
-                self.set_button(button, down=False)
             if index + 1 < count:
                 stopped.wait(config.CLICK_GAP_S)
 
@@ -99,16 +116,13 @@ class HyprlandDesktop:
         self.move(start, stopped)
         if stopped.is_set():
             return
-        self.set_button("left", down=True, stopped=stopped)
-        try:
+        with self.pressed("left", stopped):
             stopped.wait(config.DRAG_HOLD_S)
             for point in drag_path(start, end):
                 if stopped.is_set():
                     return
                 self.link.move(point, stopped)
                 stopped.wait(config.DRAG_STEP_S)
-        finally:
-            self.set_button("left", down=False)
 
     def release_all(self) -> None:
         with self.link.lock:
@@ -133,7 +147,14 @@ class HyprlandDesktop:
         """
         self.link.require_open()
         runs = text_keymaps(text)
-        typed, uploaded, failed = 0, False, False
+        typed, tapping, uploaded, failed = 0, False, False, False
+
+        def tap(code: int) -> None:
+            nonlocal tapping
+            tapping = True
+            self.link.input.tap(code)
+            tapping = False
+
         try:
             for run, text_keymap in runs:
                 if not self.under_lock(stopped, self.link.input.use_keymap, text_keymap.keymap):
@@ -141,14 +162,16 @@ class HyprlandDesktop:
                 uploaded = True
                 stopped.wait(config.TEXT_KEYMAP_SETTLE_S)
                 for character in run:
-                    if not self.under_lock(stopped, self.link.input.tap, text_keymap.codes[character]):
+                    if not self.under_lock(stopped, tap, text_keymap.codes[character]):
                         return
                     typed += 1
                     stopped.wait(config.TYPE_KEY_GAP_S)
         except Exception as error:
             failed = True
+            # A tap whose sync failed was sent, so the compositor may have typed it.
+            maybe = " or one more" if tapping else ""
             raise RuntimeError(
-                f"{error}. Typed {typed} of {len(text)} characters, so check the field before typing again"
+                f"{error}. Typed {typed}{maybe} of {len(text)} characters, so check the field before typing again"
             ) from error
         finally:
             if uploaded:

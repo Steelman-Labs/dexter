@@ -591,6 +591,10 @@ def test_a_cursor_poll_waits_for_the_whole_pointer_command(hypr, link, cursor):
         ((3840, 2160), 1.33, (2880, 1620)),
         ((2880, 1800), 1.67, (1728, 1080)),
         ((1440, 2560), 1.33, (1080, 1920)),
+        # 1928x1205 also keeps the ratio, but 1.3278 is no step of 1/120.
+        ((2560, 1600), 1.33, (1920, 1200)),
+        ((2256, 1504), 1.57, (1440, 960)),
+        ((2560, 1440), 1.07, (2400, 1350)),
     ],
 )
 def test_a_rounded_scale_gives_the_exact_logical_size(mode, scale, logical):
@@ -700,13 +704,13 @@ def test_stopped_typing_ends_between_characters_and_restores_the_us_keymap(hypr,
 def test_failed_typing_says_how_much_was_typed_and_still_restores_the_keymap(hypr, cursor, monkeypatch):
     monkeypatch.setattr(config, "TEXT_KEYMAP_SETTLE_S", 0)
     cursor.input.tap.side_effect = [None, None, CompositorSilent("no answer")]
-    with pytest.raises(RuntimeError, match="no answer. Typed 2 of 5 characters"):
+    with pytest.raises(RuntimeError, match="no answer. Typed 2 or one more of 5 characters"):
         hypr.type_text("hello", threading.Event())
     assert cursor.input.use_keymap.call_args_list[-1] == call(KEYMAP)
     # A restore that fails too never hides why typing failed.
     cursor.input.tap.side_effect = CompositorSilent("no answer")
     cursor.input.use_keymap.side_effect = [None, RuntimeError("restore failed")]
-    with pytest.raises(RuntimeError, match="Typed 0 of 5"):
+    with pytest.raises(RuntimeError, match="Typed 0 or one more of 5"):
         hypr.type_text("hello", threading.Event())
 
 
@@ -727,3 +731,95 @@ def test_a_tap_presses_one_key_with_no_modifier():
     keyboard.keyboard = Mock()
     keyboard.tap(30, 7)
     assert keyboard.keyboard.method_calls == [call.modifiers(0, 0, 0, 0), call.key(7, 30, 1), call.key(7, 30, 0)]
+
+
+@pytest.mark.parametrize("action", ["click", "drag"])
+def test_a_press_whose_sync_fails_is_still_released_and_its_error_kept(hypr, cursor, monkeypatch, action):
+    monkeypatch.setattr(config, "DRAG_HOLD_S", 0)
+    # The press reached the compositor but its sync timed out; the release fails on the broken connection too.
+    cursor.input.button.side_effect = [CompositorSilent("press unanswered"), RuntimeError("unusable")]
+    actions = {
+        "click": lambda: hypr.click(POINT, "left", 1, threading.Event()),
+        "drag": lambda: hypr.drag(POINT, ScreenPoint(100, 100), threading.Event()),
+    }
+    with pytest.raises(CompositorSilent, match="press unanswered"):
+        actions[action]()
+    assert cursor.input.button.call_args_list == [call(LEFT, down=True), call(LEFT, down=False)]
+    assert hypr.held == set()
+
+
+def test_the_watch_reports_user_motion_before_it_lets_go_of_the_lock(link, cursor):
+    free_during_report: list[bool] = []
+
+    def user(_at):
+        grabber = threading.Thread(target=lambda: free_during_report.append(link.lock.acquire(timeout=0.05)))
+        grabber.start()
+        grabber.join(1)
+
+    cursor.point = ScreenPoint(5, 5)
+    link.report(user, threading.Event())
+    # No input command could take the lock between the poll and the takeover it reports.
+    assert free_during_report == [False]
+    stopped = threading.Event()
+    stopped.set()
+    cursor.point = ScreenPoint(6, 6)
+    reported = Mock()
+    link.report(reported, stopped)
+    reported.assert_not_called()
+
+
+def test_a_move_stopped_during_its_cursor_query_is_not_sent(hypr, link, cursor):
+    stopped = threading.Event()
+
+    def slow_query():
+        stopped.set()
+        return cursor.point
+
+    link.position = slow_query
+    hypr.move(ScreenPoint(90, 90), stopped)
+    cursor.input.move.assert_not_called()
+
+
+def test_a_stopped_pointer_command_sends_only_its_releases(hypr, cursor):
+    hypr.apply(MouseCommand(POINT, True, False, 0))
+    stopped = threading.Event()
+    stopped.set()
+    moves = cursor.input.move.call_count
+    hypr.apply(MouseCommand(ScreenPoint(80, 80), False, True, 2, stopped))
+    assert cursor.input.move.call_count == moves
+    assert cursor.input.button.call_args_list == [call(LEFT, down=True), call(LEFT, down=False)]
+    cursor.input.scroll.assert_not_called()
+
+
+def test_a_repeated_character_after_a_full_keymap_shares_its_key():
+    text = string.ascii_letters[: len(TEXT_CODES)] + "a" + string.ascii_letters
+    runs = text_keymaps(text)
+    assert [run for run, _ in runs] == [text[: -5], text[-5:]]
+    assert runs[0][1].codes["a"] == TEXT_CODES[0]
+
+
+def test_a_failed_keymap_restore_is_redone_before_the_next_key_press():
+    display = FakeDisplay(answers=True)
+    keyboard_input = make_input(display)
+    keyboard_input.keymap = KEYMAP
+    keyboard_input.keyboard = Mock()
+    keyboard_input.keyboard.upload.side_effect = [None, OSError("no space for the keymap"), None]
+    try:
+        keyboard_input.use_keymap("text keymap")
+        with pytest.raises(OSError, match="no space"):
+            keyboard_input.use_keymap(KEYMAP)
+        keyboard_input.press_keys(["1"])
+        assert keyboard_input.keyboard.upload.call_args_list[-1] == call(KEYMAP)
+        keyboard_input.keyboard.press.assert_called_once()
+        # With the US keymap in place, a press uploads nothing more.
+        keyboard_input.press_keys(["2"])
+        assert keyboard_input.keyboard.upload.call_count == 3
+    finally:
+        display.close()
+
+
+def test_typing_refused_by_a_closed_session_counts_no_maybe(hypr, link, cursor, monkeypatch):
+    monkeypatch.setattr(config, "TEXT_KEYMAP_SETTLE_S", 0)
+    cursor.input.tap.side_effect = lambda _code: link.close()
+    with pytest.raises(RuntimeError, match="Typed 1 of 3 characters"):
+        hypr.type_text("abc", threading.Event())

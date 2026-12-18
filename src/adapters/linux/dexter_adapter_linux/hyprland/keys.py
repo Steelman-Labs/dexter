@@ -150,7 +150,8 @@ def text_keymaps(text: str) -> list[tuple[str, TextKeymap]]:
         if character not in codes and len(codes) == len(TEXT_CODES):
             runs.append((text[start:index], text_keymap(codes, keysyms)))
             start, codes = index, {}
-        codes.setdefault(character, TEXT_CODES[len(codes)])
+        if character not in codes:
+            codes[character] = TEXT_CODES[len(codes)]
     if start < len(text):
         runs.append((text[start:], text_keymap(codes, keysyms)))
     return runs

@@ -4,8 +4,9 @@ STOP_JOIN_S = TOOL_TIMEOUT_S + 1
 CURSOR_POLL_S = 0.04
 # Integer cursor coordinates can differ by one pixel after scaling.
 REACH_TOLERANCE_PX = 1
-# Hyprland reports a monitor's scale with two decimals.
+# Hyprland reports a monitor's scale with two decimals, and its scales are steps of 1/120.
 SCALE_ROUNDING = 0.005
+SCALE_STEPS = 120
 
 CLICK_HOLD_S = 0.03
 CLICK_GAP_S = 0.05

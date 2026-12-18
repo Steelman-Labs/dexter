@@ -33,7 +33,8 @@ class Link:
     first, so motion of the user's between polls is not taken for Dexter's, and
     the lock keeps a poll from landing between a move and its record. Moves only
     note what they see: the watch thread reports it, so a takeover never starts
-    on the thread that is sending input.
+    on the thread that is sending input. It reports under the lock, so a takeover
+    lands between two input commands and the next one sees the session's stop.
     """
 
     def __init__(
@@ -65,6 +66,14 @@ class Link:
             seen, self.seen = self.seen, []
         return seen
 
+    def report(self, callback: Callable[[float], None], stopped: Event) -> None:
+        """Hand the user's moves to callback without letting go of the lock in between."""
+        with self.lock:
+            for at in self.check():
+                if stopped.is_set():
+                    return
+                callback(at)
+
     def require_open(self) -> None:
         if self.closed:
             raise RuntimeError("the Hyprland session is closed")
@@ -72,10 +81,10 @@ class Link:
     def move(self, to: ScreenPoint, stopped: Event | None = None) -> None:
         with self.lock:
             self.require_open()
-            # Checked under the lock: a cursor poll can hold it while the action is stopped.
+            self.observe()
+            # Checked under the lock and after the cursor query, both of which can wait while the action stops.
             if stopped is not None and stopped.is_set():
                 return
-            self.observe()
             self.input.move(to, self.bounds)
             actual = self.position()
             self.expected = actual

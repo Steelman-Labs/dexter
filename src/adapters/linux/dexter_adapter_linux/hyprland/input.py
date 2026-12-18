@@ -8,6 +8,7 @@ from pywayland.client import Display
 from pywayland.protocol.wayland import WlSeat
 
 from dexter_adapter_linux.hyprland import config, virtual_keyboard, virtual_pointer
+from dexter_adapter_linux.hyprland.keys import KEYMAP
 from vla_client.screen import ScreenPoint
 from vla_protocol import Rect
 
@@ -26,6 +27,8 @@ class VirtualInput:
     def __init__(self, display: Display | None = None) -> None:
         self.display = Display() if display is None else display
         self.broken: str | None = None
+        # The keymap the compositor has, or None while an upload is unconfirmed.
+        self.keymap: str | None = KEYMAP
         self.display.connect()
         try:
             registry = self.display.get_registry()
@@ -112,8 +115,10 @@ class VirtualInput:
 
     def use_keymap(self, keymap: str) -> None:
         self.require_usable()
+        self.keymap = None
         self.keyboard.upload(keymap)
         self.sync()
+        self.keymap = keymap
 
     def tap(self, code: int) -> None:
         self.require_usable()
@@ -124,6 +129,9 @@ class VirtualInput:
 
     def press_keys(self, keys: Sequence[str]) -> None:
         self.require_usable()
+        if self.keymap != KEYMAP:
+            # Key names mean US keys: a text keymap left by a failed restore would press other characters.
+            self.use_keymap(KEYMAP)
         try:
             self.keyboard.press(keys, millis())
         finally:

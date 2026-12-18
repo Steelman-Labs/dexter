@@ -2041,7 +2041,7 @@ class ThinSession:
         self.require_live("scroll")
         if stopped.is_set():
             return
-        self.desktop.apply(MouseCommand(ScreenPoint(round(x), round(y)), False, False, notches))
+        self.desktop.apply(MouseCommand(ScreenPoint(round(x), round(y)), False, False, notches, stopped))
 
     def frame(self, view: View | None) -> bytes:
         phase = self.state().phase

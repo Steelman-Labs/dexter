@@ -219,10 +219,13 @@ def test_a_pointer_before_ready_is_refused_and_keys_play_before_and_after(sessio
         opened = ready(session_on(ready_api(server.url), desktop))
         opened.send_keys(["cmd", "a"], threading.Event())
         opened.type_text("hello", threading.Event())
-        opened.scroll(10.4, 20.6, -3, threading.Event())
+        scroll_stopped = threading.Event()
+        opened.scroll(10.4, 20.6, -3, scroll_stopped)
         assert (desktop.keys, desktop.typed) == ([["cmd", "a"]], ["hello"])
         command = desktop.mouse.applied[-1]
         assert (command.position.x, command.position.y, command.scroll_ticks) == (10, 21, -3)
+        # The desktop gets the step's stop, to check once it may send.
+        assert command.stopped is scroll_stopped
 
 
 def test_a_drop_is_reconnected_and_the_api_is_asked_again(session_on):

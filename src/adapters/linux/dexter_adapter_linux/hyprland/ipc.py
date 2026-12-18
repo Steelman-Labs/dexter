@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import math
 import os
 import shutil
 import socket
@@ -65,20 +66,23 @@ def query(command: str):
 def logical_size(width: int, height: int, scale: float) -> tuple[int, int]:
     """Return the logical size of a monitor whose scale Hyprland reports rounded to two decimals.
 
-    Hyprland only takes a scale that divides the mode into a whole logical size, and
-    that size has one scale for both sides: 1.33 stands for 4/3, so 2560x1440 is 1920x1080.
+    Hyprland's scales are steps of 1/120, the fractional-scale protocol's unit, chosen to
+    divide the mode into a whole logical size. So 1.33 stands for 160/120: 2560x1440 is
+    1920x1080 and 2560x1600 is 1920x1200. Among the steps the rounding allows, the one that
+    divides both sides most exactly wins, then the one nearest the reported scale.
     """
     if (width / scale).is_integer() and (height / scale).is_integer():
         return int(width / scale), int(height / scale)
-    error = config.SCALE_ROUNDING
-    candidates = range(int(width / (scale + error)), int(width / (scale - error)) + 2)
+    steps = config.SCALE_STEPS
+    low = math.ceil((scale - config.SCALE_ROUNDING) * steps - 1e-9)
+    high = math.floor((scale + config.SCALE_ROUNDING) * steps + 1e-9)
 
-    def mismatch(logical_width: int) -> tuple[float, float]:
-        exact = width / logical_width
-        return abs(height / round(height / exact) - exact), abs(exact - scale)
+    def leftover(step: int) -> tuple[float, float]:
+        sides = (width * steps / step, height * steps / step)
+        return max(abs(side - round(side)) for side in sides), abs(step / steps - scale)
 
-    best = min(candidates, key=mismatch)
-    return best, round(height * best / width)
+    best = min(range(max(low, 1), max(high, low, 1) + 1), key=leftover)
+    return round(width * steps / best), round(height * steps / best)
 
 
 def monitor_rect(monitor: dict) -> Rect:
