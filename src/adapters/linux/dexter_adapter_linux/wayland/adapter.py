@@ -38,10 +38,12 @@ class WaylandAdapter:
         *,
         bus_factory: Callable[[], Bus] = default_bus,
         child_command: list[str] | None = None,
+        clipboard_typing: bool = False,
     ) -> None:
         self.tokens: RestoreTokenStore = MemoryTokenStore() if token_store is None else token_store
         self.bus_factory = bus_factory
         self.child_command = default_child_command() if child_command is None else child_command
+        self.clipboard_typing = clipboard_typing
         self.link: Link | None = None
         self.denial: str | None = None
         self.watch: WaylandWatch | None = None
@@ -61,7 +63,7 @@ class WaylandAdapter:
         return f"{self.denial}. {RECOVERY} Tick \"Allow Remote Interaction\" in the prompt."
 
     def desktop(self) -> Desktop:
-        return WaylandDesktop(self.require_link("input"))
+        return WaylandDesktop(self.require_link("input"), clipboard_typing=self.clipboard_typing)
 
     def capture(self) -> FrameSource:
         return WaylandFrameSource(self.require_link("capture"))
@@ -96,7 +98,8 @@ class WaylandAdapter:
         executable = Path(self.child_command[0])
         if not executable.is_file():
             raise MissingCaptureChild(
-                f"the Wayland capture executable {executable} is missing. Install the dexter-adapter-linux release wheel."
+                f"the Wayland capture executable {executable} is missing. Install the dexter-adapter-linux release wheel "
+                "or run .venv/bin/python src/adapters/linux/hatch_build.py in a development checkout."
             )
 
     @contextmanager

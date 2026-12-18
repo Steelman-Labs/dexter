@@ -61,7 +61,11 @@ Dexter runs under X11 and under Wayland.
 - X11 needs the XTEST and XInput2 extensions, which every common X server has.
 - Wayland needs `xdg-desktop-portal` with the RemoteDesktop and ScreenCast portals and PipeWire. GNOME 46 is tested.
 - On Wayland, the desktop asks once to share a screen. Tick "Allow Remote Interaction" and share. Dexter saves the portal's restore token, so later sessions open without asking.
-- On Wayland, Dexter types only printable ASCII, because the portal gives no access to the keyboard layout. Other characters raise an error before anything is typed.
+- Wayland uses printable ASCII by default. Set `DEXTER_WAYLAND_UNICODE=1` to paste Unicode through the clipboard, or pass `clipboard_typing=True` to `WaylandAdapter`. Use `paste="terminal"` on a type action for Ctrl+Shift+V.
+
+Wayland clipboard typing needs one seat, `ext-data-control-v1` and PyWayland. The Linux x86-64 install includes PyWayland. On other architectures install a compatible PyWayland 0.4.19 build separately.
+
+The clipboard helper snapshots the formats offered by the current owner, up to 32 MiB total and six seconds. It restores them after the transfer unless it observes a new owner. A new copy in the narrow gap between the last check and publication can still race the paste. A clipboard manager can read and retain the text. A read does not prove that the intended field received it. Check the frame before submitting a form.
 
 ## Running the server
 
@@ -169,6 +173,21 @@ Send `screenshot` to your planner, turn its answer into actions, and repeat. A f
 - One adapter instance serves one session at a time. `connect` drives it in order: it takes the screen lock, enters `permissions()`, then asks for `desktop()`, `capture()` and `watch_mouse()`. A custom caller that skips `permissions()` gets a `RuntimeError`.
 
 ## Development
+
+### Run the Linux plugin from a checkout
+
+From the repository root, install the workspace and build the PipeWire helper for Wayland. The build needs a C compiler, pkg-config and the development files for libpipewire-0.3. On Ubuntu the packages are `build-essential pkg-config libpipewire-0.3-dev`. X11 can skip the helper.
+
+```sh
+uv sync --frozen --package dexter-mcp --group dev
+.venv/bin/python src/adapters/linux/hatch_build.py
+```
+
+Set the MCP command to the absolute path of `.venv/bin/dexter-mcp`. Run the client in the graphical session so it inherits the correct session bus, display and runtime directory. Use the existing setup flow or set `DEXTER_SERVER_URL` to an existing server. A local server usually listens at `ws://127.0.0.1:8765/ws`.
+
+The Codex and Claude Code manifests in [plugins/dexter](plugins/dexter) register the same stdio server. The plugin also includes the planning skill, a launcher for pinned dependencies, and a Playground that opens once on a normal installation. The standard launcher uses release packages. To test the plugin from this checkout, set `DEXTER_MCP_BIN` in the host environment to the absolute path above. This explicitly skips the download and first-run page. Enable only one registration named `dexter`.
+
+### Run the test suites
 
 ```
 uv sync

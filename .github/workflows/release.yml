@@ -26,7 +26,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config libpipewire-0.3-dev
       - run: uv run --no-project --with pytest --with build --with hatchling pytest -v tests/adapters/linux/native
       - run: DEXTER_BUILD_CAPTURE_CHILD=1 HATCH_BUILD_HOOKS_ENABLE=1 uv build --wheel --package dexter-adapter-linux --out-dir dist
-      - run: ls dist/*-py3-none-manylinux_*_x86_64.whl
+      - run: ls dist/*-py3-none-manylinux_2_39_x86_64.whl
 
   wheel:
     if: github.ref_type == 'tag'
@@ -45,7 +45,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config libpipewire-0.3-dev
       - run: uv run --no-project --with pytest --with build --with hatchling pytest -v tests/adapters/linux/native
       - run: DEXTER_BUILD_CAPTURE_CHILD=1 HATCH_BUILD_HOOKS_ENABLE=1 uv build --wheel --package dexter-adapter-linux --out-dir dist
-      - run: ls dist/dexter_adapter_linux-${GITHUB_REF_NAME#v}-py3-none-manylinux_*_${{ matrix.machine }}.whl
+      - run: ls dist/dexter_adapter_linux-${GITHUB_REF_NAME#v}-py3-none-manylinux_2_39_${{ matrix.machine }}.whl
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.machine }}

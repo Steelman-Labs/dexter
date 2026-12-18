@@ -31,6 +31,7 @@ NAMED = {
     "page_up": 0xFF55,
     "pause": 0xFF13,
     "print_screen": 0xFF61,
+    "return": 0xFF0D,
     "right": 0xFF53,
     "scroll_lock": 0xFF14,
     "shift": 0xFFE1,
@@ -63,10 +64,11 @@ def keysym_for_character(character: str) -> int:
 
 
 def keysym_for_key(name: str) -> int:
-    if name in NAMED:
-        return NAMED[name]
-    if name in FUNCTION_KEYS:
-        return FUNCTION_KEYS[name]
     if len(name) == 1:
         return keysym_for_character(name)
+    normalized = name.lower()
+    if normalized in NAMED:
+        return NAMED[normalized]
+    if normalized in FUNCTION_KEYS:
+        return FUNCTION_KEYS[normalized]
     raise ValueError(f"unknown key {name!r}; use a key name or one character")

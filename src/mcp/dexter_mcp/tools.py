@@ -1,4 +1,5 @@
 import logging
+import threading
 from collections.abc import Callable
 from typing import Annotated, Literal
 
@@ -32,6 +33,7 @@ from dexter_client.actions import (
     MAX_CLICK_COUNT,
     MAX_POINTER_TIMEOUT_S,
     MAX_WAIT_S,
+    Controls,
 )
 from dexter_mcp.config import (
     DEFAULT_WAIT_S,
@@ -168,14 +170,26 @@ class ScrollSpec(StepSpec):
         return Scroll(pixels.point(self.x, self.y), self.notches, id=self.id)
 
 
+class TerminalPaste(Type):
+    def run(self, controls: Controls, stopped: threading.Event) -> None:
+        paste = getattr(controls.desktop, "paste_terminal", None)
+        if paste is None:
+            raise Refused("Terminal paste is unavailable on this desktop.")
+        paste(self.text, stopped)
+
+
 class TypeSpec(StepSpec):
     tool: Literal["type"] = Field(
-        description="Type text into the app in front. On Linux under Wayland, only ASCII, newline and tab can be typed."
+        description="Type in the focused field. Wayland Unicode requires clipboard support."
     )
     text: str
+    paste: Literal["app", "terminal"] = Field(
+        default="app", description="Use terminal on Linux to paste with Ctrl+Shift+V."
+    )
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
-        return Type(self.text, id=self.id)
+        action = TerminalPaste if self.paste == "terminal" else Type
+        return action(self.text, id=self.id)
 
 
 class KeySpec(StepSpec):
