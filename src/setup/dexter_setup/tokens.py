@@ -4,8 +4,8 @@ TOKEN_ACCOUNT = "wayland-restore-token"
 
 
 class KeyringTokenStore:
-    def __init__(self) -> None:
-        self.credential = Credential(TOKEN_ACCOUNT)
+    def __init__(self, *, screencast: bool = False) -> None:
+        self.credential = Credential("wayland-screencast-token" if screencast else TOKEN_ACCOUNT)
 
     def load(self) -> str | None:
         return self.credential.get()

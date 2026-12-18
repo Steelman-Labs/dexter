@@ -118,6 +118,8 @@ SHOWN = {
 def shown_action(action: Action, main_display: Rect) -> str:
     if isinstance(action, Pointer):
         return shown_pointer(action, main_display)
+    if isinstance(action, Type):
+        return SHOWN[Type](action)
     if type(action) not in SHOWN:
         raise TypeError(f"no text for the action {action!r}")
     return SHOWN[type(action)](action)

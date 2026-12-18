@@ -1,5 +1,9 @@
 import logging
+import threading
+import time
 from collections.abc import Callable
+from dataclasses import replace
+from functools import partial
 from typing import Annotated, Literal
 
 import anyio
@@ -15,6 +19,7 @@ from dexter_client import (
     DexterSession,
     Drag,
     Frame,
+    ImageLimits,
     Key,
     KeyRefused,
     Move,
@@ -32,7 +37,9 @@ from dexter_client.actions import (
     MAX_CLICK_COUNT,
     MAX_POINTER_TIMEOUT_S,
     MAX_WAIT_S,
+    Controls,
 )
+from dexter_client.config import UI_SETTLE_S
 from dexter_mcp.config import (
     DEFAULT_WAIT_S,
     ID_PATTERN,
@@ -53,6 +60,7 @@ from dexter_mcp.render import (
     refusal_line,
     text_block,
 )
+from dexter_mcp.targets import Area, Selector, WindowRequest, manage_window, resolve_view, target_details
 from mcp import types
 from vla_client.session import LIVE_PHASES, EndRule, Refused, View
 from vla_protocol import Rect
@@ -65,23 +73,11 @@ class KeyRefusedError(Exception):
         super().__init__(KEY_REFUSED_TEXT)
 
 
-class Area(BaseModel):
-    x: int = Field(description="Left edge in screen points.")
-    y: int = Field(description="Top edge in screen points.")
-    w: int = Field(description="Width in screen points.")
-    h: int = Field(description="Height in screen points.")
-
-    def rect(self) -> Rect:
-        return Rect(self.x, self.y, self.w, self.h)
-
-
-def as_view(view: int | Area | None) -> View | None:
-    return view.rect() if isinstance(view, Area) else view
-
-
 class Pixels:
-    def __init__(self, frame: Frame | None) -> None:
+    def __init__(self, frame: Frame | None, session: DexterSession | None = None, selected: int | None = None) -> None:
         self.frame = frame
+        self.session = session
+        self.selected = selected
 
     def point(self, x: int, y: int):
         if self.frame is None:
@@ -104,8 +100,8 @@ class PointerSpec(StepSpec):
         description="The VLA model plays one instruction until the first button release or timeout_s."
     )
     instruction: str
-    view: int | Area | None = Field(
-        default=None, description="What the model sees: a window number or a screen area. The main display when omitted."
+    view: Selector | Area | None = Field(
+        default=None, description="A window, KDE selector or rectangle. Use relative_to=frame for pixels of the last image."
     )
     timeout_s: float = Field(default=DEFAULT_POINTER_TIMEOUT_S, gt=0, le=MAX_POINTER_TIMEOUT_S)
     end: Literal["release", "status"] = "release"
@@ -116,7 +112,7 @@ class PointerSpec(StepSpec):
     )
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
-        view = as_view(self.view)
+        view = pixels.selected if self.view is None else resolve_view(self.view, pixels.session, pixels.frame)
         return Pointer(
             self.instruction,
             main_display if view is None else view,
@@ -168,14 +164,26 @@ class ScrollSpec(StepSpec):
         return Scroll(pixels.point(self.x, self.y), self.notches, id=self.id)
 
 
+class TerminalPaste(Type):
+    def run(self, controls: Controls, stopped: threading.Event) -> None:
+        paste = getattr(controls.desktop, "paste_terminal", None)
+        if paste is None:
+            raise Refused("Terminal paste is unavailable on this desktop.")
+        paste(self.text, stopped)
+
+
 class TypeSpec(StepSpec):
     tool: Literal["type"] = Field(
-        description="Type text into the app in front. On Linux under Wayland, only ASCII, newline and tab can be typed."
+        description="Type in the focused field. Wayland Unicode requires clipboard support."
     )
     text: str
+    paste: Literal["app", "terminal"] = Field(
+        default="app", description="Use terminal on Linux to paste with Ctrl+Shift+V."
+    )
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
-        return Type(self.text, id=self.id)
+        action = TerminalPaste if self.paste == "terminal" else Type
+        return action(self.text, id=self.id)
 
 
 class KeySpec(StepSpec):
@@ -219,7 +227,16 @@ class ActArgs(BaseModel):
         le=MAX_WAIT_S,
         description=f"Return after this many seconds, at most {MAX_WAIT_S:g}.",
     )
-    watch: int | Area | None = Field(default=None, description=WATCH_DESCRIPTION)
+    watch: Selector | Area | None = Field(default=None, description=WATCH_DESCRIPTION)
+    max_width: int | None = Field(
+        default=None, gt=0, description="Upper bound in pixels for this reply. Frame coordinates use the resulting size."
+    )
+    inspect: bool = Field(default=False, description="Include displays, window IDs and KDE focus information.")
+    window: Selector | WindowRequest | None = Field(
+        default=None,
+        description="KDE: select and focus a window by number, UUID, title or class:substring. "
+        "Send window alone while idle, without actions, watch, stop or remove.",
+    )
 
 
 class NoArgs(BaseModel):
@@ -262,8 +279,11 @@ class Run:
         self.session = session
         self.display = session.displays()[0]
         self.batch = None
+        self.edit_lock = threading.Lock()
         self.steps: dict[str, Step] = {}
         self.frame: Frame | None = None
+        self.selected: int | None = None
+        self.frame_window: int | None = None
 
     def main_display(self) -> Rect:
         return self.display
@@ -330,24 +350,63 @@ class SessionTools:
         log.info(
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
+        if args.window is not None and (args.actions or args.stop or args.remove or args.watch is not None):
+            raise Refused("Manage the window in a separate act call without watch or input.")
         if not self.held() and args.actions:
             raise Refused(OPENING_TAKES_NO_ACTIONS)
         session, opened = await anyio.to_thread.run_sync(self.holder.ensure)
-        if opened or self.run is None or self.run.session is not session:
-            self.run = await anyio.to_thread.run_sync(Run, session)
-        run = self.run
-        main_display = run.main_display()
-        pixels = Pixels(run.frame)
-        actions = [spec.action(pixels, main_display) for spec in args.actions]
-        news = await anyio.to_thread.run_sync(lambda: self.apply(run, actions, args.remove, stop=args.stop))
-        report = await anyio.to_thread.run_sync(session.report, args.wait_s)
-        frame, frame_error = await anyio.to_thread.run_sync(self.frame_for, run, report.state, as_view(args.watch))
+        try:
+            if opened or self.run is None or self.run.session is not session:
+                self.run = await anyio.to_thread.run_sync(Run, session)
+            return await anyio.to_thread.run_sync(partial(self.execute, self.run, args, opened=opened))
+        except BaseException:
+            if opened:
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(self.holder.close)
+            raise
+
+    def submit(self, run: Run, args: ActArgs) -> tuple[View | None, list[str]]:
+        session = run.session
+        if args.window is not None:
+            if run.live_batch():
+                raise Refused("Finish or stop the batch before changing windows.")
+            request = WindowRequest.for_target(args.window)
+            run.selected = manage_window(session, request, run.selected)
+            run.frame = None
+            run.frame_window = None
+            time.sleep(UI_SETTLE_S)
+        watch = run.selected if args.watch is None else resolve_view(args.watch, session, run.frame)
+        pixels = Pixels(run.frame, session, run.selected)
+        actions = [spec.action(pixels, run.main_display()) for spec in args.actions]
+        if any(isinstance(action, (Click, Drag, Move, Scroll)) for action in actions):
+            if run.frame_window is not None and (run.frame is None or session.view_rect(run.frame_window) != run.frame.rect):
+                raise Refused("The window moved or resized. Call act without actions to refresh the frame.")
+        return watch, self.apply(run, actions, args.remove, stop=args.stop)
+
+    def execute(self, run: Run, args: ActArgs, *, opened: bool) -> list[types.ContentBlock]:
+        session = run.session
+        # Window changes and input must use the same frame and selection.
+        # Keep the long poll outside this lock so stop and steering stay responsive.
+        with run.edit_lock:
+            watch, news = self.submit(run, args)
+        report = session.report(args.wait_s)
+        limits = replace(IMAGE_LIMITS, max_width=args.max_width)
+        frame, error = self.frame_for(run, report.state, watch, limits)
         extra = None
-        if opened:
-            displays = await anyio.to_thread.run_sync(session.displays)
-            windows = await anyio.to_thread.run_sync(session.windows)
-            extra = describe_targets(displays, windows)
-        return build_content(report, run.steps, main_display, frame, frame_error, news=tuple(news), extra=extra)
+        if report.state.phase in LIVE_PHASES and (opened or args.inspect or args.window is not None):
+            details = target_details(session)
+            extra = describe_targets(session.displays(), () if details else session.windows())
+            if details:
+                extra += "\n" + details
+        return build_content(
+            report,
+            run.steps,
+            run.main_display(),
+            frame,
+            error,
+            news=tuple(news),
+            extra=extra,
+        )
 
     def apply(self, run: Run, actions: list[Action], remove: list[str], *, stop: bool) -> list[str]:
         change = Change(tuple(actions), tuple(remove))
@@ -376,22 +435,26 @@ class SessionTools:
                 continue
             run.steps[action.id] = Step(action.id, action)
 
-    def frame_for(self, run: Run, state, watch: View | None) -> tuple[Frame | None, str | None]:
+    def frame_for(self, run: Run, state, watch: View | None, limits: ImageLimits) -> tuple[Frame | None, str | None]:
         if state.phase not in LIVE_PHASES:
             return None, None
-        frame, error = self.fetch_frame(run, watch)
+        frame, error = self.fetch_frame(run, watch, limits)
         if frame is not None:
             run.frame = frame
+            run.frame_window = watch if isinstance(watch, int) and error is None else None
+        else:
+            run.frame = None
+            run.frame_window = None
         return frame, error
 
-    def fetch_frame(self, run: Run, view: View | None) -> tuple[Frame | None, str | None]:
+    def fetch_frame(self, run: Run, view: View | None, limits: ImageLimits) -> tuple[Frame | None, str | None]:
         try:
             target = run.main_display() if view is None else view
-            return run.session.frame(target, limits=IMAGE_LIMITS), None
+            return run.session.frame(target, limits=limits), None
         except Refused as error:
-            if view is None:
+            if view is None or run.selected is not None:
                 return None, f"Refused: {error}"
-            frame, failure = self.fetch_frame(run, None)
+            frame, failure = self.fetch_frame(run, None, limits)
             note = f"no frame of {view}, so this is the main display: {error}"
             return frame, note if failure is None else f"{note}; {failure}"
         except Exception as error:
