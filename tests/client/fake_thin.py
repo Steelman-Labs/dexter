@@ -3,8 +3,8 @@ import threading
 
 from PIL import Image
 
-from vla_client.screen import CaptureRestart, MouseCommand, ScreenPoint
-from vla_client.session import EndRule, Phase, PointerEnd, PointerHow, Refused, SessionState
+from vla_client.screen import CaptureRestart, MouseButton, MouseCommand, ScreenPoint
+from vla_client.session import EndRule, Phase, PointerEnd, PointerHow, Press, Refused, SessionState, WheelTurn
 from vla_protocol import Rect
 
 
@@ -28,7 +28,11 @@ class FakeThin:
         self.play_started = threading.Event()
         self.block_play = False
         self.end_rules: list[EndRule] = []
+        self.traces: list = []
         self.ends_with = PointerHow.RELEASED
+        self.end_presses = (Press(ScreenPoint(40, 50), MouseButton.LEFT),)
+        self.end_scrolls: tuple[WheelTurn, ...] = ()
+        self.tries_rules: list[tuple[float | None, int, int]] = []
         self.pointer_error: Exception | None = None
         self.stop_error: Exception | None = None
         self.frame_views: list[Rect] = []
@@ -69,8 +73,21 @@ class FakeThin:
         with self.lock:
             return self.current
 
-    def play_pointer(self, instruction, view, timeout_s, stopped, end_rule=EndRule.RELEASE) -> PointerEnd:
+    def play_pointer(
+        self,
+        instruction,
+        view,
+        timeout_s,
+        stopped,
+        end_rule=EndRule.RELEASE,
+        idle_s=None,
+        timeout_retries=0,
+        idle_replays=0,
+        trace=None,
+    ) -> PointerEnd:
+        self.traces.append(trace)
         self.end_rules.append(end_rule)
+        self.tries_rules.append((idle_s, timeout_retries, idle_replays))
         if self.state().phase is not Phase.READY:
             raise Refused("not ready")
         self.calls.append(f"pointer:{instruction}:{view}:{timeout_s:g}")
@@ -87,8 +104,8 @@ class FakeThin:
                 raise RuntimeError("the test never stopped the pointer")
             if self.stop_error is not None:
                 raise self.stop_error
-            return PointerEnd(PointerHow.STOPPED, 0.1)
-        return PointerEnd(self.ends_with, 0.5)
+            return PointerEnd(PointerHow.STOPPED, 0.1, (), (), 1)
+        return PointerEnd(self.ends_with, 0.5, self.end_presses, self.end_scrolls, 1)
 
     def send_keys(self, keys, stopped) -> None:
         self.calls.append(f"keys:{'+'.join(keys)}")

@@ -13,6 +13,7 @@ from dexter_mlx.config import (
     POSITION_AXES,
 )
 from dexter_mlx.gated_delta import gated_delta_rule
+from dexter_mlx.layers import compiled_calls
 
 
 @dataclass(frozen=True)
@@ -207,6 +208,6 @@ class TextDecoder(nn.Module):
     def __call__(self, embeds: mx.array, positions: np.ndarray) -> mx.array:
         cos, sin = text_rotary_tables(self.shape, positions)
         hidden = embeds
-        for layer in self.layers:
+        for layer in compiled_calls(self, self.layers):
             hidden = layer(hidden, cos, sin)
         return centred_rms_norm(hidden, self.norm.weight, self.shape.eps)

@@ -1,17 +1,27 @@
+import io
 import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import ClassVar
+
+from PIL import Image, ImageChops
 
 from dexter_client.config import (
     DEFAULT_POINTER_TIMEOUT_S,
     MAX_CLICK_COUNT,
     MAX_POINTER_TIMEOUT_S,
     MAX_WAIT_S,
+    SCREEN_CHANGE_SHARE,
+    SCREEN_NOISE,
+    WAIT_POLL_S,
 )
+from dexter_client.errors import PointerFailed
 from dexter_client.mouse import ButtonName
 from vla_client.screen import Desktop, ScreenPoint
-from vla_client.session import EndRule, PointerEnd, Session, View
+from vla_client.session import EndRule, PointerEnd, PointerHow, Session, View, require_pointer_tries
+from vla_client.trace import PointerTrace
 from vla_protocol import Rect
 
 __all__ = [
@@ -31,6 +41,7 @@ __all__ = [
     "Step",
     "Type",
     "Wait",
+    "screen_changed",
 ]
 
 BUTTONS = ("left", "right")
@@ -40,6 +51,7 @@ BUTTONS = ("left", "right")
 class Controls:
     session: Session
     desktop: Desktop
+    trace_dir: Path | None = None
 
 
 def require_point(name: str, value: object) -> None:
@@ -75,6 +87,10 @@ class Pointer(Action):
     view: View
     timeout_s: float = DEFAULT_POINTER_TIMEOUT_S
     end: EndRule = EndRule.RELEASE
+    idle_s: float | None = field(default=None, kw_only=True)
+    timeout_retries: int = field(default=0, kw_only=True)
+    idle_replays: int = field(default=0, kw_only=True)
+    needs_input: bool = field(default=True, kw_only=True)
     tool: ClassVar[str] = "pointer"
 
     def __post_init__(self) -> None:
@@ -87,9 +103,38 @@ class Pointer(Action):
             raise ValueError(f"timeout_s must be above 0 and at most {MAX_POINTER_TIMEOUT_S:g}")
         if not isinstance(self.end, EndRule):
             raise TypeError(f"end must be an EndRule, got {self.end!r}")
+        require_pointer_tries(self.timeout_s, self.idle_s, self.timeout_retries, self.idle_replays)
+        if not isinstance(self.needs_input, bool):
+            raise TypeError(f"needs_input must be a bool, got {self.needs_input!r}")
+        if not self.needs_input and (self.idle_s is not None or self.timeout_retries or self.idle_replays):
+            raise ValueError("a pointer with needs_input false takes no idle_s, timeout_retries or idle_replays")
 
     def run(self, controls: Controls, stopped: threading.Event) -> PointerEnd:
-        return controls.session.play_pointer(self.instruction, self.view, self.timeout_s, stopped, self.end)
+        end = controls.session.play_pointer(
+            self.instruction,
+            self.view,
+            self.timeout_s,
+            stopped,
+            self.end,
+            self.idle_s,
+            self.timeout_retries,
+            self.idle_replays,
+            None if controls.trace_dir is None else PointerTrace(controls.trace_dir),
+        )
+        if self.missed(end):
+            raise PointerFailed(end)
+        return end
+
+    def missed(self, end: PointerEnd) -> bool:
+        if end.how is PointerHow.IMPOSSIBLE:
+            return True
+        if not self.needs_input:
+            return False
+        if end.how is PointerHow.COMPLETE:
+            return not end.acted
+        if end.how is PointerHow.TIMED_OUT:
+            return self.end is EndRule.STATUS or bool(end.presses) or not end.scrolls
+        return False
 
 
 @dataclass(frozen=True)
@@ -190,15 +235,46 @@ class Move(Action):
 @dataclass(frozen=True)
 class Wait(Action):
     seconds: float
+    still_s: float | None = field(default=None, kw_only=True)
     tool: ClassVar[str] = "wait"
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if not 0 <= self.seconds <= MAX_WAIT_S:
             raise ValueError(f"seconds must be between 0 and {MAX_WAIT_S:g}")
+        if self.still_s is None:
+            return
+        if isinstance(self.still_s, bool) or not isinstance(self.still_s, int | float):
+            raise TypeError(f"still_s must be a number or None, got {self.still_s!r}")
+        if not 0 < self.still_s <= self.seconds:
+            raise ValueError("still_s must be above 0 and at most seconds")
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
-        stopped.wait(self.seconds)
+        if self.still_s is None:
+            stopped.wait(self.seconds)
+            return
+        deadline = time.monotonic() + self.seconds
+        last = controls.session.frame(None)
+        changed_at = None
+        while not stopped.wait(min(WAIT_POLL_S, max(0.0, deadline - time.monotonic()))):
+            now = time.monotonic()
+            if now >= deadline:
+                return
+            frame = controls.session.frame(None)
+            if screen_changed(last, frame):
+                last, changed_at = frame, now
+            elif changed_at is not None and now - changed_at >= self.still_s:
+                return
+
+
+def screen_changed(before: bytes, after: bytes) -> bool:
+    if before == after:
+        return False
+    first = Image.open(io.BytesIO(before)).convert("L")
+    second = Image.open(io.BytesIO(after)).convert("L")
+    difference = ImageChops.difference(first, second)
+    changed = sum(difference.histogram()[SCREEN_NOISE + 1 :])
+    return changed > SCREEN_CHANGE_SHARE * difference.width * difference.height
 
 
 @dataclass(frozen=True)

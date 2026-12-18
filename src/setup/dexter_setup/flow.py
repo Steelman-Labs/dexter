@@ -4,6 +4,11 @@ from enum import Enum
 from dexter_client.address import SELF_HOSTED_SCHEMES, ServerAddress
 from dexter_setup.settings import DEFAULT_OWN_URL, HOSTED_URL, SavedSetup, Settings
 
+MODEL_WITHOUT_URL = (
+    "DEXTER_MODEL is set, and DEXTER_SERVER_URL is not. The model applies to the hosted API. "
+    "Set DEXTER_SERVER_URL to it, or unset DEXTER_MODEL."
+)
+
 
 class Source(Enum):
     ENVIRONMENT = "environment"
@@ -36,9 +41,11 @@ class Selection:
 
 
 def load_configuration(settings: Settings, saved: SavedSetup) -> Configuration:
+    if settings.server_url is None and settings.model is not None:
+        return Configuration(Source.ENVIRONMENT, None, False, MODEL_WITHOUT_URL)
     if settings.server_url is not None:
         try:
-            address = ServerAddress(settings.server_url, settings.api_key)
+            address = ServerAddress(settings.server_url, settings.api_key, settings.model)
         except ValueError as error:
             return Configuration(Source.ENVIRONMENT, None, False, str(error))
         return Configuration(Source.ENVIRONMENT, address, False, None)

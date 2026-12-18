@@ -201,6 +201,20 @@ def test_characters_on_keypad_keys_are_typed_as_text_and_the_rest_by_key(monkeyp
     assert all(Quartz.CGEventGetFlags(event) == 0 for event in posted.events)
 
 
+def test_require_keys_accepts_what_press_keys_accepts_and_sends_nothing(desktop, posted):
+    desktop.require_keys(["cmd", "a", "é"])
+    assert posted.events == []
+
+
+@pytest.mark.parametrize("keys", [["cmd", "notakey"], []])
+def test_require_keys_refuses_what_press_keys_refuses(desktop, posted, keys):
+    with pytest.raises(ValueError, match="unknown key|no keys given"):
+        desktop.require_keys(keys)
+    with pytest.raises(ValueError, match="unknown key|no keys given"):
+        desktop.press_keys(keys, threading.Event())
+    assert posted.events == []
+
+
 def test_press_keys_presses_in_order_and_releases_in_reverse(monkeypatch):
     log: list = []
 
