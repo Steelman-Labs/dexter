@@ -275,6 +275,9 @@ class MacDesktop:
             Quartz.CGEventKeyboardSetUnicodeString(event, len(character), character)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
+    def require_keys(self, keys: Sequence[str]) -> None:
+        resolve_keys(keys)
+
     def press_keys(self, keys: Sequence[str], stopped: threading.Event) -> None:
         if stopped.is_set():
             return

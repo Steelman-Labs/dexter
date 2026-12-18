@@ -280,7 +280,7 @@ class Connection:
         if not isinstance(client, thin.ConfigMessage):
             raise Refused("the first message must be config")
         log.info(
-            "client package %s on %s", client.package_version, client.platform.value
+            "client package %s on %s", client.package_version, client.platform
         )
         self.state = ConnectionState(self.runner.checkpoint, NO_TASK_YET)
         await self.send(self.config)

@@ -1,6 +1,9 @@
+import io
+import time
 from threading import Event
 
 import pytest
+from PIL import Image
 
 from dexter_client.actions import (
     DEFAULT_POINTER_TIMEOUT_S,
@@ -17,6 +20,7 @@ from dexter_client.actions import (
     Scroll,
     Type,
     Wait,
+    screen_changed,
 )
 from tests.client.fake_desktop import FakeDesktop
 from tests.client.fake_thin import FakeThin
@@ -141,3 +145,90 @@ def test_a_wait_ends_early_when_stopped(controls):
     stopped = Event()
     stopped.set()
     assert Wait(10).run(controls, stopped) is None
+
+
+def jpeg(color, patch=None):
+    image = Image.new("RGB", (200, 200), color)
+    if patch is not None:
+        image.paste(patch[1], (0, 0, patch[0], patch[0]))
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=100)
+    return buffer.getvalue()
+
+
+class ScriptedFrames:
+    def __init__(self, frames):
+        self.frames = list(frames)
+        self.calls = 0
+
+    def frame(self, view):
+        self.calls += 1
+        return self.frames.pop(0) if len(self.frames) > 1 else self.frames[0]
+
+
+def scripted(frames):
+    return Controls(ScriptedFrames(frames), FakeDesktop())
+
+
+@pytest.mark.parametrize("still_s", [0, -1, 5.1])
+def test_still_s_must_be_above_zero_and_at_most_seconds(still_s):
+    with pytest.raises(ValueError, match="still_s"):
+        Wait(5, still_s=still_s)
+
+
+@pytest.mark.parametrize("still_s", [True, "1"])
+def test_still_s_must_be_a_number(still_s):
+    with pytest.raises(TypeError, match="still_s"):
+        Wait(5, still_s=still_s)
+
+
+def test_still_s_may_equal_seconds():
+    assert Wait(5, still_s=5).still_s == 5
+
+
+def test_a_wait_without_still_s_never_reads_a_frame():
+    controls = scripted([jpeg("white")])
+    started = time.monotonic()
+    Wait(0.2).run(controls, Event())
+    assert controls.session.calls == 0
+    assert time.monotonic() - started >= 0.2
+
+
+def test_a_wait_ends_early_once_the_screen_changed_and_stayed_still():
+    controls = scripted([jpeg("white"), jpeg("white"), jpeg("black")])
+    started = time.monotonic()
+    Wait(10, still_s=0.3).run(controls, Event())
+    assert 0.3 <= time.monotonic() - started < 5
+
+
+def test_a_wait_on_a_screen_that_never_changes_runs_to_seconds():
+    controls = scripted([jpeg("white")])
+    started = time.monotonic()
+    Wait(0.5, still_s=0.1).run(controls, Event())
+    assert 0.5 <= time.monotonic() - started < 3
+
+
+def test_a_screen_that_keeps_changing_runs_to_seconds():
+    controls = scripted([jpeg("white"), jpeg("black")] * 100)
+    started = time.monotonic()
+    Wait(0.5, still_s=0.3).run(controls, Event())
+    assert 0.5 <= time.monotonic() - started < 3
+
+
+def test_a_wait_with_still_s_ends_at_once_when_stopped():
+    controls = scripted([jpeg("white")])
+    stopped = Event()
+    stopped.set()
+    started = time.monotonic()
+    Wait(10, still_s=5).run(controls, stopped)
+    assert time.monotonic() - started < 5
+
+
+def test_noise_below_the_thresholds_is_not_a_change():
+    assert not screen_changed(jpeg((100, 100, 100)), jpeg((120, 120, 120)))
+    assert not screen_changed(jpeg("white"), jpeg("white", (10, "black")))
+
+
+def test_a_visible_change_is_a_change():
+    assert screen_changed(jpeg("white"), jpeg("black"))
+    assert screen_changed(jpeg("white"), jpeg("white", (30, "black")))

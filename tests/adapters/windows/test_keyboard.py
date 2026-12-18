@@ -123,6 +123,24 @@ def test_a_shortcut_stopped_midway_releases_what_it_pressed():
     assert keys.events == [("press", Key.ctrl), ("release", Key.ctrl)]
 
 
+def test_require_keys_accepts_what_press_keys_accepts_and_sends_nothing():
+    keys, sent = PressedKeys(), SentKeys()
+    Keyboard(keys, sent).require_keys(["ctrl", "shift", "t", "é"])
+    assert keys.events == []
+    assert sent.batches == []
+
+
+@pytest.mark.parametrize("names", [["ctrl", "notakey"], []])
+def test_require_keys_refuses_what_press_keys_refuses(names):
+    keys, sent = PressedKeys(), SentKeys()
+    with pytest.raises(ValueError, match="unknown key|no keys given"):
+        Keyboard(keys, sent).require_keys(names)
+    with pytest.raises(ValueError, match="unknown key|no keys given"):
+        Keyboard(keys, sent).press_keys(names, Event())
+    assert keys.events == []
+    assert sent.batches == []
+
+
 def test_an_empty_shortcut_is_an_error():
     with pytest.raises(ValueError, match="no keys given"):
         Keyboard(PressedKeys(), SentKeys()).press_keys([], Event())

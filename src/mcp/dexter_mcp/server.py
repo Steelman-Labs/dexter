@@ -19,8 +19,9 @@ from dexter_client import (
     ServerAddress,
     SessionHolder,
     check_hosted_key,
+    hosted_models,
 )
-from dexter_client.discovery import CheckHostedKey, Probe
+from dexter_client.discovery import CheckHostedKey, ListModels, Probe
 from dexter_mcp.adapters import System
 from dexter_mcp.config import (
     DISPLAY_CHANGED,
@@ -84,6 +85,7 @@ class App:
         probe: Probe = probe_server,
         check_key: CheckHostedKey = check_hosted_key,
         join: JoinWaitlist = join_waitlist,
+        list_models: ListModels = hosted_models,
         *,
         takeover_s: float = 1.0,
         local_start_s: float = 0.0,
@@ -98,6 +100,7 @@ class App:
         self.probe = probe
         self.check_key = check_key
         self.join = join
+        self.list_models = list_models
         self.takeover_s = takeover_s
         self.local_start_s = local_start_s
         self.hosted = False
@@ -230,6 +233,7 @@ class App:
             self.probe,
             self.check_key,
             self.join,
+            self.list_models,
             offer_this_computer=self.system.local is not None,
             offer_display_change=self.system.change_display is not None,
             local_note=await self.local_note(),

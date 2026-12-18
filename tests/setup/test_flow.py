@@ -145,3 +145,26 @@ def test_environment_settings_cannot_be_replaced_by_setup(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="DEXTER_SERVER_URL"):
         commit(saved, current, this_computer_address())
     assert saved.load() is None
+
+
+def test_the_environment_model_reaches_a_hosted_address(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEXTER_SERVER_URL", "https://api.example")
+    monkeypatch.setenv("DEXTER_API_KEY", "k")
+    monkeypatch.setenv("DEXTER_MODEL", "dexter-2")
+    configuration = load_configuration(Settings(), SavedSetup(tmp_path))
+    assert Configuration(Source.ENVIRONMENT, ServerAddress("https://api.example", "k", "dexter-2"), False, None) == configuration
+
+
+def test_an_environment_model_with_an_own_server_is_an_error_at_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEXTER_SERVER_URL", "ws://env:2/ws")
+    monkeypatch.setenv("DEXTER_MODEL", "dexter-2")
+    configuration = load_configuration(Settings(), SavedSetup(tmp_path))
+    assert (Source.ENVIRONMENT, None) == (configuration.source, configuration.address)
+    assert "Only the hosted API takes a model" in configuration.error
+
+
+def test_an_environment_model_without_a_server_url_is_an_error_at_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEXTER_MODEL", "dexter-2")
+    configuration = load_configuration(Settings(), SavedSetup(tmp_path))
+    assert (Source.ENVIRONMENT, None) == (configuration.source, configuration.address)
+    assert "DEXTER_MODEL is set, and DEXTER_SERVER_URL is not" in configuration.error

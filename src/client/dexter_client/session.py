@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 
@@ -62,6 +63,7 @@ from vla_client.session import (
     ThinSession,
     View,
     read_detail,
+    visible_part,
 )
 from vla_client.session import KeyRefused as ServerKeyRefused
 from vla_protocol import Rect
@@ -136,11 +138,12 @@ class Resources:
 
 class DexterSession:
 
-    def __init__(self, adapter: Adapter, takeover_s: float) -> None:
+    def __init__(self, adapter: Adapter, takeover_s: float, trace_dir: Path | None = None) -> None:
         if takeover_s <= 0:
             raise ValueError("takeover_s must be above 0")
         self.adapter = adapter
         self.takeover_s = takeover_s
+        self.trace_dir = trace_dir
         self.resources = Resources()
         self.guard = threading.Lock()
         self.mouse_lock = threading.Lock()
@@ -184,9 +187,10 @@ class DexterSession:
         hosted = address is not None and address.hosted
         api = KeyWatchingApi(address.url, address.key, self.note_refusal) if hosted else None
         self.thin = make_thin_session(self.adapter, address, self.desktop, self.adapter.capture(), api, link_loss)
+        self.require_not_ending()
         self.thin.open()
         self.require_not_ending()
-        self.player = Player(Controls(self.thin, self.desktop), self.error_for, self.end_by)
+        self.player = Player(Controls(self.thin, self.desktop), self.error_for, self.end_by, trace_dir=self.trace_dir)
 
     def require_not_ending(self) -> None:
         with self.guard:
@@ -340,7 +344,7 @@ class DexterSession:
         windows = self.windows()
         for window in windows:
             if window.id == view:
-                return window.rect
+                return visible_part(window.rect, self.displays()[0])
         listed = "; ".join(f"{window.id}: {window.label}" for window in windows)
         raise Refused(f"window {view} is not visible; visible windows: {listed}")
 
@@ -363,6 +367,18 @@ class DexterSession:
             return
         self.require_started().player.cancel(STOP_WITHIN_S)
 
+    def require_keys(self, keys: Sequence[str]) -> None:
+        self.require_live()
+        if self.desktop is None:
+            raise RuntimeError("the session has no desktop yet")
+        self.desktop.require_keys(keys)
+
+    def pause(self, reason: str) -> None:
+        self.require_started().player.pause(reason)
+
+    def resume(self, reason: str) -> None:
+        self.require_started().player.resume(reason)
+
     def keepalive(self) -> None:
         if self.live() and self.thin is not None:
             self.thin.keepalive()
@@ -382,8 +398,23 @@ class DexterSession:
         *,
         timeout_s: float = DEFAULT_POINTER_TIMEOUT_S,
         end: EndRule = EndRule.RELEASE,
+        idle_s: float | None = None,
+        timeout_retries: int = 0,
+        idle_replays: int = 0,
+        needs_input: bool = True,
     ) -> PointerEnd:
-        return self.run_single(Pointer(instruction, view, timeout_s, end))
+        return self.run_single(
+            Pointer(
+                instruction,
+                view,
+                timeout_s,
+                end,
+                idle_s=idle_s,
+                timeout_retries=timeout_retries,
+                idle_replays=idle_replays,
+                needs_input=needs_input,
+            )
+        )
 
     def move(self, to: ScreenPoint) -> None:
         self.run_single(Move(to))
@@ -422,14 +453,16 @@ def open_session(
     prompt: Callable[[Permission], bool] | None = None,
     takeover_s: float = DEFAULT_TAKEOVER_S,
     link_loss: LinkLoss = LinkLoss.END_SESSION,
+    trace_dir: Path | None = None,
 ) -> DexterSession:
     if address is None and link_loss is LinkLoss.END_SESSION:
         raise ValueError("a session with no server ends at once, so it needs LinkLoss.KEEP_LOCAL")
-    session = DexterSession(adapter, takeover_s)
+    session = DexterSession(adapter, takeover_s, trace_dir)
     try:
-        session.start(address, prompt, link_loss)
+        with session.teardown_lock:
+            session.start(address, prompt, link_loss)
     except BaseException:
-        session.resources.release()
+        session.tear_down()
         raise
     return session
 
@@ -468,10 +501,11 @@ def connect(
     prompt: Callable[[Permission], bool] | None = None,
     takeover_s: float = DEFAULT_TAKEOVER_S,
     ready_within_s: float = DEFAULT_READY_WITHIN_S,
+    trace_dir: Path | None = None,
 ) -> DexterSession:
     if ready_within_s <= 0:
         raise ValueError("ready_within_s must be above 0")
-    session = open_session(adapter, address, prompt=prompt, takeover_s=takeover_s)
+    session = open_session(adapter, address, prompt=prompt, takeover_s=takeover_s, trace_dir=trace_dir)
     try:
         wait_ready(session, ready_within_s)
     except BaseException as error:

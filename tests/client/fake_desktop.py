@@ -8,6 +8,9 @@ from vla_protocol import Rect
 DISPLAY = Rect(0, 0, 1000, 800)
 
 
+UNKNOWN_KEY = "notakey"
+
+
 class FakeDesktop:
     def __init__(
         self,
@@ -94,6 +97,10 @@ class FakeDesktop:
             if self.fail_after_chars is not None and index == self.fail_after_chars:
                 raise ValueError(f"cannot type {character!r} at position {index}")
             self.events.append(("type", character))
+
+    def require_keys(self, keys: Sequence[str]) -> None:
+        if not keys or not all(keys) or UNKNOWN_KEY in keys:
+            raise ValueError(f"unknown key in {list(keys)!r}")
 
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
         pressed: list[str] = []
