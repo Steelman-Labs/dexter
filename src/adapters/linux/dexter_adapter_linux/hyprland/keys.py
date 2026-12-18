@@ -1,13 +1,21 @@
-"""The US keymap that Dexter's virtual keyboard uploads, and the keycodes of key names.
+"""The keymaps that Dexter's virtual keyboard uploads, and the keycodes of key names.
 
 Hyprland shares a virtual keyboard's key state with the physical keyboards and
-matches its binds against their keymap, by keycode. wtype numbers keycodes by
-the order the keysyms appear, so Super+2 sent through it reaches the binds as
-Super+Escape. Presses here use the evdev keycodes of a standard US keyboard, so
-the compositor and the focused app read the same key a person would press.
+matches its binds against their keymap, by keycode. A keyboard that numbers its
+keycodes from 1, as wtype does, reaches the binds as Escape, Backspace and Enter:
+Super+2 sent through wtype is Super+Escape. Presses here use the evdev keycodes
+of a standard US keyboard, so the compositor and the focused app read the same
+key a person would press.
 
-This module needs no Wayland library, so key names are checked anywhere.
+Text goes through a keymap of its own that puts each character on a letter,
+digit or punctuation key. The app reads the character, and the binds read a key
+a person types freely.
+
+This module needs no Wayland library, so key names and text are checked anywhere.
 """
+
+import unicodedata
+from dataclasses import dataclass
 
 # Includes resolve against the system xkb data, like a keyboard set to layout us.
 KEYMAP = (
@@ -105,3 +113,60 @@ def resolve_keys(keys) -> tuple[int, list[int]]:
             known = "a modifier, a named key or a character of a US keyboard"
             raise ValueError(f"unknown key {name!r}: use {known}, and the type action for other text")
     return mask, codes or modifier_codes
+
+
+# The keys of the four character rows: typing on them never reaches a bind on Escape, Enter or a modifier.
+TEXT_CODES = tuple(start + i for start, row in ROWS.items() for i in range(len(row)))
+TEXT_KEYSYMS = {"\n": "Return", "\t": "Tab"}
+# xkb keycodes are evdev codes plus 8.
+XKB_OFFSET = 8
+
+
+@dataclass(frozen=True)
+class TextKeymap:
+    """A keymap for a run of text, and the evdev code that types each of its characters."""
+
+    keymap: str
+    codes: dict[str, int]
+
+
+def text_keysym(character: str, index: int) -> str:
+    if character in TEXT_KEYSYMS:
+        return TEXT_KEYSYMS[character]
+    if unicodedata.category(character) in ("Cc", "Cs"):
+        raise ValueError(f"cannot type U+{ord(character):04X} at index {index}: it is not a printable character")
+    return f"U{ord(character):04X}"
+
+
+def text_keymaps(text: str) -> list[tuple[str, TextKeymap]]:
+    """Split text into runs of at most len(TEXT_CODES) distinct characters, each with its keymap.
+
+    Every character is checked before any keymap is built, so text that cannot be typed is refused whole.
+    """
+    keysyms = {character: text_keysym(character, index) for index, character in enumerate(text)}
+    runs: list[tuple[str, TextKeymap]] = []
+    start, codes = 0, {}
+    for index, character in enumerate(text):
+        if character not in codes and len(codes) == len(TEXT_CODES):
+            runs.append((text[start:index], text_keymap(codes, keysyms)))
+            start, codes = index, {}
+        codes.setdefault(character, TEXT_CODES[len(codes)])
+    if start < len(text):
+        runs.append((text[start:], text_keymap(codes, keysyms)))
+    return runs
+
+
+def text_keymap(codes: dict[str, int], keysyms: dict[str, str]) -> TextKeymap:
+    lines = [
+        "xkb_keymap {\n",
+        '  xkb_keycodes "dexter-text" {\n    minimum = 8;\n    maximum = 255;\n',
+        *(f"    <T{code}> = {code + XKB_OFFSET};\n" for code in codes.values()),
+        "  };\n",
+        '  xkb_types { include "complete" };\n',
+        '  xkb_compat { include "complete" };\n',
+        "  xkb_symbols {\n",
+        *(f"    key <T{code}> {{ [ {keysyms[character]} ] }};\n" for character, code in codes.items()),
+        "  };\n",
+        "};\n",
+    ]
+    return TextKeymap("".join(lines), dict(codes))

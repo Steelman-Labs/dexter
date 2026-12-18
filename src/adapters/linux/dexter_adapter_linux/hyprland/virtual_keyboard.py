@@ -1,7 +1,7 @@
-"""Client bindings for the virtual keyboard protocol, version 1, used for key presses.
+"""Client bindings for the virtual keyboard protocol, version 1, used for key presses and text.
 
 Request order follows wayland-protocols virtual-keyboard-unstable-v1.xml (wire opcodes).
-The keymap and the keycodes come from dexter_adapter_linux.hyprland.keys.
+The keymaps and the keycodes come from dexter_adapter_linux.hyprland.keys.
 """
 
 import tempfile
@@ -59,13 +59,22 @@ Manager.proxy_class = ManagerProxy
 class VirtualKeyboard:
     def __init__(self, manager, seat):
         self.keyboard = manager.create_virtual_keyboard(seat)
-        data = KEYMAP.encode() + b"\0"
+        self.upload(KEYMAP)
+
+    def upload(self, keymap_text: str) -> None:
+        data = keymap_text.encode() + b"\0"
         # An unlinked file: Python builds without memfd_create exist.
         with tempfile.TemporaryFile() as keymap:
             keymap.write(data)
             keymap.flush()
             # libwayland duplicates the descriptor while queuing the request.
             self.keyboard.keymap(XKB_V1, keymap.fileno(), len(data))
+
+    def tap(self, code: int, stamp: int) -> None:
+        """Press and release one key with no modifier, as a text keymap types a character."""
+        self.keyboard.modifiers(0, 0, 0, 0)
+        self.keyboard.key(stamp, code, PRESSED)
+        self.keyboard.key(stamp, code, RELEASED)
 
     def press(self, keys, stamp: int) -> None:
         mask, codes = resolve_keys(keys)

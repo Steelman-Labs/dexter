@@ -3,7 +3,6 @@ import ctypes.util
 import io
 import os
 import string
-import sys
 import threading
 import time
 from unittest.mock import Mock, call
@@ -16,7 +15,17 @@ pytest.importorskip("pywayland", reason="the Hyprland backend needs pywayland, w
 from dexter_adapter_linux.hyprland import capture, config, desktop, ipc
 from dexter_adapter_linux.hyprland.adapter import HyprlandAdapter
 from dexter_adapter_linux.hyprland.input import CompositorSilent, VirtualInput
-from dexter_adapter_linux.hyprland.keys import ALT, CHARACTERS, CTRL, KEYMAP, SHIFT, SUPER, resolve_keys
+from dexter_adapter_linux.hyprland.keys import (
+    ALT,
+    CHARACTERS,
+    CTRL,
+    KEYMAP,
+    SHIFT,
+    SUPER,
+    TEXT_CODES,
+    resolve_keys,
+    text_keymaps,
+)
 from dexter_adapter_linux.hyprland.link import Link, TargetMissed
 from dexter_adapter_linux.hyprland.permissions import HyprlandPermissions
 from dexter_adapter_linux.hyprland.virtual_keyboard import VirtualKeyboard
@@ -114,9 +123,9 @@ def test_leaving_the_permissions_on_an_error_stops_the_watch_and_closes_input(cu
 
 def test_permissions_name_what_is_missing():
     assert HyprlandPermissions(lambda: None).missing() == []
-    permissions = HyprlandPermissions(lambda: "Install wtype.")
+    permissions = HyprlandPermissions(lambda: "Install grim.")
     assert permissions.missing() == [Permission.DISPLAY_ACCESS]
-    with pytest.raises(PermissionMissing, match="Install wtype"):
+    with pytest.raises(PermissionMissing, match="Install grim"):
         permissions.request(Permission.DISPLAY_ACCESS)
     with pytest.raises(ValueError, match="not a permission"):
         permissions.request(Permission.SCREEN_SHARING)
@@ -130,8 +139,8 @@ def test_the_session_check_needs_this_hyprland_and_the_tools(tmp_path, monkeypat
     nested = hyprland_environ(tmp_path, display="wayland-2")
     assert "WAYLAND_DISPLAY is wayland-2" in ipc.session_problem(nested)
     assert "no live display" in ipc.session_problem({**environ, "HYPRLAND_INSTANCE_SIGNATURE": "gone"})
-    monkeypatch.setattr(ipc.shutil, "which", lambda tool: None if tool == "wtype" else tool)
-    assert "Install wtype" in ipc.session_problem(environ)
+    monkeypatch.setattr(ipc.shutil, "which", lambda tool: None if tool == "grim" else tool)
+    assert "Install grim" in ipc.session_problem(environ)
 
 
 def test_logical_monitors_and_visible_windows(monkeypatch):
@@ -209,6 +218,8 @@ def test_a_stopped_action_sends_nothing(hypr, cursor):
     hypr.drag(POINT, ScreenPoint(90, 90), stopped)
     hypr.type_text("text", stopped)
     hypr.press_keys(["ctrl", "a"], stopped)
+    cursor.input.use_keymap.assert_not_called()
+    cursor.input.tap.assert_not_called()
     cursor.input.move.assert_not_called()
     cursor.input.button.assert_not_called()
     cursor.input.press_keys.assert_not_called()
@@ -327,50 +338,6 @@ def test_require_keys_matches_press_keys_and_sends_nothing(hypr, cursor):
     with pytest.raises(ValueError, match="unknown key"):
         hypr.require_keys(["ctrl", "é"])
     cursor.input.press_keys.assert_not_called()
-
-
-@pytest.fixture
-def fake_wtype(tmp_path, monkeypatch):
-    """A wtype that records its input and sleeps for FAKE_WTYPE_S seconds."""
-    script = tmp_path / "wtype.py"
-    out = tmp_path / "typed.txt"
-    script.write_text(
-        "import os, sys, time\n"
-        "data = sys.stdin.buffer.read()\n"
-        f"open({str(out)!r}, 'ab').write(data)\n"
-        "time.sleep(float(os.environ.get('FAKE_WTYPE_S', '0')))\n"
-        "sys.exit(int(os.environ.get('FAKE_WTYPE_EXIT', '0')))\n"
-    )
-    monkeypatch.setattr(config, "WTYPE", (sys.executable, "-I", str(script)))
-    return out
-
-
-def test_text_is_typed_by_wtype_in_chunks(fake_wtype, hypr, monkeypatch):
-    monkeypatch.setattr(config, "TYPE_CHUNK_CHARS", 4)
-    hypr.type_text("-héllo wörld\n", threading.Event())
-    assert fake_wtype.read_text() == "-héllo wörld\n"
-
-
-def test_typing_stops_within_a_chunk_and_ends_wtype(fake_wtype, monkeypatch):
-    monkeypatch.setenv("FAKE_WTYPE_S", "30")
-    stopped = threading.Event()
-    threading.Timer(0.3, stopped.set).start()
-    start = time.monotonic()
-    ipc.type_text("first chunk", stopped)
-    assert time.monotonic() - start < 5
-    assert fake_wtype.read_text() == "first chunk"
-
-
-def test_slow_or_failing_typing_says_what_may_be_typed(fake_wtype, monkeypatch):
-    monkeypatch.setattr(config, "TOOL_TIMEOUT_S", 0.2)
-    monkeypatch.setattr(config, "TYPE_S_PER_CHAR", 0)
-    monkeypatch.setenv("FAKE_WTYPE_S", "30")
-    with pytest.raises(RuntimeError, match="0 to 4 may be typed in part"):
-        ipc.type_text("abcd", threading.Event())
-    monkeypatch.setenv("FAKE_WTYPE_S", "0")
-    monkeypatch.setenv("FAKE_WTYPE_EXIT", "1")
-    with pytest.raises(RuntimeError, match="wtype failed"):
-        ipc.type_text("abcd", threading.Event())
 
 
 def test_keys_resolve_to_us_evdev_codes():
@@ -630,30 +597,18 @@ def test_a_rounded_scale_gives_the_exact_logical_size(mode, scale, logical):
     assert ipc.logical_size(*mode, scale) == logical
 
 
-def test_wtype_reads_its_input_as_utf8_whatever_the_locale(fake_wtype, tmp_path, monkeypatch):
-    seen = tmp_path / "locale.txt"
-    script = tmp_path / "wtype_locale.py"
-    script.write_text(f"import os, sys\nsys.stdin.read()\nopen({str(seen)!r}, 'w').write(os.environ['LC_ALL'])\n")
-    monkeypatch.setattr(config, "WTYPE", (sys.executable, "-I", str(script)))
-    monkeypatch.setenv("LC_ALL", "C")
-    ipc.type_text("привет", threading.Event())
-    assert seen.read_text() == "C.UTF-8"
-
-
-@pytest.mark.parametrize("text", ["before\0after", "lone \ud800 surrogate"])
-def test_text_wtype_cannot_type_is_refused_before_any_is_typed(fake_wtype, monkeypatch, text):
-    monkeypatch.setattr(config, "TYPE_CHUNK_CHARS", 2)
-    with pytest.raises(ValueError, match="cannot type"):
-        ipc.type_text(text, threading.Event())
-    assert not fake_wtype.exists()
-
-
-def xkb_keysyms() -> dict[int, list[int]]:
-    """Compile KEYMAP with libxkbcommon and return the keysyms of each evdev code, by level."""
+def libxkbcommon() -> ctypes.CDLL:
     library = ctypes.util.find_library("xkbcommon")
     if library is None:
         pytest.skip("libxkbcommon is not installed")
     xkb = ctypes.CDLL(library)
+    xkb.xkb_keysym_to_utf32.restype = ctypes.c_uint32
+    return xkb
+
+
+def xkb_keysyms(keymap_text: str = KEYMAP) -> dict[int, list[int]]:
+    """Compile a keymap with libxkbcommon and return the keysyms of each evdev code, by level."""
+    xkb = libxkbcommon()
     xkb.xkb_context_new.restype = ctypes.c_void_p
     xkb.xkb_keymap_new_from_string.restype = ctypes.c_void_p
     xkb.xkb_keymap_new_from_string.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
@@ -664,7 +619,7 @@ def xkb_keysyms() -> dict[int, list[int]]:
         ctypes.c_uint32,
         ctypes.POINTER(ctypes.POINTER(ctypes.c_uint32)),
     ]
-    keymap = xkb.xkb_keymap_new_from_string(xkb.xkb_context_new(0), KEYMAP.encode(), 1, 0)
+    keymap = xkb.xkb_keymap_new_from_string(xkb.xkb_context_new(0), keymap_text.encode(), 1, 0)
     assert keymap, "libxkbcommon refused the keymap"
     result = {}
     for code in range(1, 248):
@@ -686,3 +641,89 @@ def test_the_keymap_gives_every_key_name_its_own_keysym():
         if character in " \n\t":
             continue
         assert keysyms[code][1 if shift else 0] == ord(character), repr(character)
+
+
+def test_text_keymaps_give_each_character_its_keysym_on_a_character_key():
+    text = "Héllo, мир! 😀\tb\n" + "".join(chr(0x4E00 + i) for i in range(60))
+    runs = text_keymaps(text)
+    assert "".join(run for run, _ in runs) == text
+    assert [len(set(run)) for run, _ in runs] == [len(TEXT_CODES), len(set(text)) - len(TEXT_CODES)]
+    for run, text_keymap in runs:
+        keysyms = xkb_keysyms(text_keymap.keymap)
+        assert set(text_keymap.codes) == set(run)
+        for character, code in text_keymap.codes.items():
+            keysym = keysyms[code][0]
+            if character in "\n\t":
+                assert keysym == {"\n": 0xFF0D, "\t": 0xFF09}[character]  # Return and Tab
+            else:
+                assert chr(libxkbcommon().xkb_keysym_to_utf32(keysym)) == character
+    # Keys a person types freely: never Escape (1), Backspace (14), Tab (15), Enter (28) or a modifier.
+    assert set(TEXT_CODES) == {code for code, _ in CHARACTERS.values()} - {15, 28, 57}
+
+
+@pytest.mark.parametrize("text", ["before\0after", "carriage\rreturn", "lone \ud800 surrogate"])
+def test_text_with_a_character_that_cannot_be_typed_is_refused_before_any_is_sent(hypr, cursor, text):
+    with pytest.raises(ValueError, match="cannot type"):
+        hypr.type_text(text, threading.Event())
+    cursor.input.use_keymap.assert_not_called()
+    cursor.input.tap.assert_not_called()
+
+
+def test_text_is_typed_on_its_own_keymap_and_the_us_keymap_comes_back(hypr, cursor, monkeypatch):
+    monkeypatch.setattr(config, "TEXT_KEYMAP_SETTLE_S", 0)
+    hypr.type_text("ёлка ёж", threading.Event())
+    (run, text_keymap), = text_keymaps("ёлка ёж")
+    assert cursor.input.use_keymap.call_args_list == [call(text_keymap.keymap), call(KEYMAP)]
+    assert [c.args[0] for c in cursor.input.tap.call_args_list] == [text_keymap.codes[ch] for ch in run]
+    # Repeated characters share a key.
+    assert cursor.input.tap.call_args_list[0] == cursor.input.tap.call_args_list[5]
+
+
+def test_text_with_many_distinct_characters_takes_a_keymap_per_run(hypr, cursor, monkeypatch):
+    monkeypatch.setattr(config, "TEXT_KEYMAP_SETTLE_S", 0)
+    text = "".join(chr(0x4E00 + i) for i in range(len(TEXT_CODES) + 3))
+    hypr.type_text(text, threading.Event())
+    keymaps = [c.args[0] for c in cursor.input.use_keymap.call_args_list]
+    assert keymaps == [text_keymap.keymap for _, text_keymap in text_keymaps(text)] + [KEYMAP]
+    assert cursor.input.tap.call_count == len(text)
+
+
+def test_stopped_typing_ends_between_characters_and_restores_the_us_keymap(hypr, cursor, monkeypatch):
+    monkeypatch.setattr(config, "TEXT_KEYMAP_SETTLE_S", 0)
+    stopped = threading.Event()
+    cursor.input.tap.side_effect = lambda _code: cursor.input.tap.call_count == 3 and stopped.set()
+    hypr.type_text("abcdef", stopped)
+    assert cursor.input.tap.call_count == 3
+    assert cursor.input.use_keymap.call_args_list[-1] == call(KEYMAP)
+
+
+def test_failed_typing_says_how_much_was_typed_and_still_restores_the_keymap(hypr, cursor, monkeypatch):
+    monkeypatch.setattr(config, "TEXT_KEYMAP_SETTLE_S", 0)
+    cursor.input.tap.side_effect = [None, None, CompositorSilent("no answer")]
+    with pytest.raises(RuntimeError, match="no answer. Typed 2 of 5 characters"):
+        hypr.type_text("hello", threading.Event())
+    assert cursor.input.use_keymap.call_args_list[-1] == call(KEYMAP)
+    # A restore that fails too never hides why typing failed.
+    cursor.input.tap.side_effect = CompositorSilent("no answer")
+    cursor.input.use_keymap.side_effect = [None, RuntimeError("restore failed")]
+    with pytest.raises(RuntimeError, match="Typed 0 of 5"):
+        hypr.type_text("hello", threading.Event())
+
+
+def test_the_mouse_watch_polls_between_typed_characters(hypr, link, cursor, monkeypatch):
+    monkeypatch.setattr(config, "TEXT_KEYMAP_SETTLE_S", 0)
+    monkeypatch.setattr(config, "TYPE_KEY_GAP_S", 0.05)
+    polls: list[int] = []
+    poller = threading.Thread(target=lambda: (link.check(), polls.append(cursor.input.tap.call_count)))
+    cursor.input.tap.side_effect = lambda _code: cursor.input.tap.call_count == 1 and poller.start()
+    hypr.type_text("abc", threading.Event())
+    poller.join(1)
+    # The poll got the lock after the first character, not after the whole text.
+    assert polls == [1]
+
+
+def test_a_tap_presses_one_key_with_no_modifier():
+    keyboard = VirtualKeyboard.__new__(VirtualKeyboard)
+    keyboard.keyboard = Mock()
+    keyboard.tap(30, 7)
+    assert keyboard.keyboard.method_calls == [call.modifiers(0, 0, 0, 0), call.key(7, 30, 1), call.key(7, 30, 0)]

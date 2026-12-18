@@ -6,10 +6,8 @@ import os
 import shutil
 import socket
 import subprocess
-import time
 from collections.abc import Mapping
 from pathlib import Path
-from threading import Event
 
 from dexter_adapter_linux.hyprland import config
 from vla_protocol import Rect
@@ -48,65 +46,6 @@ def session_problem(environ: Mapping[str, str] = os.environ) -> str | None:
     if importlib.util.find_spec("pywayland") is None:
         return "Install pywayland, which builds from source with the Wayland development headers where it has no wheel."
     return None
-
-
-def require_typeable(text: str) -> None:
-    """Refuse text wtype cannot type before any of it is typed."""
-    for index, character in enumerate(text):
-        if character == "\0":
-            raise ValueError(f"cannot type the NUL character at index {index}")
-        try:
-            character.encode()
-        except UnicodeEncodeError:
-            raise ValueError(f"cannot type U+{ord(character):04X} at index {index}: it has no UTF-8 form") from None
-
-
-def type_chunk(chunk: str, stopped: Event) -> bool:
-    """Type one chunk with wtype. Return False when stopped, after ending wtype."""
-    # wtype decodes its input with the locale, and stops quietly at bytes a non-UTF-8 locale cannot read.
-    process = subprocess.Popen(
-        [*config.WTYPE, "-"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env={**os.environ, "LC_ALL": config.WTYPE_LOCALE},
-    )
-    deadline = time.monotonic() + config.TOOL_TIMEOUT_S + len(chunk) * config.TYPE_S_PER_CHAR
-    try:
-        assert process.stdin is not None
-        process.stdin.write(chunk.encode())
-        process.stdin.close()
-        while process.poll() is None:
-            if stopped.is_set():
-                return False
-            if time.monotonic() > deadline:
-                raise RuntimeError("wtype did not finish in time")
-            stopped.wait(config.TYPE_POLL_S)
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait()
-    if process.returncode:
-        assert process.stderr is not None
-        raise RuntimeError(f"wtype failed: {process.stderr.read().decode(errors='replace').strip()}")
-    return True
-
-
-def type_text(text: str, stopped: Event) -> None:
-    """Type text in chunks and stop between and within them when the action is stopped."""
-    require_typeable(text)
-    size = config.TYPE_CHUNK_CHARS
-    for start in range(0, len(text), size):
-        if stopped.is_set():
-            return
-        try:
-            if not type_chunk(text[start : start + size], stopped):
-                return
-        except (OSError, RuntimeError) as error:
-            raise RuntimeError(
-                f"{error}. Characters {start} to {min(start + size, len(text))} may be typed in part, "
-                "so check the field before typing again"
-            ) from error
 
 
 def socket_path() -> Path:

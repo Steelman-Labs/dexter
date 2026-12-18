@@ -16,8 +16,8 @@ class HyprlandAdapter:
     """Drives Hyprland through its own protocols, as its portal offers no RemoteDesktop.
 
     A wlr virtual pointer moves the mouse, a virtual keyboard presses keys by
-    evdev keycode, wtype types text, grim captures and Hyprland's socket tells
-    where the cursor is and which windows are open. Input and the mouse watch
+    evdev keycode and types text through keymaps of its own, grim captures and
+    Hyprland's socket tells where the cursor is and which windows are open. Input and the mouse watch
     live as long as the permissions context, which closes both.
     """
 

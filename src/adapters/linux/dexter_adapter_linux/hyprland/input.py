@@ -110,6 +110,18 @@ class VirtualInput:
         self.pointer.frame()
         self.sync()
 
+    def use_keymap(self, keymap: str) -> None:
+        self.require_usable()
+        self.keyboard.upload(keymap)
+        self.sync()
+
+    def tap(self, code: int) -> None:
+        self.require_usable()
+        try:
+            self.keyboard.tap(code, millis())
+        finally:
+            self.sync()
+
     def press_keys(self, keys: Sequence[str]) -> None:
         self.require_usable()
         try:

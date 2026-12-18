@@ -18,14 +18,10 @@ AXIS_VERTICAL = 0
 AXIS_SOURCE_WHEEL = 0
 SCROLL_DISTANCE_PER_TICK = 15
 
-# Let the compositor deliver wtype's keymap before the first character.
-WTYPE = ("wtype", "-s", "30")
-WTYPE_LOCALE = "C.UTF-8"
-TOOLS = ("grim", "wtype")
+TOOLS = ("grim",)
 SESSION_VARIABLES = ("XDG_RUNTIME_DIR", "HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY")
 # A silent compositor must not hold the input lock that the watch and teardown need.
 WAYLAND_SYNC_S = 2.0
-# wtype sleeps about 4 ms and makes round trips per character; long text goes in chunks.
-TYPE_CHUNK_CHARS = 200
-TYPE_S_PER_CHAR = 0.03
-TYPE_POLL_S = 0.02
+# Let the focused app take in a text keymap before its first character.
+TEXT_KEYMAP_SETTLE_S = 0.03
+TYPE_KEY_GAP_S = 0.005

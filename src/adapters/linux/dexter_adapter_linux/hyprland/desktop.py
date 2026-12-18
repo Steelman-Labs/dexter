@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from threading import Event
 
 from dexter_adapter_linux.hyprland import config, ipc
-from dexter_adapter_linux.hyprland.keys import resolve_keys
+from dexter_adapter_linux.hyprland.keys import KEYMAP, resolve_keys, text_keymaps
 from dexter_adapter_linux.hyprland.link import Link
 from dexter_client.mouse import drag_path
 from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo, sizeable
@@ -127,9 +127,45 @@ class HyprlandDesktop:
             raise failure
 
     def type_text(self, text: str, stopped: Event) -> None:
-        # wtype maps each character to a keysym of its own keymap, so any Unicode text types.
+        """Type any Unicode text through a keymap of its own, then put the US keymap back.
+
+        The lock is taken per character, so the mouse watch keeps polling during long text.
+        """
         self.link.require_open()
-        ipc.type_text(text, stopped)
+        runs = text_keymaps(text)
+        typed, uploaded, failed = 0, False, False
+        try:
+            for run, text_keymap in runs:
+                if not self.under_lock(stopped, self.link.input.use_keymap, text_keymap.keymap):
+                    return
+                uploaded = True
+                stopped.wait(config.TEXT_KEYMAP_SETTLE_S)
+                for character in run:
+                    if not self.under_lock(stopped, self.link.input.tap, text_keymap.codes[character]):
+                        return
+                    typed += 1
+                    stopped.wait(config.TYPE_KEY_GAP_S)
+        except Exception as error:
+            failed = True
+            raise RuntimeError(
+                f"{error}. Typed {typed} of {len(text)} characters, so check the field before typing again"
+            ) from error
+        finally:
+            if uploaded:
+                try:
+                    self.under_lock(None, self.link.input.use_keymap, KEYMAP)
+                except Exception:
+                    if not failed:
+                        raise
+
+    def under_lock(self, stopped: Event | None, send, *args) -> bool:
+        """Send under the link's lock unless the action stopped; return whether it was sent."""
+        with self.link.lock:
+            self.link.require_open()
+            if stopped is not None and stopped.is_set():
+                return False
+            send(*args)
+            return True
 
     def require_keys(self, keys: Sequence[str]) -> None:
         if not keys:
@@ -138,7 +174,6 @@ class HyprlandDesktop:
 
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
         self.require_keys(keys)
-        # Not wtype: Hyprland would match its binds against the wrong keycodes.
         with self.link.lock:
             self.link.require_open()
             # Checked under the lock: a cursor poll can hold it while the action is stopped.
