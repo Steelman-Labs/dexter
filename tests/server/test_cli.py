@@ -1,4 +1,5 @@
 import ast
+import json
 import signal
 from pathlib import Path
 
@@ -7,7 +8,9 @@ from click.testing import CliRunner
 
 from dexter_server import runner as model_dir
 from dexter_server import server as cli
-from dexter_server.config import KEY_VARIABLE
+from dexter_server.config import KEY_VARIABLE, SETTINGS_VARIABLE
+from dexter_server.model_settings import load_model_settings
+from tests.server.support import SETTINGS_FIXTURE
 
 SERVE_OPTIONS = {"--host": "h", "--port": "1", "--device": "cpu"}
 
@@ -59,6 +62,59 @@ def test_an_empty_key_is_refused(monkeypatch):
     result = CliRunner().invoke(cli.main, serve_arguments())
     assert result.exit_code == 1
     assert KEY_VARIABLE in result.output
+
+
+@pytest.fixture
+def served(tiny_model, monkeypatch):
+    monkeypatch.delenv(SETTINGS_VARIABLE, raising=False)
+    monkeypatch.delenv(KEY_VARIABLE, raising=False)
+    monkeypatch.setattr(model_dir, "snapshot_download", lambda **_: str(tiny_model))
+    loads, settings = [], []
+    monkeypatch.setattr(cli, "load_runner", lambda folder, device: loads.append((folder, device)) or "runner")
+
+    async def serve_until_stopped(runner, served_settings, key, host, port):
+        settings.append(served_settings)
+
+    monkeypatch.setattr(cli, "serve_until_stopped", serve_until_stopped)
+    return loads, settings
+
+
+def other_settings(tmp_path) -> Path:
+    path = tmp_path / "mine.json"
+    entry = json.loads(SETTINGS_FIXTURE.read_text())
+    path.write_text(json.dumps(entry | {"step_status": {"complete_threshold": 0.8, "impossible_threshold": 0.9}}))
+    return path
+
+
+def test_serve_plays_with_the_settings_in_the_model_folder(served, tiny_model):
+    result = CliRunner().invoke(cli.main, serve_arguments())
+    assert result.exit_code == 0, result.output
+    assert served == ([(tiny_model, "cpu")], [load_model_settings(SETTINGS_FIXTURE)])
+
+
+def test_the_settings_option_replaces_the_settings_of_the_model(served, tmp_path):
+    path = other_settings(tmp_path)
+    result = CliRunner().invoke(cli.main, [*serve_arguments(), "--settings", str(path)])
+    assert result.exit_code == 0, result.output
+    assert served[1] == [load_model_settings(path)]
+    assert (0.8, 0.9) == (served[1][0].step_status.complete, served[1][0].step_status.impossible)
+
+
+def test_the_settings_variable_replaces_the_settings_of_the_model(served, tmp_path, monkeypatch):
+    path = other_settings(tmp_path)
+    monkeypatch.setenv(SETTINGS_VARIABLE, str(path))
+    result = CliRunner().invoke(cli.main, serve_arguments())
+    assert result.exit_code == 0, result.output
+    assert served[1] == [load_model_settings(path)]
+
+
+def test_bad_settings_fail_with_their_reason_before_the_model_loads(served, tmp_path):
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps({"name": "m"}))
+    result = CliRunner().invoke(cli.main, [*serve_arguments(), "--settings", str(path)])
+    assert result.exit_code == 1
+    assert "cannot read the model settings" in result.output
+    assert served == ([], [])
 
 
 

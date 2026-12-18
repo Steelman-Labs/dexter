@@ -109,6 +109,20 @@ def test_a_press_outside_the_view_fails_before_it_reaches_the_mouse():
     assert player.presses == []
 
 
+def test_a_failed_action_releases_the_button_it_held():
+    mouse = FakeMouse()
+    view = Rect(RECT.x, RECT.y, 200, 200)
+    player = StepPlayer(server_config(), RECT, mouse, view=view)
+    player.take_step(rows_message(2, [[0.1, 0.1, 1.0, 0, 0], [0.9, 0.9, 1.0, 0, 0]]), 2)
+    player.tick(2)
+    assert mouse.applied[-1].left_down
+    with pytest.raises(ActionFailed, match="outside the view"):
+        player.tick(3)
+    last = mouse.applied[-1]
+    assert (last.left_down, last.right_down, last.scroll_ticks, last.position) == (False, False, 0, ScreenPoint(200, 110))
+    assert not player.holding
+
+
 def test_a_scroll_outside_the_view_fails_and_a_move_outside_it_does_not():
     mouse = FakeMouse()
     view = Rect(RECT.x, RECT.y, 200, 200)
@@ -158,6 +172,37 @@ def test_a_timeout_with_no_input_plays_again_for_each_timeout_retry(session_on):
     assert (end.how, end.tries, end.acted) == (PointerHow.TIMED_OUT, 3, False)
     assert end.seconds >= 0.6
     assert instructions(server) == 3
+
+
+def answering_each(statuses):
+    answered: set[str] = set()
+
+    def on_message(conn, message) -> None:
+        if not isinstance(message, ObsMessage) or message.jpeg is None or message.session_id in answered:
+            return
+        answered.add(message.session_id)
+        status = statuses[min(len(answered), len(statuses)) - 1]
+        conn.send(ActionsMessage(message.session_id, (OPEN,) * 3, message.frame_id + 2, message.frame_id, 1.0, status))
+
+    return on_message
+
+
+def test_a_mix_of_outcomes_never_plays_more_retries_than_the_larger_count(session_on):
+    statuses = [StepStatus.COMPLETE, StepStatus.NONE, StepStatus.NONE]
+    with FakeSessionServer(on_message=answering_each(statuses)) as server:
+        session = ready(session_on(ready_api(server.url)))
+        end = session.play_pointer("click", None, 5.0, threading.Event(), EndRule.STATUS, 0.2, 1, 1)
+    assert (end.how, end.tries) == (PointerHow.TIMED_OUT, 2)
+    assert instructions(server) == 2
+
+
+def test_the_timeout_bounds_the_whole_call_across_its_tries(session_on):
+    with FakeSessionServer(on_message=answering([OPEN] * 3)) as server:
+        session = ready(session_on(ready_api(server.url)))
+        end = session.play_pointer("click", None, 1.0, threading.Event(), idle_s=0.3, timeout_retries=10)
+    assert end.how is PointerHow.TIMED_OUT
+    assert 2 <= end.tries <= 4
+    assert end.seconds < 1.5
 
 
 def test_a_complete_with_no_input_plays_again_for_each_idle_replay(session_on):

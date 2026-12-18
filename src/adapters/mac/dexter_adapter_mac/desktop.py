@@ -29,6 +29,7 @@ class LeftPress:
     at: ScreenPoint
     drag_events: int = 0
 
+SHIFT_KEYS = (keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r)
 US_KEYS = {
     "a": 0x00,
     "s": 0x01,
@@ -103,7 +104,23 @@ def keypad_characters() -> frozenset[str]:
 def resolve_keys(names: Sequence[str]) -> list[PynputKey]:
     if not names:
         raise ValueError("no keys given")
-    return [resolve_key(name) for name in names]
+    keys = [resolve_key(name) for name in names]
+    first_capital = next((index for index, name in enumerate(names) if is_capital(name)), None)
+    if first_capital is not None:
+        place_shift_before(keys, first_capital)
+    return keys
+
+
+def is_capital(name: str) -> bool:
+    return len(name) == 1 and name.isupper() and name.lower() in US_KEYS
+
+
+def place_shift_before(keys: list[PynputKey], index: int) -> None:
+    if any(key in SHIFT_KEYS for key in keys[:index]):
+        return
+    later = next((at for at in range(index, len(keys)) if keys[at] in SHIFT_KEYS), None)
+    shift = keys.pop(later) if later is not None else keyboard.Key.shift
+    keys.insert(index, shift)
 
 
 def monitor_rect(monitor: dict) -> Rect:

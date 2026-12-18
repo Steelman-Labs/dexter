@@ -16,6 +16,7 @@ import numpy as np
 from dexter_adapter_mac.config import CHILD_MODULE
 from vla_client.config import (
     HELD_FRAME_NUMBER,
+    MIN_CHILD_LIFE_S,
     NO_FRAME_HELD,
     PIXEL_CHANNELS,
     RECORD_HEADER,
@@ -223,6 +224,8 @@ class ChildCapture(ScreenStream):
         self.hidden_app_pid = hidden_app_pid
         self.lock = threading.Lock()
         self.child: Child | None = None
+        self.child_started_at = 0.0
+        self.child_is_replacement = False
         self.restart_notes: list[CaptureRestart] = []
         self.forget_frames()
 
@@ -256,9 +259,13 @@ class ChildCapture(ScreenStream):
 
     def restart(self, display: Rect, failed: ChildFailed) -> StreamFrame:
         began = time.monotonic()
+        lived_s = began - self.child_started_at
+        young_replacement = self.child_is_replacement and lived_s < MIN_CHILD_LIFE_S
         self.end_child()
         if failed.kind is RecordKind.SCREEN_RECORDING_OFF:
             raise self.lose(str(failed))
+        if young_replacement:
+            raise self.lose(f"{failed}; the replacement child failed {lived_s:.1f} s after its start")
         log.warning("The screen capture child failed, so a new one starts: %s", failed)
         self.number_offset = 0 if self.frame is None else self.frame.number
         self.held_number = NO_FRAME_HELD
@@ -270,6 +277,7 @@ class ChildCapture(ScreenStream):
 
     def open_child(self, display: Rect, cause: ChildFailed | None) -> StreamFrame:
         failures: list[ChildFailed] = []
+        replacement = cause is not None
         deadline = time.monotonic() + START_BUDGET_S
         for wait_s in START_WAITS_S:
             if wait_s > 0:
@@ -280,7 +288,10 @@ class ChildCapture(ScreenStream):
             try:
                 child_args = ChildArgs(display, self.fps, self.hidden_app_pid)
                 self.child = start_child(child_args, min(START_TIMEOUT_S, left_s))
-                return self.request(self.child)
+                frame = self.request(self.child)
+                self.child_started_at = time.monotonic()
+                self.child_is_replacement = replacement
+                return frame
             except ChildFailed as failed:
                 self.end_child()
                 log.warning("A screen capture child did not start: %s", failed)
@@ -290,9 +301,8 @@ class ChildCapture(ScreenStream):
             except Exception as error:
                 self.end_child()
                 raise self.lose(f"{type(error).__name__}: {error}") from error
-        problem = (
-            f"{len(failures)} capture children failed to start within {START_BUDGET_S:g} s, the last with: {failures[-1]}"
-        )
+        last = f", the last with: {failures[-1]}" if failures else ""
+        problem = f"{len(failures)} capture children failed to start within {START_BUDGET_S:g} s{last}"
         raise self.lose(problem if cause is None else f"{problem}; the running child had failed with: {cause}")
 
     def lose(self, problem: str) -> CaptureLost:

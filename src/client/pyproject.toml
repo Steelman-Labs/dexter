@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dexter-client"
-version = "0.1.2"
+version = "0.1.3"
 description = "Runs Dexter-1 gestures and batches through an adapter that the caller selects"
 requires-python = ">=3.11"
 license = "Apache-2.0"

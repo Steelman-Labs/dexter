@@ -133,6 +133,7 @@ def test_a_child_that_only_sends_broken_frames_loses_the_capture_after_every_sta
 
 
 def test_a_stream_macos_ends_is_restarted_every_time_with_the_new_childs_frame(monkeypatch, fake_child):
+    monkeypatch.setattr(child_capture, "MIN_CHILD_LIFE_S", 0.0)
     stream = _capture(monkeypatch, FakeMode.ENDED_BY_SYSTEM_ON_SECOND_READ)
     stream.start(CHILD_DISPLAY)
     first_child = stream.child.process
@@ -157,6 +158,41 @@ def test_a_child_that_fails_for_another_reason_is_restarted_and_the_note_says_wh
     assert not restart.ended_by_system
     assert "screen capture restarted after it failed: " in restart.shown()
     assert "display went away" in restart.shown()
+
+
+def test_a_replacement_that_fails_soon_after_its_start_loses_the_capture(monkeypatch, fake_child):
+    stream = _capture(monkeypatch, FakeMode.FAIL_ON_SECOND_READ)
+    stream.start(CHILD_DISPLAY)
+    stream.latest()
+    with pytest.raises(CaptureLost, match="display went away; the replacement child failed .* s after its start"):
+        stream.latest()
+    with pytest.raises(CaptureLost, match="the replacement child failed"):
+        stream.latest()
+    stream.stop()
+    assert fake_child.read_text() == "2"
+    assert len(stream.restarts()) == 1
+
+
+def test_a_replacement_that_lived_long_enough_is_replaced_again(monkeypatch, fake_child):
+    monkeypatch.setattr(child_capture, "MIN_CHILD_LIFE_S", 0.2)
+    stream = _capture(monkeypatch, FakeMode.FAIL_ON_SECOND_READ)
+    stream.start(CHILD_DISPLAY)
+    stream.latest()
+    time.sleep(0.3)
+    frame = stream.latest()
+    stream.stop()
+    assert int(frame.pixels[0, 0, 0]) == 3
+    assert fake_child.read_text() == "3"
+    assert len(stream.restarts()) == 2
+
+
+def test_a_budget_that_ends_before_the_first_try_loses_the_capture_with_no_failure_to_show(monkeypatch, fake_child):
+    monkeypatch.setattr(child_capture, "START_BUDGET_S", 0.0)
+    stream = _capture(monkeypatch, FakeMode.OK)
+    with pytest.raises(CaptureLost) as lost:
+        stream.start(CHILD_DISPLAY)
+    assert str(lost.value) == "screen capture lost: 0 capture children failed to start within 0 s"
+    assert not fake_child.exists()
 
 
 def test_a_first_start_that_gets_no_frame_is_tried_again(monkeypatch, fake_child):

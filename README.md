@@ -76,7 +76,7 @@ The simplest way is to ask your agent to click something. In the setup form that
 
 Alternatively, run the server with this command:
 ```
-cd server
+cd src/server
 uv sync
 uv run dexter-server serve --host 127.0.0.1 --port 8765 --device mlx
 ```
@@ -95,7 +95,7 @@ runpodctl pod create --gpu-id "NVIDIA GeForce RTX 4090" --image runpod/pytorch:1
 Then on the pod:
 ```
 git clone https://github.com/Steelman-Labs/dexter
-cd dexter/server
+cd dexter/src/server
 uv sync
 uv run dexter-server serve --host 0.0.0.0 --port 8765 --device cuda:0
 ```
@@ -108,12 +108,23 @@ Important: make sure to expose a TCP port over the usual HTTP.
 
 The pytorch server also runs on Windows with an NVIDIA GPU. On Windows, `uv sync` takes torch and torchvision with CUDA 12.8 from the PyTorch index:
 ```
-cd server
+cd src/server
 uv sync
 uv run dexter-server serve --host 127.0.0.1 --port 8765 --device cuda:0
 ```
 
 The setup form of the plugin can also install and run this server for you on Windows, Linux and Mac.
+
+### Model settings
+
+The server reads the model's name, play numbers and step status thresholds from `model_settings.json`, which comes with the model from Hugging Face. A step ends when the model's complete or impossible probability reaches its threshold.
+
+To serve other numbers, copy that file, edit it and pass it with `--settings` or the `DEXTER_MODEL_SETTINGS` variable:
+```
+uv run dexter-server serve --host 127.0.0.1 --port 8765 --device mlx --settings my_settings.json
+```
+
+The server refuses a file with a missing or unknown key and logs the numbers it serves at start.
 
 ## Using Dexter in your own harness
 
@@ -121,7 +132,7 @@ Skip the MCP and drive Dexter from your own agent loop with the `dexter-client` 
 
 Install `dexter-client` with the package for your system: `dexter-adapter-mac`, `dexter-adapter-windows` or `dexter-adapter-linux`. The release attaches all of them as wheels:
 ```
-V=0.1.2
+V=0.1.3
 R=https://github.com/Steelman-Labs/dexter/releases/download/v$V
 uv pip install "$R/dexter_interfaces-$V-py3-none-any.whl" "$R/dexter_client-$V-py3-none-any.whl" "$R/dexter_adapter_mac-$V-py3-none-any.whl"
 ```
@@ -150,8 +161,8 @@ Send `screenshot` to your planner, turn its answer into actions, and repeat. A f
 
 - A `Pointer` step returns a `PointerEnd`. It lists each press and scroll the model made as screen points. `Frame.pixel` turns a screen point into a pixel of a frame.
 - A `Pointer` step fails with `PointerFailed` and holds the batch when the model says impossible, when it ends with no press and no scroll, or when it times out with a button held. With `EndRule.STATUS`, every timeout fails. The error's `end` holds what the model did. Pass `needs_input=False` for a hover, which never presses.
-- A press outside the pointer's view fails the step before it reaches the screen.
-- `Pointer` takes `idle_s` to end a try that has not pressed or scrolled that many seconds after the model's first answer. `timeout_retries` plays again a try that timed out with no input. `idle_replays` plays again a try the model ended complete with no input. A try that pressed or scrolled never plays again.
+- A press outside the pointer's view fails the step before it reaches the screen. A button that is held releases first. Every pointer step, whatever ends it, releases a held button before it hands back.
+- `Pointer` takes `idle_s` to end a try that has not pressed or scrolled that many seconds after the model's first answer. `timeout_retries` plays again a try that timed out with no input. `idle_replays` plays again a try the model ended complete with no input. `timeout_s` bounds the whole call, all tries together, and a try gets what is left of it. A call never retries more than the larger of `timeout_retries` and `idle_replays`, and each kind stays within its own count. A try that pressed or scrolled never plays again.
 - `pointer_outcome(end, frame_place(frame))` describes a `PointerEnd` in words, with each press as a pixel of the frame your planner saw.
 - `session.pause(reason)` lets the playing step end and starts no other step until `session.resume(reason)`. Use it while the user types or answers a question. The report lists the paused reasons in `paused_for`.
 - `Wait(seconds, still_s=0.5)` ends early once the screen has changed and then stayed still for `still_s`.

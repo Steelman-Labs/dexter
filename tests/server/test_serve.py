@@ -15,12 +15,13 @@ from PIL import Image
 from websockets.datastructures import Headers
 from websockets.sync.client import connect
 
+from dexter_server.model_settings import StepThresholds
 from dexter_server.runner import Fire, FireResult
 from dexter_server.server import SessionServer
 from dexter_server.session import ConnectionState, JpegFrame, Observation, build_probe, decide_step_status, read_jpeg_hw
 from tests.server.fake_runner import FakeRunner
 from tests.server.support import CHECKPOINT, checkpoint, jpeg
-from tests.server.thin_client import CONFIG, DISPLAY, MODEL, NATIVE, PLAY, STILL, Client
+from tests.server.thin_client import CONFIG, DISPLAY, MODEL, NATIVE, PLAY, SETTINGS, STILL, Client
 from vla_client.screen import MouseCommand, ScreenPoint, WindowInfo
 from vla_client.session import FixedEndpoint, Phase, PointerHow, ThinSession
 from vla_protocol import Platform, Rect
@@ -46,7 +47,7 @@ class Running:
 
     async def serve(self):
         self.loop = asyncio.get_running_loop()
-        self.server = SessionServer(self.runner, self.key)
+        self.server = SessionServer(self.runner, SETTINGS, self.key)
         await self.server.run("127.0.0.1", self.port, self.opened.set)
 
     def stop(self):
@@ -455,7 +456,23 @@ def test_actions_carry_five_columns_and_the_offset_from_the_frame_they_read(clie
     ],
 )
 def test_the_step_status_is_the_crossed_threshold(task_status, expected):
-    assert expected == decide_step_status(task_status)
+    assert expected == decide_step_status(task_status, StepThresholds(0.6, 0.6))
+
+
+@pytest.mark.parametrize(
+    ("task_status", "expected"),
+    [
+        ((0.35, 0.65, 0.0), thin.StepStatus.COMPLETE),
+        ((0.32, 0.0, 0.68), thin.StepStatus.NONE),
+        ((0.3, 0.0, 0.7), thin.StepStatus.IMPOSSIBLE),
+    ],
+)
+def test_the_served_step_status_crosses_the_thresholds_of_the_settings(runner, client, task_status, expected):
+    assert StepThresholds(0.6, 0.7) == SETTINGS.step_status
+    runner.task_status = task_status
+    capture = client.ready()
+    client.send(thin.InstructionMessage("s1", "Click Save", 0))
+    assert expected == client.play(capture).step_status
 
 
 

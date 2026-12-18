@@ -2,6 +2,7 @@ import asyncio
 import copy
 import io
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from dexter_server.config import (
     PRETRAINED_DIR,
     PRETRAINED_FILES,
     PROCESSOR_DIR,
+    SETTINGS_FILE,
     WEIGHTS_FILE,
 )
 from dexter_server.runner import (
@@ -170,6 +172,13 @@ def test_a_model_dir_with_every_file_is_accepted(tiny_model):
 def test_a_folder_that_is_not_a_model_dir_fails_naming_what_is_missing(tmp_path):
     with pytest.raises(ModelDirError, match="model.safetensors"):
         require_model_dir(tmp_path)
+
+
+def test_a_model_dir_without_its_settings_fails_naming_the_settings_file(tiny_model, tmp_path):
+    copy = shutil.copytree(tiny_model, tmp_path / "model")
+    (copy / SETTINGS_FILE).unlink()
+    with pytest.raises(ModelDirError, match=SETTINGS_FILE):
+        require_model_dir(copy)
 
 
 def test_the_download_asks_the_hub_for_dexter_only_and_returns_its_folder(
