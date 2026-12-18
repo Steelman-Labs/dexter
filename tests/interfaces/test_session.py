@@ -192,7 +192,7 @@ def test_the_session_opens_through_the_queue_and_names_the_model(session_on):
         conn = server.connections[0]
         assert conn.kinds() == ["ConfigMessage", "ViewMessage", "WarmupMessage"]
         assert server.headers[0] == f"Bearer {KEY}"
-        assert (conn.received[0].package_version, conn.received[0].platform.value) == ("0.1.0", "macos")
+        assert (conn.received[0].package_version, conn.received[0].platform) == ("0.1.0", "macos")
     with FakeSessionServer() as server:
         hosted = ready_api(server.url)
         ready(session_on(hosted, model="dexter-2026"))
@@ -487,7 +487,7 @@ def _row(x: float, left: float = 0, right: float = 0, scroll: float = 0, y: floa
 
 
 def _play(mouse: FakeMouse, rows: list[list[float]]):
-    player = StepPlayer(server_config(), RECT, mouse)
+    player = StepPlayer(server_config(), RECT, mouse, view=RECT)
     player.take_step(rows_message(2, rows), 2)
     for frame in range(player.steps[-1].start, player.steps[-1].end):
         player.tick(frame)
@@ -544,7 +544,7 @@ def _requested(player: StepPlayer, frames) -> list[int]:
 )
 def test_the_next_request_waits_out_the_step_and_the_stride(stride, before, message_first, read, rows, taken_at, after, expected):
     schedule = ImageSchedule(stride, 1, 1, image_on_every_capture=True)
-    player = StepPlayer(server_config(schedule), RECT, FakeMouse())
+    player = StepPlayer(server_config(schedule), RECT, FakeMouse(), view=RECT)
     assert _requested(player, range(before)) == [0]
     if rows is None:
         return
@@ -553,7 +553,7 @@ def test_the_next_request_waits_out_the_step_and_the_stride(stride, before, mess
 
 
 def test_a_dropped_request_is_asked_again_on_the_next_frame():
-    player = StepPlayer(server_config(ImageSchedule(4, 1, 1, image_on_every_capture=True)), RECT, FakeMouse())
+    player = StepPlayer(server_config(ImageSchedule(4, 1, 1, image_on_every_capture=True)), RECT, FakeMouse(), view=RECT)
     assert _requested(player, [0]) == [0]
     player.request_dropped()
     assert _requested(player, [1, 2]) == [1]

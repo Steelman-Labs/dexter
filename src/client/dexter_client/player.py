@@ -1,12 +1,14 @@
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 
-from dexter_client.actions import Action, Change, Controls, Pointer, Step, Wait
+from dexter_client.actions import Action, Change, Controls, Key, Pointer, Step, Wait
 from dexter_client.config import MAX_WAIT_S, PLAYER_POLL_S, UI_SETTLE_S
-from dexter_client.errors import BatchEnded, SessionBusy
+from dexter_client.errors import BatchEnded, BatchHeld, PointerFailed, SessionBusy
 from dexter_client.events import (
     ActiveStep,
     BatchResult,
@@ -30,6 +32,7 @@ from vla_client.session import ENDED_PHASES, Phase, PointerEnd, PointerHow, Sess
 log = logging.getLogger(__name__)
 
 OPENING_PHASES = (Phase.OPENING, Phase.RECONNECTING)
+TRACE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 ErrorFor = Callable[[SessionState], Exception]
 EndedHandler = Callable[[Exception], None]
@@ -39,6 +42,11 @@ def can_begin(step: Step, state: SessionState) -> bool:
     if state.phase in (Phase.READY, Phase.LOCAL):
         return True
     return not isinstance(step.action, Pointer)
+
+
+def require_reason(reason: object) -> None:
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError(f"a pause reason must be a non-empty string, got {reason!r}")
 
 
 def require_wait(wait_s: float) -> None:
@@ -108,8 +116,8 @@ class Batch:
         self.discarded: tuple[Step, ...] = ()
         self.final: BatchResult | None = None
 
-    def edit(self, change: Change, *, stop: bool = False) -> EditResult:
-        return self.player.edit(self, change, stop=stop)
+    def edit(self, change: Change, *, stop: bool = False, keep_hold: bool = False) -> EditResult:
+        return self.player.edit(self, change, stop=stop, keep_hold=keep_hold)
 
     def wait(self) -> BatchResult:
         return self.player.wait_batch(self)
@@ -127,8 +135,10 @@ class Player:
         on_ended: EndedHandler,
         *,
         settle_s: float = UI_SETTLE_S,
+        trace_dir: Path | None = None,
     ) -> None:
         self.controls = controls
+        self.trace_dir = trace_dir
         self.settle_s = settle_s
         self.session = controls.session
         self.error_for = error_for
@@ -145,6 +155,8 @@ class Player:
         self.started = 0.0
         self.stopped = threading.Event()
         self.held: StepResult | None = None
+        self.failures: dict[str, int] = {}
+        self.pauses: set[str] = set()
         self.halt_error: Exception | None = None
         self.ended_pending: Exception | None = None
         self.quit = False
@@ -163,6 +175,8 @@ class Player:
         given = [action.id for action in actions if action.id is not None]
         if len(given) != len(set(given)):
             raise ValueError("two actions of one batch have the same id")
+        self.require_known_keys(actions)
+        self.require_trace_ids(given)
         with self.cond:
             if self.halt_error is not None:
                 raise self.halt_error
@@ -194,12 +208,30 @@ class Player:
     def is_busy(self) -> bool:
         return self.batch is not None and self.snapshot(self.batch).status in (BatchStatus.RUNNING, BatchStatus.HELD)
 
-    def edit(self, batch: Batch, change: Change, *, stop: bool) -> EditResult:
+    def require_trace_ids(self, ids: Sequence[str | None]) -> None:
+        if self.trace_dir is None:
+            return
+        for step_id in ids:
+            if step_id is not None and not TRACE_ID.fullmatch(step_id):
+                raise ValueError(
+                    f"id {step_id!r} cannot name a trace folder. Use letters, digits, '_', '-' and '.', starting with a letter or digit"
+                )
+
+    def require_known_keys(self, actions: Sequence[Action]) -> None:
+        for action in actions:
+            if isinstance(action, Key):
+                self.controls.desktop.require_keys(action.keys)
+
+    def edit(self, batch: Batch, change: Change, *, stop: bool, keep_hold: bool = False) -> EditResult:
+        self.require_known_keys(change.set)
+        self.require_trace_ids([action.id for action in change.set])
         with self.cond:
             if self.halt_error is not None:
                 raise self.halt_error
             if self.snapshot(batch).status not in (BatchStatus.RUNNING, BatchStatus.HELD):
                 raise BatchEnded
+            if keep_hold and self.held is not None:
+                raise BatchHeld(self.held.step.id)
             queued = () if stop else tuple(self.queue)
             lineup = Lineup(queued, self.playing, tuple(result.step for result in self.results))
             merged, refused = merge(lineup, change, self.used | lineup.ids())
@@ -214,6 +246,18 @@ class Player:
                 self.held = None
             self.cond.notify_all()
             return EditResult(tuple(self.queue), tuple(refused))
+
+    def pause(self, reason: str) -> None:
+        require_reason(reason)
+        with self.cond:
+            self.pauses.add(reason)
+            self.cond.notify_all()
+
+    def resume(self, reason: str) -> None:
+        require_reason(reason)
+        with self.cond:
+            self.pauses.discard(reason)
+            self.cond.notify_all()
 
     def cancel(self, within_s: float) -> None:
         with self.cond:
@@ -308,7 +352,8 @@ class Player:
             self.observe_state()
             events = tuple(self.events)
             del self.events[: len(events)]
-            return Report(state, events, self.active_now(), tuple(step.id for step in self.queue), self.held)
+            pending = tuple(step.id for step in self.queue)
+            return Report(state, events, self.active_now(), pending, self.held, tuple(sorted(self.pauses)))
 
     def pointers_played(self) -> int:
         with self.cond:
@@ -333,7 +378,12 @@ class Player:
     def active_locked(self) -> bool:
         if self.playing is not None:
             return True
-        return bool(self.queue) and self.held is None and can_begin(self.queue[0], self.seen)
+        return self.may_begin()
+
+    def may_begin(self) -> bool:
+        if not self.queue or self.held is not None or self.pauses or self.halt_error is not None:
+            return False
+        return can_begin(self.queue[0], self.seen)
 
     def active_now(self) -> ActiveStep | None:
         if self.playing is None:
@@ -373,7 +423,7 @@ class Player:
                 if self.ended_pending is not None:
                     error, self.ended_pending = self.ended_pending, None
                     return error
-                if self.queue and self.held is None and self.halt_error is None and can_begin(self.queue[0], self.seen):
+                if self.may_begin():
                     return self.begin(self.queue.pop(0))
                 self.cond.wait(PLAYER_POLL_S)
         return None
@@ -388,7 +438,7 @@ class Player:
     def play(self, step: Step, stopped: threading.Event) -> None:
         try:
             self.session.keepalive()
-            value = step.action.run(self.controls, stopped)
+            value = step.action.run(self.controls_for(step), stopped)
         except PermissionMissing as lost:
             self.finish(step, None, lost, fatal=True, stopped=stopped.is_set())
         except Exception as error:
@@ -400,17 +450,24 @@ class Player:
                 stopped.wait(self.settle_s)
             self.finish(step, value, None, fatal=False, stopped=not ran_whole)
 
+    def controls_for(self, step: Step) -> Controls:
+        if self.trace_dir is None:
+            return self.controls
+        return replace(self.controls, trace_dir=self.trace_dir / step.id)
+
     def finish(self, step: Step, value: object, error: Exception | None, *, fatal: bool, stopped: bool) -> None:
         with self.cond:
+            if isinstance(step.action, Pointer) and (error is None or isinstance(error, PointerFailed)):
+                self.pointers += 1
             if error is None:
                 status = StepStatus.STOPPED if stopped else StepStatus.DONE
-                if isinstance(step.action, Pointer):
-                    self.pointers += 1
             elif stopped and not fatal:
                 status = StepStatus.STOPPED
             else:
                 status = StepStatus.FAILED
-            result = StepResult(step, status, value, error)
+            if status is StepStatus.FAILED:
+                self.failures[step.id] = self.failures.get(step.id, 0) + 1
+            result = StepResult(step, status, value, error, self.failures.get(step.id, 0))
             self.results.append(result)
             if fatal:
                 self.halt_locked(error)

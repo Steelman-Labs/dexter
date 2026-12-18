@@ -110,6 +110,12 @@ class WaylandDesktop:
                 return
             self.press_keysyms([keysym])
 
+    def require_keys(self, keys: Sequence[str]) -> None:
+        if not keys:
+            raise ValueError("no keys given")
+        for name in keys:
+            keysym_for_key(name)
+
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
         if not keys:
             raise ValueError("no keys given")

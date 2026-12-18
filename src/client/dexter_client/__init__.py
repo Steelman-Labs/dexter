@@ -26,19 +26,24 @@ from dexter_client.discovery import (
     ServerNotFound,
     check_hosted_key,
     discover,
+    hosted_models,
     verify_address,
 )
 from dexter_client.errors import (
     BatchEnded,
+    BatchHeld,
     Cancelled,
     KeyRefused,
     NotReady,
+    PointerFailed,
     SessionBusy,
     SessionEnded,
     SessionError,
     StaleFrame,
     TakeoverLost,
     UserTookControl,
+    frame_place,
+    pointer_outcome,
 )
 from dexter_client.events import (
     ActiveStep,
@@ -57,10 +62,26 @@ from dexter_client.events import (
     StepsNotPlayed,
     StepStatus,
 )
-from dexter_client.frame import Frame, ImageLimits
-from dexter_client.permissions import Permission, PermissionMissing, Permissions
+from dexter_client.frame import Frame, ImageLimits, shown_size
+from dexter_client.permissions import Permission, PermissionMissing, Permissions, ensure_permissions
 from dexter_client.player import Batch
 from dexter_client.session import CloseResult, DexterSession, SessionHolder, connect, open_session
+from vla_client.screen import MouseButton, ScreenPoint, WindowInfo
+from vla_client.session import (
+    ApiError,
+    EndRule,
+    LinkLoss,
+    ModelInfo,
+    ModelState,
+    Phase,
+    PointerEnd,
+    PointerHow,
+    Press,
+    ProbeOutcome,
+    SessionState,
+    WheelTurn,
+)
+from vla_protocol import Rect
 
 __all__ = [
     "DEFAULT_LOCAL_URL",
@@ -75,6 +96,7 @@ __all__ = [
     "ActiveStep",
     "Batch",
     "BatchEnded",
+    "BatchHeld",
     "BatchResult",
     "BatchStatus",
     "Cancelled",
@@ -101,6 +123,12 @@ __all__ = [
     "Permissions",
     "Adapter",
     "Pointer",
+    "PointerEnd",
+    "PointerFailed",
+    "PointerHow",
+    "Press",
+    "EndRule",
+    "WheelTurn",
     "Refusal",
     "RefusalReason",
     "Report",
@@ -128,5 +156,21 @@ __all__ = [
     "connect",
     "discover",
     "open_session",
+    "ApiError",
+    "LinkLoss",
+    "ModelInfo",
+    "ModelState",
+    "MouseButton",
+    "Phase",
+    "ProbeOutcome",
+    "Rect",
+    "ScreenPoint",
+    "SessionState",
+    "WindowInfo",
+    "ensure_permissions",
+    "frame_place",
+    "hosted_models",
+    "pointer_outcome",
+    "shown_size",
     "verify_address",
 ]

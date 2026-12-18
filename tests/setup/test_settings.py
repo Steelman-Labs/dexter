@@ -76,3 +76,20 @@ def test_a_hosted_address_without_a_saved_key_is_broken(tmp_path):
     (tmp_path / SETUP_FILE).write_text(json.dumps({"url": "https://api.example"}))
     with pytest.raises(ValueError, match="needs a key"):
         SavedSetup(tmp_path).load()
+
+
+def test_the_model_is_read_from_the_environment_and_empty_reads_as_none(monkeypatch):
+    monkeypatch.setenv("DEXTER_MODEL", "dexter-2")
+    assert "dexter-2" == Settings(_env_file=None).model
+    monkeypatch.setenv("DEXTER_MODEL", "")
+    assert None is Settings(_env_file=None).model
+
+
+def test_a_saved_model_round_trips(tmp_path, memory_keyring):
+    saved = SavedSetup(tmp_path)
+    saved.save(ServerAddress("https://api.example", "secret", "dexter-2"))
+    assert {"url": "https://api.example", "model": "dexter-2"} == json.loads((tmp_path / SETUP_FILE).read_text())
+    assert ServerAddress("https://api.example", "secret", "dexter-2") == saved.load()
+    saved.save(ServerAddress("https://api.example", "secret"))
+    assert {"url": "https://api.example"} == json.loads((tmp_path / SETUP_FILE).read_text())
+    assert None is saved.load().model

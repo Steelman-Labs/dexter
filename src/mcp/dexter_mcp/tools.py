@@ -109,11 +109,21 @@ class PointerSpec(StepSpec):
     )
     timeout_s: float = Field(default=DEFAULT_POINTER_TIMEOUT_S, gt=0, le=MAX_POINTER_TIMEOUT_S)
     end: Literal["release", "status"] = "release"
+    needs_input: bool = Field(
+        default=True,
+        description="False for a hover, which never presses or scrolls. Otherwise a pointer that ends with no press "
+        "and no scroll fails and holds the batch.",
+    )
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
         view = as_view(self.view)
         return Pointer(
-            self.instruction, main_display if view is None else view, self.timeout_s, EndRule(self.end), id=self.id
+            self.instruction,
+            main_display if view is None else view,
+            self.timeout_s,
+            EndRule(self.end),
+            needs_input=self.needs_input,
+            id=self.id,
         )
 
 
@@ -179,9 +189,15 @@ class KeySpec(StepSpec):
 class WaitSpec(StepSpec):
     tool: Literal["wait"] = Field(description="Hold the batch for some seconds.")
     seconds: float = Field(ge=0, le=MAX_WAIT_S)
+    still_s: float | None = Field(
+        default=None,
+        gt=0,
+        le=MAX_WAIT_S,
+        description="End the wait once the screen has changed and then stayed still this many seconds.",
+    )
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
-        return Wait(self.seconds, id=self.id)
+        return Wait(self.seconds, still_s=self.still_s, id=self.id)
 
 
 ActionSpec = Annotated[
@@ -303,7 +319,7 @@ class SessionTools:
             raise KeyRefusedError
         report = await anyio.to_thread.run_sync(session.report, 0)
         run = self.run
-        lines = [] if run is None else event_lines(report, run.main_display())
+        lines = [] if run is None else event_lines(report, run.main_display(), None)
         news = "".join(f"\nnews: {line}" for line in lines)
         raise Refused(
             f"the session ended ({ended_shown(error, session.state())}). Call close, then act to start a new session{news}"

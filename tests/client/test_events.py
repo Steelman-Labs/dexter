@@ -33,7 +33,7 @@ def test_a_refusal_names_the_kind_the_id_and_the_reason():
 def test_a_step_result_carries_the_step_status_value_and_error():
     step = Step("s1", Type("a"))
     error = RuntimeError("boom")
-    result = StepResult(step, StepStatus.FAILED, None, error)
+    result = StepResult(step, StepStatus.FAILED, None, error, 1)
     assert result.id == "s1"
     assert result.error is error
     assert {status.name for status in StepStatus} == {"DONE", "FAILED", "STOPPED"}

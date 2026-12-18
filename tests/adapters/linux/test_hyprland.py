@@ -318,6 +318,15 @@ def test_keys_go_through_the_virtual_keyboard(hypr, cursor):
     cursor.input.press_keys.assert_called_once_with(["cmd", "2"])
 
 
+def test_require_keys_matches_press_keys_and_sends_nothing(hypr, cursor):
+    hypr.require_keys(["cmd", "2"])
+    with pytest.raises(ValueError, match="no keys"):
+        hypr.require_keys([])
+    with pytest.raises(ValueError, match="unknown key"):
+        hypr.require_keys(["ctrl", "é"])
+    cursor.input.press_keys.assert_not_called()
+
+
 @pytest.fixture
 def fake_wtype(tmp_path, monkeypatch):
     """A wtype that records its input and sleeps for FAKE_WTYPE_S seconds."""

@@ -1,19 +1,23 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
+from vla_client.screen import ScreenPoint
 from vla_client.session import KeyRefused as ServerKeyRefused
-from vla_client.session import SessionState
+from vla_client.session import PointerEnd, SessionState
 
 if TYPE_CHECKING:
     from dexter_client.adapter import Holder
+    from dexter_client.frame import Frame
     from dexter_client.permissions import Permission
 
 __all__ = [
     "BatchEnded",
+    "BatchHeld",
     "Cancelled",
     "KeyRefused",
     "NotReady",
     "PermissionMissing",
+    "PointerFailed",
     "ScreenBusy",
     "SessionBusy",
     "SessionEnded",
@@ -74,6 +78,13 @@ class BatchEnded(SessionError):
         super().__init__("The batch has ended. Submit a new batch.")
 
 
+class BatchHeld(SessionError):
+
+    def __init__(self, step_id: str) -> None:
+        self.step_id = step_id
+        super().__init__(f"The batch is held at {step_id}. The edit did not change it.")
+
+
 class Cancelled(SessionError):
 
     def __init__(self) -> None:
@@ -102,6 +113,48 @@ class SessionEnded(SessionError):
 
 class UserTookControl(SessionEnded):
     pass
+
+
+def screen_place(point: ScreenPoint) -> str:
+    return f"screen point ({point.x}, {point.y})"
+
+
+def frame_place(frame: "Frame | None") -> Callable[[ScreenPoint], str]:
+    def place(point: ScreenPoint) -> str:
+        if frame is None:
+            return screen_place(point)
+        if not frame.covers(point):
+            return f"{screen_place(point)}, outside this frame"
+        x, y = frame.pixel(point)
+        return f"pixel ({x}, {y}) of this frame"
+
+    return place
+
+
+def pointer_input(end: PointerEnd, place: Callable[[ScreenPoint], str] = screen_place) -> str:
+    if not end.acted:
+        return "no press and no scroll"
+    parts = [f"{press.button.value} press at {place(press.point)}" for press in end.presses]
+    if end.scrolls:
+        net = sum(turn.ticks for turn in end.scrolls)
+        where = place(end.scrolls[0].point)
+        if net == 0:
+            parts.append(f"scrolls up and down that cancel out at {where}")
+        else:
+            parts.append(f"{abs(net)} scroll ticks {'down' if net < 0 else 'up'} at {where}")
+    return ", ".join(parts)
+
+
+def pointer_outcome(end: PointerEnd, place: Callable[[ScreenPoint], str] = screen_place) -> str:
+    tries = "" if end.tries == 1 else f" over {end.tries} tries"
+    return f"{end.how.value} after {end.seconds:g} s{tries}, {pointer_input(end, place)}"
+
+
+class PointerFailed(SessionError):
+
+    def __init__(self, end: PointerEnd) -> None:
+        self.end = end
+        super().__init__(f"the pointer did not do its job: {pointer_outcome(end)}")
 
 
 class TakeoverLost(SessionError):

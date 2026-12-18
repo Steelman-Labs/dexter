@@ -129,10 +129,13 @@ class HyprlandDesktop:
         self.link.require_open()
         ipc.type_text(text, stopped)
 
-    def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
+    def require_keys(self, keys: Sequence[str]) -> None:
         if not keys:
             raise ValueError("no keys given")
         resolve_keys(keys)
+
+    def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
+        self.require_keys(keys)
         if stopped.is_set():
             return
         # Not wtype: Hyprland would match its binds against the wrong keycodes.

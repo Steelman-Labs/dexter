@@ -13,6 +13,7 @@ from dexter_client import (
     Move,
     PermissionMissing,
     Pointer,
+    PointerFailed,
     Refusal,
     RefusalReason,
     Report,
@@ -29,6 +30,7 @@ from dexter_client import (
     Wait,
 )
 from dexter_client.actions import DEFAULT_POINTER_TIMEOUT_S
+from dexter_client.errors import frame_place, pointer_outcome
 from dexter_mcp.config import (
     IMAGE_MAX_SIDE,
     IMAGE_MAX_TOKENS,
@@ -73,8 +75,8 @@ def news_line(state: SessionState) -> str:
     return f"session ready, model {state.model}"
 
 
-def pointer_line(end: PointerEnd) -> str:
-    return f"{end.how.value} after {end.seconds:g} s"
+def pointer_line(end: PointerEnd, frame: Frame | None) -> str:
+    return pointer_outcome(end, frame_place(frame))
 
 
 def shown_pointer(action: Pointer, main_display: Rect) -> str:
@@ -85,12 +87,19 @@ def shown_pointer(action: Pointer, main_display: Rect) -> str:
         parts.append(f"timeout_s={action.timeout_s!r}")
     if action.end is not EndRule.RELEASE:
         parts.append(f"end={action.end.value!r}")
+    if not action.needs_input:
+        parts.append("needs_input=False")
     return " ".join(["pointer", *parts])
 
 
 def shown_click(action: Click) -> str:
     times = "" if action.count == 1 else f" {action.count} times"
     return f"click {action.button}{times} at screen point ({action.at.x}, {action.at.y})"
+
+
+def shown_wait(action: Wait) -> str:
+    still = "" if action.still_s is None else f" still_s={action.still_s!r}"
+    return f"wait seconds={action.seconds!r}{still}"
 
 
 SHOWN = {
@@ -102,7 +111,7 @@ SHOWN = {
         f"drag from screen point ({action.start.x}, {action.start.y}) to ({action.end.x}, {action.end.y})"
     ),
     Move: lambda action: f"move to screen point ({action.to.x}, {action.to.y})",
-    Wait: lambda action: f"wait seconds={action.seconds!r}",
+    Wait: shown_wait,
 }
 
 
@@ -118,9 +127,9 @@ def shown_step(step: Step, main_display: Rect) -> str:
     return f"{step.id} {shown_action(step.action, main_display)}"
 
 
-def done_line(action: Action, value: object) -> str:
+def done_line(action: Action, value: object, frame: Frame | None) -> str:
     if isinstance(action, Pointer):
-        return pointer_line(value)
+        return pointer_line(value, frame)
     if isinstance(action, Key):
         return f"pressed {'+'.join(action.keys)}"
     if isinstance(action, Type):
@@ -138,19 +147,23 @@ def done_line(action: Action, value: object) -> str:
     raise TypeError(f"no text for the action {action!r}")
 
 
-def error_line(error: Exception) -> str:
-    return f"refused: {error}" if isinstance(error, Refused) else f"failed: {error}"
+def error_line(error: Exception, frame: Frame | None) -> str:
+    if isinstance(error, Refused):
+        return f"refused: {error}"
+    if isinstance(error, PointerFailed):
+        return f"failed, the pointer did not do its job: {pointer_line(error.end, frame)}"
+    return f"failed: {error}"
 
 
-def result_line(result: StepResult, *, held: bool) -> str:
+def result_line(result: StepResult, frame: Frame | None, *, held: bool) -> str:
     action = result.step.action
     if result.status is StepStatus.DONE:
-        return done_line(action, result.value)
+        return done_line(action, result.value, frame)
     if result.status is StepStatus.STOPPED:
         if result.error is not None:
-            return f"stopped, {error_line(result.error)}"
-        return "stopped" if isinstance(action, Wait) else done_line(action, result.value)
-    line = error_line(result.error)
+            return f"stopped, {error_line(result.error, frame)}"
+        return "stopped" if isinstance(action, Wait) else done_line(action, result.value, frame)
+    line = error_line(result.error, frame)
     return f"{line}; the batch is held at {result.id}" if held else line
 
 
@@ -172,7 +185,7 @@ def ended_shown(error: Exception, state: SessionState) -> str:
     return ended_lines(error)[0] if took_control(error) else state.shown()
 
 
-def event_lines(report: Report, main_display: Rect) -> list[str]:
+def event_lines(report: Report, main_display: Rect, frame: Frame | None) -> list[str]:
     lines: list[str] = []
     for event in report.events:
         if isinstance(event, StateChanged):
@@ -180,7 +193,8 @@ def event_lines(report: Report, main_display: Rect) -> list[str]:
         elif isinstance(event, CaptureRestarted):
             lines.append(event.restart.shown())
         elif isinstance(event, StepEnded):
-            lines.append(f"{shown_step(event.result.step, main_display)}: {result_line(event.result, held=event.held)}")
+            shown = shown_step(event.result.step, main_display)
+            lines.append(f"{shown}: {result_line(event.result, frame, held=event.held)}")
         elif isinstance(event, Refusal):
             lines.append(refusal_line(event))
         elif isinstance(event, StepsNotPlayed):
@@ -219,14 +233,15 @@ def build_content(
     extra: str | None = None,
 ) -> list[types.ContentBlock]:
     lines = [report.state.shown()]
-    lines += [f"news: {item}" for item in (*news, *event_lines(report, main_display))]
+    lines += [f"news: {item}" for item in (*news, *event_lines(report, main_display, frame))]
     if report.active is None:
         lines.append("playing: nothing")
     else:
         lines.append(f"playing: {shown_step(report.active.step, main_display)} for {report.active.seconds:.1f} s")
     lines += [f"queued: {shown_step(steps[step_id], main_display)}" for step_id in report.pending]
     if report.held is not None and report.state.phase in LIVE_PHASES:
-        held = f"{report.held.id} {error_line(report.held.error)}"
+        times = f", failed {report.held.failures} times" if report.held.failures > 1 else ""
+        held = f"{report.held.id} {error_line(report.held.error, frame)}{times}"
         lines.append(f"held: {held}. The next act with actions or remove plays on from the head of the queue.")
     lines += frame_lines(frame, frame_error)
     if extra is not None:

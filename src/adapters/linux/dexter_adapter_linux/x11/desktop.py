@@ -126,6 +126,9 @@ class X11Desktop:
             except KeyUnavailable as failure:
                 raise cannot_type(character, index) from failure
 
+    def require_keys(self, keys: Sequence[str]) -> None:
+        resolve_keys(keys)
+
     def press_keys(self, keys: Sequence[str], stopped: threading.Event) -> None:
         keysyms = resolve_keys(keys)
         if stopped.is_set():

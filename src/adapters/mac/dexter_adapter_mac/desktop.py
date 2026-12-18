@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import mss
 import Quartz
 from pynput import keyboard
+from pynput._util.darwin import get_unicode_to_keycode_map
 from pynput.keyboard import Controller as KeyboardController
 
 from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, MAX_CLICK_COUNT, TYPE_KEY_GAP_S
@@ -17,6 +18,7 @@ from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo,
 from vla_protocol import Rect
 
 PynputKey = keyboard.Key | keyboard.KeyCode
+KEYPAD_KEYCODES = range(0x41, 0x5D)
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +95,11 @@ def resolve_key(name: str) -> PynputKey:
     raise ValueError(f"unknown key {name!r}; use a pynput Key name or one character")
 
 
+def keypad_characters() -> frozenset[str]:
+    keys = get_unicode_to_keycode_map().items()
+    return frozenset(character for character, code in keys if code in KEYPAD_KEYCODES and character.isprintable())
+
+
 def resolve_keys(names: Sequence[str]) -> list[PynputKey]:
     if not names:
         raise ValueError("no keys given")
@@ -117,6 +124,7 @@ def window_info(window: dict) -> WindowInfo:
 class MacDesktop:
     def __init__(self) -> None:
         self.keys = KeyboardController()
+        self.keypad_characters = keypad_characters()
         self.held_keys: list[PynputKey] = []
         self.held_keys_lock = threading.Lock()
         self.left_down = False
@@ -250,12 +258,25 @@ class MacDesktop:
                 return
             if stopped.is_set():
                 return
+            if character in self.keypad_characters:
+                self.post_text(character)
+                continue
             try:
                 self.keys.type(character)
             except KeyboardController.InvalidCharacterException as error:
                 raise ValueError(
                     f"cannot type {character!r} at position {index}; the {index} characters before it were typed"
                 ) from error
+
+    def post_text(self, character: str) -> None:
+        for is_down in (True, False):
+            event = Quartz.CGEventCreateKeyboardEvent(None, 0, is_down)
+            Quartz.CGEventSetFlags(event, 0)
+            Quartz.CGEventKeyboardSetUnicodeString(event, len(character), character)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+
+    def require_keys(self, keys: Sequence[str]) -> None:
+        resolve_keys(keys)
 
     def press_keys(self, keys: Sequence[str], stopped: threading.Event) -> None:
         if stopped.is_set():
