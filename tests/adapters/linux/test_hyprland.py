@@ -1,3 +1,5 @@
+import ctypes
+import ctypes.util
 import io
 import os
 import string
@@ -14,7 +16,7 @@ pytest.importorskip("pywayland", reason="the Hyprland backend needs pywayland, w
 from dexter_adapter_linux.hyprland import capture, config, desktop, ipc
 from dexter_adapter_linux.hyprland.adapter import HyprlandAdapter
 from dexter_adapter_linux.hyprland.input import CompositorSilent, VirtualInput
-from dexter_adapter_linux.hyprland.keys import ALT, CHARACTERS, CTRL, SHIFT, SUPER, resolve_keys
+from dexter_adapter_linux.hyprland.keys import ALT, CHARACTERS, CTRL, KEYMAP, SHIFT, SUPER, resolve_keys
 from dexter_adapter_linux.hyprland.link import Link, TargetMissed
 from dexter_adapter_linux.hyprland.permissions import HyprlandPermissions
 from dexter_adapter_linux.hyprland.virtual_keyboard import VirtualKeyboard
@@ -496,7 +498,13 @@ def test_a_silent_compositor_fails_the_input_in_time_and_for_good():
             pointer.sync(timeout_s=0.1)
         assert time.monotonic() - start < 2
         with pytest.raises(RuntimeError, match="unusable"):
+            pointer.button(LEFT, down=True)
+        pointer.pointer.button.assert_not_called()
+        # A press may have reached the compositor before the sync timed out, so its release still goes out.
+        with pytest.raises(RuntimeError, match="unusable"):
             pointer.button(LEFT, down=False)
+        assert pointer.pointer.button.call_args.args[1:] == (LEFT, False)
+        pointer.pointer.frame.assert_called_once()
     finally:
         display.close()
 
@@ -556,3 +564,125 @@ def test_a_changed_display_size_fails_the_frame():
     Image.new("RGB", (10, 10)).save(output, "PPM")
     with pytest.raises(RuntimeError, match="geometry changed"):
         capture.decode(output.getvalue(), Rect(0, 0, 20, 10))
+
+
+def held_lock_then_stopped(link, action) -> threading.Event:
+    """Run action while a cursor poll holds the link's lock, and stop it before the lock is free."""
+    stopped = threading.Event()
+    with link.lock:
+        worker = threading.Thread(target=action, args=(stopped,))
+        worker.start()
+        time.sleep(0.05)
+        stopped.set()
+    worker.join(1)
+    assert not worker.is_alive()
+    return stopped
+
+
+def test_an_action_stopped_while_waiting_for_the_lock_sends_nothing(hypr, link, cursor):
+    held_lock_then_stopped(link, lambda stopped: hypr.press_keys(["ctrl", "a"], stopped))
+    held_lock_then_stopped(link, lambda stopped: hypr.move(ScreenPoint(90, 90), stopped))
+    held_lock_then_stopped(link, lambda stopped: hypr.set_button("left", down=True, stopped=stopped))
+    cursor.input.press_keys.assert_not_called()
+    cursor.input.move.assert_not_called()
+    cursor.input.button.assert_not_called()
+    assert hypr.held == set()
+
+
+def test_a_cursor_poll_waits_for_the_whole_pointer_command(hypr, link, cursor):
+    polled_at: list[int] = []
+
+    def poll_during_move(point, bounds):
+        cursor.moved(point, bounds)
+        poller = threading.Thread(target=lambda: (link.check(), polled_at.append(cursor.input.button.call_count)))
+        poller.start()
+        poller.join(0.1)
+
+    press = hypr.set_button
+
+    def slow_press(*args, **kwargs):
+        # Room for the poll, if the lock lets it in between the move and the press.
+        time.sleep(0.1)
+        press(*args, **kwargs)
+
+    cursor.input.move.side_effect = poll_during_move
+    hypr.set_button = slow_press
+    hypr.apply(MouseCommand(ScreenPoint(200, 200), True, False, 0))
+    deadline = time.monotonic() + 1
+    while not polled_at and time.monotonic() < deadline:
+        time.sleep(0.01)
+    # The poll that could report a takeover ran only once the press was sent.
+    assert polled_at == [1]
+
+
+@pytest.mark.parametrize(
+    ("mode", "scale", "logical"),
+    [
+        ((1920, 1080), 1, (1920, 1080)),
+        ((1920, 1080), 1.25, (1536, 864)),
+        ((2560, 1440), 1.33, (1920, 1080)),
+        ((3840, 2160), 1.33, (2880, 1620)),
+        ((2880, 1800), 1.67, (1728, 1080)),
+        ((1440, 2560), 1.33, (1080, 1920)),
+    ],
+)
+def test_a_rounded_scale_gives_the_exact_logical_size(mode, scale, logical):
+    assert ipc.logical_size(*mode, scale) == logical
+
+
+def test_wtype_reads_its_input_as_utf8_whatever_the_locale(fake_wtype, tmp_path, monkeypatch):
+    seen = tmp_path / "locale.txt"
+    script = tmp_path / "wtype_locale.py"
+    script.write_text(f"import os, sys\nsys.stdin.read()\nopen({str(seen)!r}, 'w').write(os.environ['LC_ALL'])\n")
+    monkeypatch.setattr(config, "WTYPE", (sys.executable, "-I", str(script)))
+    monkeypatch.setenv("LC_ALL", "C")
+    ipc.type_text("привет", threading.Event())
+    assert seen.read_text() == "C.UTF-8"
+
+
+@pytest.mark.parametrize("text", ["before\0after", "lone \ud800 surrogate"])
+def test_text_wtype_cannot_type_is_refused_before_any_is_typed(fake_wtype, monkeypatch, text):
+    monkeypatch.setattr(config, "TYPE_CHUNK_CHARS", 2)
+    with pytest.raises(ValueError, match="cannot type"):
+        ipc.type_text(text, threading.Event())
+    assert not fake_wtype.exists()
+
+
+def xkb_keysyms() -> dict[int, list[int]]:
+    """Compile KEYMAP with libxkbcommon and return the keysyms of each evdev code, by level."""
+    library = ctypes.util.find_library("xkbcommon")
+    if library is None:
+        pytest.skip("libxkbcommon is not installed")
+    xkb = ctypes.CDLL(library)
+    xkb.xkb_context_new.restype = ctypes.c_void_p
+    xkb.xkb_keymap_new_from_string.restype = ctypes.c_void_p
+    xkb.xkb_keymap_new_from_string.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+    xkb.xkb_keymap_key_get_syms_by_level.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_uint32)),
+    ]
+    keymap = xkb.xkb_keymap_new_from_string(xkb.xkb_context_new(0), KEYMAP.encode(), 1, 0)
+    assert keymap, "libxkbcommon refused the keymap"
+    result = {}
+    for code in range(1, 248):
+        levels = []
+        for level in (0, 1):
+            syms = ctypes.POINTER(ctypes.c_uint32)()
+            count = xkb.xkb_keymap_key_get_syms_by_level(ctypes.c_void_p(keymap), code + 8, 0, level, ctypes.byref(syms))
+            levels.append(syms[0] if count else 0)
+        result[code] = levels
+    return result
+
+
+def test_the_keymap_gives_every_key_name_its_own_keysym():
+    keysyms = xkb_keysyms()
+    for i in range(1, 25):
+        # F1 is 0xffbe and the function keysyms are consecutive up to F35.
+        assert keysyms[resolve_keys([f"f{i}"])[1][0]][0] == 0xFFBD + i, f"f{i}"
+    for character, (code, shift) in CHARACTERS.items():
+        if character in " \n\t":
+            continue
+        assert keysyms[code][1 if shift else 0] == ord(character), repr(character)

@@ -3,6 +3,7 @@
 import threading
 import time
 from collections.abc import Callable
+from threading import Event
 
 from dexter_adapter_linux.hyprland import config, ipc
 from vla_client.screen import ScreenPoint
@@ -68,9 +69,12 @@ class Link:
         if self.closed:
             raise RuntimeError("the Hyprland session is closed")
 
-    def move(self, to: ScreenPoint) -> None:
+    def move(self, to: ScreenPoint, stopped: Event | None = None) -> None:
         with self.lock:
             self.require_open()
+            # Checked under the lock: a cursor poll can hold it while the action is stopped.
+            if stopped is not None and stopped.is_set():
+                return
             self.observe()
             self.input.move(to, self.bounds)
             actual = self.position()

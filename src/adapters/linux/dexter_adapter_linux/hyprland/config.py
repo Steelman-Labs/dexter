@@ -4,6 +4,8 @@ STOP_JOIN_S = TOOL_TIMEOUT_S + 1
 CURSOR_POLL_S = 0.04
 # Integer cursor coordinates can differ by one pixel after scaling.
 REACH_TOLERANCE_PX = 1
+# Hyprland reports a monitor's scale with two decimals.
+SCALE_ROUNDING = 0.005
 
 CLICK_HOLD_S = 0.03
 CLICK_GAP_S = 0.05
@@ -18,6 +20,7 @@ SCROLL_DISTANCE_PER_TICK = 15
 
 # Let the compositor deliver wtype's keymap before the first character.
 WTYPE = ("wtype", "-s", "30")
+WTYPE_LOCALE = "C.UTF-8"
 TOOLS = ("grim", "wtype")
 SESSION_VARIABLES = ("XDG_RUNTIME_DIR", "HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY")
 # A silent compositor must not hold the input lock that the watch and teardown need.

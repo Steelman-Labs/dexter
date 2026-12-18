@@ -49,12 +49,14 @@ class HyprlandDesktop:
     def position(self) -> ScreenPoint:
         return self.link.position()
 
-    def set_button(self, button: ButtonName, *, down: bool) -> None:
+    def set_button(self, button: ButtonName, *, down: bool, stopped: Event | None = None) -> None:
         code = config.BUTTON_CODES[button]
         with self.link.lock:
             if down == (code in self.held):
                 return
             self.link.require_open()
+            if down and stopped is not None and stopped.is_set():
+                return
             if down:
                 # Held before it is sent: a press that fails halfway still gets its release.
                 self.held.add(code)
@@ -66,17 +68,17 @@ class HyprlandDesktop:
                 self.held.discard(code)
 
     def apply(self, command: MouseCommand) -> None:
-        self.link.move(command.position)
-        self.set_button("left", down=command.left_down)
-        self.set_button("right", down=command.right_down)
-        if command.scroll_ticks:
-            with self.link.lock:
+        # One lock for the whole command: the watch cannot report a takeover between its move and its press.
+        with self.link.lock:
+            self.link.move(command.position)
+            self.set_button("left", down=command.left_down)
+            self.set_button("right", down=command.right_down)
+            if command.scroll_ticks:
                 self.link.require_open()
                 self.link.input.scroll(command.scroll_ticks)
 
     def move(self, to: ScreenPoint, stopped: Event) -> None:
-        if not stopped.is_set():
-            self.link.move(to)
+        self.link.move(to, stopped)
 
     def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
         if not 1 <= count <= config.MAX_CLICK_COUNT:
@@ -85,7 +87,7 @@ class HyprlandDesktop:
         for index in range(count):
             if stopped.is_set():
                 return
-            self.set_button(button, down=True)
+            self.set_button(button, down=True, stopped=stopped)
             try:
                 stopped.wait(config.CLICK_HOLD_S)
             finally:
@@ -97,13 +99,13 @@ class HyprlandDesktop:
         self.move(start, stopped)
         if stopped.is_set():
             return
-        self.set_button("left", down=True)
+        self.set_button("left", down=True, stopped=stopped)
         try:
             stopped.wait(config.DRAG_HOLD_S)
             for point in drag_path(start, end):
                 if stopped.is_set():
                     return
-                self.link.move(point)
+                self.link.move(point, stopped)
                 stopped.wait(config.DRAG_STEP_S)
         finally:
             self.set_button("left", down=False)
@@ -136,9 +138,10 @@ class HyprlandDesktop:
 
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
         self.require_keys(keys)
-        if stopped.is_set():
-            return
         # Not wtype: Hyprland would match its binds against the wrong keycodes.
         with self.link.lock:
             self.link.require_open()
+            # Checked under the lock: a cursor poll can hold it while the action is stopped.
+            if stopped.is_set():
+                return
             self.link.input.press_keys(keys)

@@ -15,7 +15,10 @@ KEYMAP = (
     '  xkb_keycodes { include "evdev+aliases(qwerty)" };\n'
     '  xkb_types { include "complete" };\n'
     '  xkb_compat { include "complete" };\n'
-    '  xkb_symbols { include "pc+us+inet(evdev)" };\n'
+    '  xkb_symbols { include "pc+us+inet(evdev)"\n'
+    # inet(evdev) gives most of F13 to F24 media and touchpad keysyms; the key names mean the function keys.
+    + "".join(f"    replace key <FK{i}> {{ [ F{i} ] }};\n" for i in range(13, 25))
+    + "  };\n"
     "};\n"
 )
 # Real modifier masks of the keymap above.

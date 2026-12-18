@@ -90,10 +90,17 @@ class VirtualInput:
         self.sync()
 
     def button(self, code: int, *, down: bool) -> None:
-        self.require_usable()
-        self.pointer.button(millis(), code, down)
+        if down or self.broken is None:
+            self.require_usable()
+            self.pointer.button(millis(), code, down)
+            self.pointer.frame()
+            self.sync()
+            return
+        # A press whose sync timed out may have reached the compositor: its release still goes out, unconfirmed.
+        self.pointer.button(millis(), code, False)
         self.pointer.frame()
-        self.sync()
+        self.display.flush()
+        self.require_usable()
 
     def scroll(self, ticks: int) -> None:
         self.require_usable()
