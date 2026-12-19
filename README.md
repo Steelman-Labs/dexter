@@ -105,15 +105,28 @@ Important: make sure to expose a TCP port over the usual HTTP.
 
 ### GPU on Windows
 
-On Windows x64, use `setup` to choose a local GPU. If you have both NVIDIA and Intel Arc, NVIDIA appears first. Run `setup` again to switch. Each GPU backend has its own server environment and both share the model cache.
+On Windows x64, choose NVIDIA or Intel Arc in `setup` and use `act` as usual. If you have both, run `setup` again to switch. The plugin keeps separate environments and shares the downloaded model.
 
 #### Intel Arc (experimental)
 
-Choose **This PC (Intel Arc, experimental)** to run Dexter locally on integrated or discrete Arc graphics. [Intel's PyTorch 2.10 guide](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-10.html) lists supported Windows 11 hardware and driver requirements. The plugin has been tested end to end on an Intel Arc B390.
+Choose **This PC (Intel Arc, experimental)** for integrated or discrete Arc graphics. The first `act` installs PyTorch XPU and checks the GPU. Each time the server starts, Dexter reports the name and index of the first Arc GPU visible to PyTorch. See [Intel's Windows driver requirements](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-10.html).
 
-The first `act` installs the pinned XPU packages, checks the GPU before downloading the model and runs a prediction. This can take several minutes. At each server start, Dexter selects the first Intel Arc GPU visible to PyTorch and reports its name and XPU index. If no Arc is available, setup stops. Check the Intel graphics driver and retry.
+<details>
+<summary>Run the Intel Arc server manually</summary>
 
-Close any Dexter server already listening on port 8765, or choose **My own server** to connect to it.
+From a fresh checkout, run these commands in PowerShell and choose **My own server** in the plugin.
+
+```powershell
+cd src/server
+uv sync --frozen --no-dev --no-install-package torch --no-install-package torchvision
+uv pip install --python .venv --torch-backend=xpu --only-binary=:all: --no-deps --require-hashes -r requirements-xpu-win.txt
+uv pip check --python .venv
+uv run --no-sync dexter-server serve --host 127.0.0.1 --port 8765 --device intel-arc
+```
+
+To select a specific GPU, replace `intel-arc` with its PyTorch device, such as `xpu:1`. Keep `--no-sync` so uv preserves the XPU packages.
+
+</details>
 
 #### NVIDIA
 

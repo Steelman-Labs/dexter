@@ -454,13 +454,14 @@ class Installer:
             missing.append(Download("server source", size))
             required += size
             lock = self.remote.lock(self.version)
-        if device == INTEL_GPU or not (release / "server" / ".venv" / "pyvenv.cfg").is_file():
-            size = environment_bytes(lock, self.system, self.machine, xpu=device == INTEL_GPU)
+        xpu = device == INTEL_GPU
+        if xpu or not (release / "server" / ".venv" / "pyvenv.cfg").is_file():
+            size = environment_bytes(lock, self.system, self.machine, xpu=xpu)
             missing.append(Download("server packages", size))
-            if device == INTEL_GPU:
-                required += XPU_UNPACKED_BYTES + (size - XPU_DOWNLOAD_BYTES) * UNPACKED_PER_DOWNLOADED
-            else:
-                required += size * UNPACKED_PER_DOWNLOADED
+            if xpu:
+                required += XPU_UNPACKED_BYTES
+                size -= XPU_DOWNLOAD_BYTES
+            required += size * UNPACKED_PER_DOWNLOADED
         model = self.missing_model_bytes()
         if model:
             missing.append(Download("model", model))
@@ -510,28 +511,7 @@ class Installer:
         self.step("server packages", sync, log, cancel)
         if plan.device == INTEL_GPU:
             progress("Installing PyTorch for Intel Arc")
-            python = str(server_dir / ".venv")
-            # Only replace the skipped CUDA builds and add their pinned XPU runtime.
-            install = [
-                self.uv,
-                "pip",
-                "install",
-                "--python",
-                python,
-                "--torch-backend=xpu",
-                "--only-binary=:all:",
-                "--no-deps",
-                "--require-hashes",
-                "-r",
-                str(server_dir / XPU_REQUIREMENTS),
-            ]
-            self.step("Intel XPU packages", install, log, cancel)
-            self.step("server dependencies", [self.uv, "pip", "check", "--python", python], log, cancel)
-            check = run_command(self.uv, server_dir, self.layout.env_file, "python", "-I", "-c", XPU_CHECK)
-            try:
-                self.step("Intel GPU check", check, log, cancel)
-            except InstallError as error:
-                raise InstallError(f"Check the Intel graphics driver or choose another server. {error}") from error
+            self.install_xpu(server_dir, log, cancel)
         progress("Downloading the model")
         download = run_command(self.uv, server_dir, self.layout.env_file, "python", "-I", "-c", DOWNLOAD_SCRIPT)
         self.step("model download", download, log, cancel)
@@ -540,6 +520,22 @@ class Installer:
         self.step("prediction", probe, log, cancel)
         self.layout.ready_file(folder).write_text(json.dumps({"version": self.version, "device": plan.device}))
         return self.finish(Installed(self.version, plan.device, server_dir))
+
+    def install_xpu(self, server_dir: Path, log: Path, cancel: threading.Event) -> None:
+        python = str(server_dir / ".venv")
+        # Install only the skipped PyTorch builds and their pinned XPU runtime.
+        install = [
+            self.uv, "pip", "install", "--python", python,
+            "--torch-backend=xpu", "--only-binary=:all:", "--no-deps", "--require-hashes",
+            "-r", str(server_dir / XPU_REQUIREMENTS),
+        ]
+        self.step("Intel XPU packages", install, log, cancel)
+        self.step("server dependencies", [self.uv, "pip", "check", "--python", python], log, cancel)
+        check = run_command(self.uv, server_dir, self.layout.env_file, "python", "-I", "-c", XPU_CHECK)
+        try:
+            self.step("Intel GPU check", check, log, cancel)
+        except InstallError as error:
+            raise InstallError(f"Check the Intel graphics driver or choose another server. {error}") from error
 
     def finish(self, installed: Installed) -> Installed:
         pointer = self.layout.current.with_name("current.tmp")

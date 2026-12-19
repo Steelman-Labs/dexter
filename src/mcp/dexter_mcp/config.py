@@ -3,8 +3,8 @@ import sys
 SERVER_NAME = "dexter"
 INTEL_CHOICE = "This PC (Intel Arc, experimental)"
 INTEL_DONE = (
-    "Dexter-1 will use the first Intel Arc GPU visible to PyTorch. The first act installs the server, "
-    "runs a prediction and reports the GPU name. Initial setup can take several minutes."
+    "Dexter-1 is set up to run on this PC's Intel Arc GPU. The first act installs the server and downloads "
+    "the model. That can take several minutes."
 )
 INTEL_UNAVAILABLE = "The saved Intel Arc GPU is unavailable. Check the graphics driver or choose another server."
 DISTRIBUTION = "dexter-mcp"

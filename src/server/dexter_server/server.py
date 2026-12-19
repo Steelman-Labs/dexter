@@ -199,7 +199,7 @@ def main() -> None:
 @click.option(
     "--device",
     required=True,
-    help=f"A torch device such as cuda:0 or xpu:0, intel-arc for automatic Arc selection, or {MLX_DEVICE} for Apple silicon.",
+    help=f"A torch device such as cuda:0 or xpu:0, intel-arc for the first Arc GPU, or {MLX_DEVICE} for Apple silicon.",
 )
 @click.option(
     "--settings",
