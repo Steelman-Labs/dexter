@@ -111,7 +111,7 @@ If `search_focus` failed and the frame shows the field at the top, send:
 
 If Dexter-1 missed the target, replace that step with a raw mouse action. Its coordinates are pixels of the last returned frame. Raw actions can share a batch with Dexter-1 actions.
 
-For raw `click`, use `button` as `left` or `right` and `count: 2` for a double-click. A raw `scroll` uses `notches`; negative values scroll down.
+For raw `click`, use `button` as `left` or `right` and `count: 2` for a double-click. A raw `scroll` uses `notches`; negative values scroll down. One notch moves a page in Chrome 120 pixels.
 
 Change the queue through `act`:
 

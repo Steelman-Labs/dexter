@@ -45,7 +45,7 @@ from vla_protocol import (
     encode,
 )
 
-PLAY = PlayNumbers(button_threshold=0.5, cursor_deadzone=0.001, scroll_threshold=0.05, scroll_gain=1.0)
+PLAY = PlayNumbers(button_threshold=0.5, cursor_deadzone=0.001, scroll_threshold=0.05)
 SCHEDULE = ImageSchedule(request_stride=4, images_per_request=1, image_stride=1, image_on_every_capture=True)
 RECT = Rect(100, 50, 1000, 600)
 DISPLAY = Rect(0, 0, 1512, 982)

@@ -8,7 +8,7 @@ from pynput.keyboard import Key, KeyCode
 from dexter_adapter_mac import desktop as desktop_module
 from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, TYPE_KEY_GAP_S
 from tests.adapters.mac.mac_events import Recorder, click_state_of, kind_of, point_of
-from vla_client.screen import ButtonName, Desktop, ScreenPoint
+from vla_client.screen import ButtonName, Desktop, MouseCommand, ScreenPoint
 
 LEFT_DOWN, LEFT_UP = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp
 RIGHT_DOWN, RIGHT_UP = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp
@@ -263,3 +263,12 @@ def test_a_chord_that_has_shift_gets_no_second_shift():
 def test_a_lower_case_letter_and_a_capital_off_the_us_block_get_no_shift():
     assert desktop_module.resolve_keys(["z"]) == [KeyCode.from_vk(0x06)]
     assert desktop_module.resolve_keys(["É"]) == [KeyCode.from_char("É")]
+
+
+@pytest.mark.parametrize(("ticks", "lines"), [(1, 3), (-1, -3), (-4, -12)])
+def test_a_notch_is_three_lines_so_a_chrome_page_moves_120_pixels(desktop, posted, ticks, lines):
+    desktop.apply(MouseCommand(ScreenPoint(30, 40), left_down=False, right_down=False, scroll_ticks=ticks))
+
+    [event] = [e for e in posted.events if kind_of(e) == Quartz.kCGEventScrollWheel]
+    assert Quartz.CGEventGetIntegerValueField(event, Quartz.kCGScrollWheelEventDeltaAxis1) == lines
+    assert Quartz.CGEventGetIntegerValueField(event, Quartz.kCGScrollWheelEventIsContinuous) == 0

@@ -99,7 +99,7 @@ class MousePolicy:
             released.add(MouseButton.RIGHT)
         self.left_down = wanted.left_down
         self.right_down = wanted.right_down
-        self.scroll_accumulator += wanted.scroll * self.play.scroll_gain
+        self.scroll_accumulator += wanted.scroll
         scroll_ticks = math.trunc(self.scroll_accumulator)
         self.scroll_accumulator -= scroll_ticks
         self.unreported_scroll = max(self.unreported_scroll, wanted.scroll, key=abs)

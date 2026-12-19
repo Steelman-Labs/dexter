@@ -51,7 +51,7 @@ For the hosted API, set `DEXTER_MODEL` to a model name that `GET /api/vla/models
 #### What the launchers need
 
 - macOS: the launcher installs the plugin with `uv` from this repository. Grant Screen Recording and Accessibility when macOS asks.
-- Windows: Windows x64 and nothing beyond PowerShell. Windows on ARM is not supported, because the screen capture package has no ARM64 build. The launcher downloads a pinned `uv`, Python 3.13 and the release wheels into the plugin data folder.
+- Windows: Windows x64 and nothing beyond PowerShell. To scroll, set the mouse wheel to scroll multiple lines at a time in Settings, Bluetooth & devices, Mouse. Dexter refuses a scroll under the one screen setting. Windows on ARM is not supported, because the screen capture package has no ARM64 build. The launcher downloads a pinned `uv`, Python 3.13 and the release wheels into the plugin data folder.
 - Linux: `curl` or `wget`, `sha256sum` and `tar`. The launcher downloads the same files as on Windows. No compiler or `git` is needed. The Linux wheels need glibc 2.39 or newer, such as Ubuntu 24.04, on x86_64 or aarch64.
 
 #### Linux desktops

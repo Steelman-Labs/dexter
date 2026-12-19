@@ -55,7 +55,6 @@ SERVER_CONFIG = ServerConfigMessage(
         button_threshold=0.5,
         cursor_deadzone=0.001,
         scroll_threshold=0.05,
-        scroll_gain=1.0,
     ),
     combine=CombineRule(CombineRuleName.PLAY_TO_END, {}),
 )
@@ -209,9 +208,9 @@ def test_every_message_survives_a_round_trip(message):
     assert message == decode(encode(message))
 
 
-def test_only_version_106_is_served():
-    assert (106,) == SERVED_VERSIONS
-    assert PROTOCOL_VERSION == 106
+def test_only_version_107_is_served():
+    assert (107,) == SERVED_VERSIONS
+    assert PROTOCOL_VERSION == 107
     assert PROTOCOL_VERSION == msgpack.unpackb(encode(MAC))["protocol_version"]
     other = msgpack.packb({"type": "config", "protocol_version": 16, "task": "x"})
     assert 16 == msgpack.unpackb(other)["protocol_version"]
@@ -297,7 +296,7 @@ class StandInServer:
         except ConnectionClosed:
             return
         if msgpack.unpackb(first).get("protocol_version") not in SERVED_VERSIONS:
-            ws.close(CLOSE_REFUSED, "This server serves vla-protocol versions 106.")
+            ws.close(CLOSE_REFUSED, "This server serves vla-protocol versions 107.")
 
 
 def test_a_server_without_a_key_is_found():
@@ -362,7 +361,7 @@ def test_platform_wire_values_are_stable():
 
 def test_a_config_names_any_platform_as_a_plain_name():
     raw = msgpack.packb(
-        {"type": "config", "protocol_version": 106, "package_version": "0.1.2", "platform": "freebsd", "features": []}
+        {"type": "config", "protocol_version": 107, "package_version": "0.1.2", "platform": "freebsd", "features": []}
     )
     assert ConfigMessage("0.1.2", "freebsd") == decode(raw)
 

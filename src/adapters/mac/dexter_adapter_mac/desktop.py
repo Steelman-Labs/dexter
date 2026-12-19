@@ -16,8 +16,11 @@ from dexter_client.mouse import drag_path
 from vla_client.config import NORMAL_WINDOW_LAYER
 from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo, sizeable
 from vla_protocol import Rect
+from vla_protocol.config import SCROLL_PX_PER_NOTCH
 
 PynputKey = keyboard.Key | keyboard.KeyCode
+CHROME_PX_PER_LINE = 40
+LINES_PER_NOTCH = SCROLL_PX_PER_NOTCH // CHROME_PX_PER_LINE
 KEYPAD_KEYCODES = range(0x41, 0x5D)
 
 logger = logging.getLogger(__name__)
@@ -256,7 +259,7 @@ class MacDesktop:
 
     def scroll(self, ticks: int) -> None:
         point = self.commanded_point()
-        event = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, ticks)
+        event = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, ticks * LINES_PER_NOTCH)
         Quartz.CGEventSetLocation(event, (point.x, point.y))
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
