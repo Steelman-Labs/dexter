@@ -15,6 +15,7 @@ from dexter_mcp.config import (
     HOSTED_ACCESS_TEXT,
     HOSTED_CHOICE,
     HOSTED_KEY_TEXT,
+    INTEL_CHOICE,
     JOIN_CHOICE,
     KEY_FORM,
     MODEL_TEXT,
@@ -26,7 +27,7 @@ from dexter_mcp.config import (
 from dexter_mcp.forms import Ask, with_note
 from dexter_mcp.waitlist import JoinWaitlist, ask_to_join
 from dexter_setup.flow import InvalidInput, Selection, own_address, this_computer_address
-from dexter_setup.settings import DEFAULT_OWN_URL, HOSTED_URL
+from dexter_setup.settings import DEFAULT_OWN_URL, HOSTED_URL, INTEL_GPU
 from vla_client.session import ModelInfo
 
 DEFAULT_MARK = " (default)"
@@ -62,6 +63,7 @@ class SetupFlow:
         offer_this_computer: bool,
         offer_display_change: bool = False,
         local_note: str | None = None,
+        intel_note: str | None = None,
     ) -> None:
         self.ask = ask
         self.probe = probe
@@ -69,7 +71,12 @@ class SetupFlow:
         self.join = join
         self.list_models = list_models
         self.local_note = local_note
-        self.choices = [THIS_MAC_CHOICE, OWN_CHOICE, HOSTED_CHOICE] if offer_this_computer else [OWN_CHOICE, HOSTED_CHOICE]
+        self.intel_note = intel_note
+        self.local_choice = f"{THIS_MAC_CHOICE} (NVIDIA)" if intel_note is not None else THIS_MAC_CHOICE
+        self.choices = [self.local_choice] if offer_this_computer else []
+        if intel_note is not None:
+            self.choices.append(INTEL_CHOICE)
+        self.choices.extend([OWN_CHOICE, HOSTED_CHOICE])
         if offer_display_change:
             self.choices.append(CHANGE_DISPLAY_CHOICE)
         self.requested_email: str | None = None
@@ -90,12 +97,18 @@ class SetupFlow:
         while True:
             text = choice_text(self.choices)
             if self.local_note is not None:
-                text = f"{text} {THIS_MAC_CHOICE}: {self.local_note}"
+                text = f"{text} {self.local_choice}: {self.local_note}"
+            if self.intel_note is not None:
+                text = f"{text} {INTEL_CHOICE}: {self.intel_note}"
             answer = await self.ask(with_note(note, text), where)
+            if answer["server"] not in self.choices:
+                raise InvalidInput("Select one of the available servers.")
             if answer["server"] == CHANGE_DISPLAY_CHOICE:
                 return DisplayChange()
-            if answer["server"] == THIS_MAC_CHOICE:
+            if answer["server"] == self.local_choice:
                 return this_computer_address()
+            if answer["server"] == INTEL_CHOICE:
+                return this_computer_address(INTEL_GPU)
             if answer["server"] != HOSTED_CHOICE:
                 return await self.own()
             access = await self.ask(HOSTED_ACCESS_TEXT, HOSTED_ACCESS_FORM)

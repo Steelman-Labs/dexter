@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 class LocalRuntime(Protocol):
     def describe(self) -> str | None: ...
 
-    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> None: ...
+    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> str | None: ...
 
     def close(self) -> None: ...
 
@@ -78,13 +78,13 @@ class InstalledRuntime:
         except httpx.HTTPError as error:
             return f"The size of the download could not be checked: {error}"
 
-    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> None:
+    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> str | None:
         if self.server is None:
             installer = self.installer_for_this_computer()
             installed = installer.install(log.info, self.cancel)
             command = frozen_server_command(installer.uv, installed, installed.device)
             self.server = LocalServer(self.hooks, command, self.logs)
-        self.server.ensure_running(within_s, on_wait)
+        return self.server.ensure_running(within_s, on_wait)
 
     def close(self) -> None:
         self.cancel.set()

@@ -105,7 +105,32 @@ Important: make sure to expose a TCP port over the usual HTTP.
 
 ### GPU on Windows
 
-The pytorch server also runs on Windows with an NVIDIA GPU. On Windows, `uv sync` takes torch and torchvision with CUDA 12.8 from the PyTorch index:
+On Windows x64, choose NVIDIA or Intel Arc in `setup` and use `act` as usual. If you have both, run `setup` again to switch. The plugin keeps separate environments and shares the downloaded model.
+
+#### Intel Arc (experimental)
+
+Choose **This PC (Intel Arc, experimental)** for integrated or discrete Arc graphics. The first `act` installs PyTorch XPU and checks the GPU. Each time the server starts, Dexter reports the name and index of the first Arc GPU visible to PyTorch. See [Intel's Windows driver requirements](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-10.html).
+
+<details>
+<summary>Run the Intel Arc server manually</summary>
+
+From a fresh checkout, run these commands in PowerShell and choose **My own server** in the plugin.
+
+```powershell
+cd src/server
+uv sync --frozen --no-dev --no-install-package torch --no-install-package torchvision
+uv pip install --python .venv --torch-backend=xpu --only-binary=:all: --no-deps --require-hashes -r requirements-xpu-win.txt
+uv pip check --python .venv
+uv run --no-sync dexter-server serve --host 127.0.0.1 --port 8765 --device intel-arc
+```
+
+To select a specific GPU, replace `intel-arc` with its PyTorch device, such as `xpu:1`. Keep `--no-sync` so uv preserves the XPU packages.
+
+</details>
+
+#### NVIDIA
+
+For a manual NVIDIA installation, `uv sync` on Windows selects the CUDA 12.8 builds of PyTorch and torchvision.
 ```
 cd src/server
 uv sync

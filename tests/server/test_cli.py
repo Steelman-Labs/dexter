@@ -72,7 +72,7 @@ def served(tiny_model, monkeypatch):
     loads, settings = [], []
     monkeypatch.setattr(cli, "load_runner", lambda folder, device: loads.append((folder, device)) or "runner")
 
-    async def serve_until_stopped(runner, served_settings, key, host, port):
+    async def serve_until_stopped(runner, served_settings, key, host, port, label, device_report):
         settings.append(served_settings)
 
     monkeypatch.setattr(cli, "serve_until_stopped", serve_until_stopped)

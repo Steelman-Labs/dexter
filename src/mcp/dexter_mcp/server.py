@@ -3,7 +3,7 @@ import importlib.metadata
 import logging
 import shutil
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,7 +16,6 @@ from dexter_client import (
     CloseResult,
     Permission,
     PermissionMissing,
-    ServerAddress,
     SessionHolder,
     check_hosted_key,
     hosted_models,
@@ -27,6 +26,8 @@ from dexter_mcp.config import (
     DISPLAY_CHANGED,
     DISTRIBUTION,
     INSTRUCTIONS,
+    INTEL_DONE,
+    INTEL_UNAVAILABLE,
     LOG_RETENTION_S,
     NO_FORMS,
     SERVER_NAME,
@@ -48,7 +49,7 @@ from dexter_mcp.tools import (
 )
 from dexter_mcp.waitlist import JoinWaitlist, Usage, join_waitlist, offer_waitlist
 from dexter_setup.flow import Configuration, Selection, Source, commit
-from dexter_setup.settings import SavedSetup
+from dexter_setup.settings import INTEL_GPU, SavedSetup
 from mcp import types
 from vla_client.session import Refused, probe_server
 
@@ -112,15 +113,24 @@ class App:
         self.counted: CloseResult | None = None
         self.setup_lock = anyio.Lock()
         self.local_start_lock = anyio.Lock()
-        if configuration.address is not None:
-            self.configure(configuration.address, runs_here=configuration.runs_here)
+        if configuration.local_device == INTEL_GPU and self.system.intel is None:
+            self.configuration = Configuration(Source.SAVED, None, False, INTEL_UNAVAILABLE)
+            self.setup_note = INTEL_UNAVAILABLE
+        elif configuration.runs_here and configuration.local_device is None and not system.local and system.intel:
+            self.setup_note = "The saved NVIDIA GPU is unavailable. Select Intel Arc or another server."
+            self.configuration = Configuration(Source.SAVED, None, False, self.setup_note)
+        elif configuration.address is not None:
+            self.configure()
 
-    def configure(self, address: ServerAddress, *, runs_here: bool) -> None:
+    def configure(self) -> None:
         self.close()
-        if runs_here:
-            if self.system.local is None:
+        address = self.configuration.address
+        assert address is not None
+        if self.configuration.runs_here:
+            factory = self.system.intel if self.configuration.local_device == INTEL_GPU else self.system.local
+            if factory is None:
                 raise ValueError(THIS_MAC_UNSUPPORTED)
-            self.local = self.system.local()
+            self.local = factory()
         self.hosted = address.hosted
         self.holder = None
         self.tools = None
@@ -192,7 +202,10 @@ class App:
             if self.local_start_lock.locked():
                 raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
             async with self.local_start_lock:
-                await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
+                gpu = await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
+                if gpu:
+                    message = f"Dexter-1 is running on {gpu}."
+                    done = f"{done} {message}" if done else message
         self.ask = ask
         deliberate_close = name == "close" and tools.held() and tools.ended_text() is None
         try:
@@ -218,10 +231,10 @@ class App:
             return []
         return [text_block(f"The user joined the waitlist for the Dexter-1 4B API. We will reply to {email}.")]
 
-    async def local_note(self) -> str | None:
-        if self.system.local is None:
+    async def local_note(self, factory: Callable[[], LocalRuntime] | None) -> str | None:
+        if factory is None:
             return None
-        return await anyio.to_thread.run_sync(lambda: self.system.local().describe())
+        return await anyio.to_thread.run_sync(lambda: factory().describe())
 
     async def set_up(self, ask: Ask | None) -> str:
         if self.configuration.source is Source.ENVIRONMENT:
@@ -236,7 +249,8 @@ class App:
             self.list_models,
             offer_this_computer=self.system.local is not None,
             offer_display_change=self.system.change_display is not None,
-            local_note=await self.local_note(),
+            local_note=await self.local_note(self.system.local),
+            intel_note=await self.local_note(self.system.intel),
         )
         try:
             outcome = await flow.run(self.setup_note)
@@ -251,12 +265,10 @@ class App:
         selection: Selection = outcome
         self.configuration = commit(self.saved, self.configuration, selection)
         self.setup_note = None
-        await anyio.to_thread.run_sync(
-            lambda: self.configure(selection.address, runs_here=selection.runs_here)
-        )
+        await anyio.to_thread.run_sync(self.configure)
         address = selection.address
         if selection.runs_here:
-            done = THIS_MAC_DONE
+            done = INTEL_DONE if selection.local_device == INTEL_GPU else THIS_MAC_DONE
         elif address.hosted:
             done = "Dexter-1 is set up with the Steelman hosted API."
         else:

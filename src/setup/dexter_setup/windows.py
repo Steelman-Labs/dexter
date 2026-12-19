@@ -1,4 +1,5 @@
 import ctypes
+import os
 import platform
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from typing import BinaryIO
 
 from dexter_setup.install import STOP_WITHIN_S, cuda_device
 from dexter_setup.local_server import LocalServerError
+from dexter_setup.settings import INTEL_GPU
 
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
@@ -22,6 +24,40 @@ INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 RESUME_FAILED = 0xFFFFFFFF
 TERMINATED_BY_SETUP = 1
 ULONG_PTR = ctypes.c_size_t
+
+
+class DISPLAY_DEVICEW(ctypes.Structure):
+    _fields_ = (
+        ("cb", wintypes.DWORD),
+        ("DeviceName", wintypes.WCHAR * 32),
+        ("DeviceString", wintypes.WCHAR * 128),
+        ("StateFlags", wintypes.DWORD),
+        ("DeviceID", wintypes.WCHAR * 128),
+        ("DeviceKey", wintypes.WCHAR * 128),
+    )
+
+
+def intel_arc_available() -> bool:
+    # The setup process has no torch. Confirm XPU support in the installed server.
+    if sys.platform != "win32" or platform.machine().lower() not in ("amd64", "x86_64"):
+        return False
+    enumerate_device = ctypes.WinDLL("user32").EnumDisplayDevicesW
+    declare(
+        enumerate_device,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(DISPLAY_DEVICEW),
+        wintypes.DWORD,
+    )
+    adapter = DISPLAY_DEVICEW(cb=ctypes.sizeof(DISPLAY_DEVICEW))
+    index = 0
+    while enumerate_device(None, index, ctypes.byref(adapter), 0):
+        name = adapter.DeviceString.casefold()
+        if "intel" in name and "arc" in name:
+            return True
+        index += 1
+    return False
 
 
 class IO_COUNTERS(ctypes.Structure):
@@ -189,15 +225,25 @@ def resume_thread(thread_id: int) -> None:
 
 
 class WindowsHooks:
-    def __init__(self, cuda: Callable[[], str] = cuda_device, stop_within_s: float = STOP_WITHIN_S) -> None:
+    def __init__(
+        self, cuda: Callable[[], str] = cuda_device, stop_within_s: float = STOP_WITHIN_S, *, intel: bool = False
+    ) -> None:
         self.cuda = cuda
+        self.intel = intel
         self.stop_within_s = stop_within_s
         self.jobs: dict[int, KillOnCloseJob] = {}
 
     def device(self) -> str:
         if platform.system() != "Windows":
             raise LocalServerError("These hooks run the Dexter-1 server on Windows only.")
-        return self.cuda()
+        if self.intel:
+            if not intel_arc_available():
+                raise LocalServerError("Windows did not report an Intel Arc GPU. Check the Intel graphics driver.")
+            return INTEL_GPU
+        try:
+            return self.cuda()
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise LocalServerError(f"Could not query the NVIDIA driver: {error}") from error
 
     def spawn(self, command: list[str], log: BinaryIO) -> subprocess.Popen[bytes]:
         job = KillOnCloseJob()
@@ -207,6 +253,7 @@ class WindowsHooks:
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
+                env={**os.environ, "UV_PROJECT_ENVIRONMENT": ".venv"} if self.intel else None,
                 creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
             )
         except BaseException:

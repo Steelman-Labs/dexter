@@ -1,0 +1,24 @@
+# Windows x64, CPython 3.13. Install over the frozen server environment without CUDA torch/torchvision.
+# Update these wheels and their SHA-256 hashes together with the Windows PyTorch versions in uv.lock.
+dpcpp-cpp-rt==2025.3.1 --hash=sha256:d853f3a0a44432ac03ff0a75ac2f28615773c64d5891ac1bc4eb63af7409219d
+intel-cmplr-lib-rt==2025.3.1 --hash=sha256:dbae2c6d5163b8e5cfe20946cf6c63b65b05847bb79e33303bf2e35f86fd8523
+intel-cmplr-lib-ur==2025.3.1 --hash=sha256:f34122b85a5e7747566643719fde8a547f7f8e73994c2b8c539c2c789d708f02
+intel-cmplr-lic-rt==2025.3.1 --hash=sha256:c6d327bdc5a5dd28473181caf716348890e2c6daf07da86d4e036c38a9810199
+intel-opencl-rt==2025.3.1 --hash=sha256:f91556db0590d3169a9ef183e1081ad414d29d23d809835ffa531621c8dd1f2e
+intel-openmp==2025.3.1 --hash=sha256:bf325e802d9f52f95ca8d2558bb66f30d1839aed30426533063a78a3587e9035
+intel-pti==0.15.0 --hash=sha256:8b894cb650c0dfc30723beca4a469b59af66e9ae460b759c8d2c1f78d05a2163
+intel-sycl-rt==2025.3.1 --hash=sha256:a663c9d42a02492c2c159d33c82822e2329f7e46be508ad37bdc3e7940515fe5
+mkl==2025.3.0 --hash=sha256:2dbf81b016150c2ce418d80707dcce11d0e3c56f20e1d54813174e7665405561
+onemkl-license==2025.3.0 --hash=sha256:35a179620bcadbcc3d17d74f7f72cab75889f3736b89685f6a68158325b65e91
+onemkl-sycl-blas==2025.3.0 --hash=sha256:e594c19b43e5d0bc496352d2111851b5e722c08047f16841dfdcc7e0a36c1d63
+onemkl-sycl-dft==2025.3.0 --hash=sha256:28347c15c737f131d4d261adb65cee7eb11d8a55d225ba1e8c99cfc24c040fd3
+onemkl-sycl-lapack==2025.3.0 --hash=sha256:54ede6283cd2f0300c8ee5f97a3487c1cecab322493108b016ae057b3865e6ce
+onemkl-sycl-rng==2025.3.0 --hash=sha256:ae32b40d10a018e183a8e3a96df86842f92e75e08e5ded416aabdccb7e75919a
+onemkl-sycl-sparse==2025.3.0 --hash=sha256:a3e200ec012ff66a5da08f516df6a02223b4e76fed1e1454865958889e9f64c8
+pyelftools==0.33 --hash=sha256:f215ad5f47d3f1373a21496a6c9e0707c622840d0622f23ff7ce08678b020036
+tbb==2022.3.0 --hash=sha256:bb893f5772855ff2fd21867cb5c2806cb7d2960a178e660b342bc6a706a6ebf4
+tcmlib==1.4.1 --hash=sha256:5202a1fd8541182fbd4ef72848784e4bf94340152d7ddff33d401d30930fa53c
+torch==2.10.0+xpu --hash=sha256:2b4b56dd6c792aef82006904fa888692e3782e4ae5da27526801bad4898f05a5
+torchvision==0.25.0+xpu --hash=sha256:1c4b44b36a557f7381e3076fb8843366742238648441d607c8d049c6da0f8886
+triton-xpu==3.6.0 --hash=sha256:ef733f3dd2a0aa5d33cf8af6f34ea4e1614f3189fe7d76a920f4b1a15d1eee09
+umf==1.0.2 --hash=sha256:695b6be076a7bd2037b0cdbe5ee025f9ae74934cc78bdf25df8b52e8f746e457

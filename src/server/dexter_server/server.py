@@ -31,6 +31,7 @@ from dexter_server.config import (
     WEBSOCKET_ROUTE,
     WRONG_KEY,
 )
+from dexter_server.intel import select_arc
 from dexter_server.model_settings import ModelSettings, ModelSettingsError, load_model_settings
 from dexter_server.runner import ModelDirError, ModelRunner, Runner, download_model_dir
 from dexter_server.session import CallClock, Connection, build_thin_config
@@ -152,18 +153,26 @@ def stop_on_signals(loop: asyncio.AbstractEventLoop, stop: Callable[[], None]) -
 
 
 async def serve_until_stopped(
-    runner: Runner, settings: ModelSettings, key: str | None, host: str, port: int
+    runner: Runner,
+    settings: ModelSettings,
+    key: str | None,
+    host: str,
+    port: int,
+    label: str,
+    device_report: Path | None,
 ) -> None:
     server = SessionServer(runner, settings, key)
     stop_on_signals(asyncio.get_running_loop(), server.stop)
     keyed = "with a key" if key else "without a key"
-    await server.run(
-        host,
-        port,
-        lambda: process_log.info(
-            "serving on ws://%s:%d%s, %s", host, port, WEBSOCKET_ROUTE, keyed
-        ),
-    )
+
+    def on_open() -> None:
+        # A concurrent server could have taken the port while we loaded the model.
+        if device_report is not None:
+            with device_report.open("x", encoding="utf-8") as report:
+                report.write(label)
+        process_log.info("serving on ws://%s:%d%s, %s", host, port, WEBSOCKET_ROUTE, keyed)
+
+    await server.run(host, port, on_open)
 
 
 def load_runner(model_dir: Path, device: str) -> Runner:
@@ -190,7 +199,7 @@ def main() -> None:
 @click.option(
     "--device",
     required=True,
-    help=f"A torch device such as cuda:0, or {MLX_DEVICE} for Apple silicon.",
+    help=f"A torch device such as cuda:0 or xpu:0, intel-arc for the first Arc GPU, or {MLX_DEVICE} for Apple silicon.",
 )
 @click.option(
     "--settings",
@@ -199,8 +208,18 @@ def main() -> None:
     type=click.Path(path_type=Path, dir_okay=False),
     help=f"A {SETTINGS_FILE} to serve in place of the model's own.",
 )
-def serve(host: str, port: int, device: str, settings_path: Path | None) -> None:
+@click.option("--device-report", type=click.Path(path_type=Path, dir_okay=False), hidden=True)
+def serve(
+    host: str, port: int, device: str, settings_path: Path | None, device_report: Path | None
+) -> None:
     key = read_key()
+    label = device
+    if device == "intel-arc":
+        try:
+            device, name = select_arc()
+        except RuntimeError as error:
+            raise click.ClickException(str(error)) from error
+        label = f"{name} ({device})"
     try:
         model_dir = download_model_dir()
         settings_path = settings_path or model_dir / SETTINGS_FILE
@@ -209,8 +228,8 @@ def serve(host: str, port: int, device: str, settings_path: Path | None) -> None
         runner = load_runner(model_dir, device)
     except (ModelDirError, ModelSettingsError) as error:
         raise click.ClickException(str(error)) from error
-    process_log.info("loaded the model on %s", device)
-    asyncio.run(serve_until_stopped(runner, settings, key, host, port))
+    process_log.info("loaded the model on %s", label)
+    asyncio.run(serve_until_stopped(runner, settings, key, host, port, label, device_report))
 
 
 if __name__ == "__main__":

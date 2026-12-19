@@ -32,12 +32,14 @@ class Configuration:
     address: ServerAddress | None
     runs_here: bool
     error: str | None
+    local_device: str | None = None
 
 
 @dataclass(frozen=True)
 class Selection:
     address: ServerAddress
     runs_here: bool
+    local_device: str | None = None
 
 
 def load_configuration(settings: Settings, saved: SavedSetup) -> Configuration:
@@ -52,11 +54,12 @@ def load_configuration(settings: Settings, saved: SavedSetup) -> Configuration:
     try:
         address = saved.load()
         runs_here = saved.runs_here() if address is not None else False
+        local_device = saved.local_device() if runs_here else None
     except ValueError as error:
         return Configuration(Source.SAVED, None, False, str(error))
     if address is None:
         return Configuration(Source.NONE, None, False, None)
-    return Configuration(Source.SAVED, address, runs_here, None)
+    return Configuration(Source.SAVED, address, runs_here, None, local_device)
 
 
 def server_choices(*, local_supported: bool) -> list[ServerChoice]:
@@ -64,8 +67,8 @@ def server_choices(*, local_supported: bool) -> list[ServerChoice]:
     return [ServerChoice.THIS_COMPUTER, *own_or_hosted] if local_supported else own_or_hosted
 
 
-def this_computer_address() -> Selection:
-    return Selection(ServerAddress(DEFAULT_OWN_URL, None), runs_here=True)
+def this_computer_address(device: str | None = None) -> Selection:
+    return Selection(ServerAddress(DEFAULT_OWN_URL, None), runs_here=True, local_device=device)
 
 
 def own_address(url: str, key: str | None) -> Selection:
@@ -94,5 +97,5 @@ def commit(saved: SavedSetup, current: Configuration, selection: Selection | Non
         raise ValueError(
             "The server is set by DEXTER_SERVER_URL in the environment. Change it there and restart the MCP."
         )
-    saved.save(selection.address, runs_here=selection.runs_here)
-    return Configuration(Source.SAVED, selection.address, selection.runs_here, None)
+    saved.save(selection.address, runs_here=selection.runs_here, local_device=selection.local_device)
+    return Configuration(Source.SAVED, selection.address, selection.runs_here, None, selection.local_device)
