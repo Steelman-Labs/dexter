@@ -350,10 +350,11 @@ def test_an_mlx_fp16_fire_of_the_published_model_acts_as_its_recorded_run(
 
 
 @pytest.mark.slow
-def test_published_model_on_intel_arc():
+def test_published_model_on_intel_arc(monkeypatch):
     if sys.platform != "win32" or not torch.xpu.is_available():
         pytest.skip("requires a Windows Intel Arc GPU and XPU wheels")
     device, _ = select_arc()
+    monkeypatch.setattr(hub, "HF_HUB_OFFLINE", False)
     model = ModelRunner.load(download_model_dir(), device, CAPTURE_SIZES)
     assert {p.device for p in model.backend.policy.parameters()} == {torch.device(device)}
     for index in range(len(EXPECTED)):
