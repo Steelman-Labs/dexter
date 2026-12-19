@@ -473,6 +473,19 @@ def test_a_play_asks_for_no_model_call_once_a_status_ends_it(rig, status, reques
         started.close(PointerHow.STOPPED)
 
 
+def test_a_status_play_whose_step_ends_with_the_button_down_hands_back_with_the_button_up(rig):
+    drag = [(0.2, 0.2, 1.0, 0, 0), (0.5, 0.5, 1.0, 0, 0), (0.9, 0.9, 1.0, 0, 0)]
+    with rig() as play:
+        started = play.start(end_rule=EndRule.STATUS)
+        play.arrive(drag, read=-2, status=StepStatus.COMPLETE)
+        play.frames(0, 1, 2)
+        assert started.ended
+        assert play.finished().how is PointerHow.COMPLETE
+        commands = play.desktop.mouse.applied
+        assert [command.left_down for command in commands] == [True, True, True, False]
+        assert commands[-2].position == commands[-1].position
+
+
 def test_a_capture_that_raises_ends_the_play_and_releases_the_inputs(rig, monkeypatch):
     with rig(parked=False) as play:
         released = play.desktop.released
@@ -555,8 +568,29 @@ def test_the_next_request_waits_out_the_step_and_the_stride(stride, before, mess
 def test_a_dropped_request_is_asked_again_on_the_next_frame():
     player = StepPlayer(server_config(ImageSchedule(4, 1, 1, image_on_every_capture=True)), RECT, FakeMouse(), view=RECT)
     assert _requested(player, [0]) == [0]
-    player.request_dropped()
+    player.request_dropped(0)
     assert _requested(player, [1, 2]) == [1]
+
+
+def test_a_dropped_request_is_taken_back_by_its_frame_after_a_later_request_went_out():
+    player = StepPlayer(server_config(ImageSchedule(4, 1, 1, image_on_every_capture=True)), RECT, FakeMouse(), view=RECT)
+    assert _requested(player, [0]) == [0]
+    player.take_step(rows_message(1, [_row(0.1)] * 2, read_frame=0), 1)
+    assert _requested(player, [10]) == [10]
+    player.take_step(rows_message(11, [_row(0.1)] * 2, read_frame=10), 11)
+    assert _requested(player, [20]) == [20]
+    player.request_dropped(10)
+    assert (player.last_request_frame, player.awaiting_step) == (20, True)
+    assert _requested(player, [21, 22]) == []
+
+
+def test_the_drop_of_the_newest_request_goes_back_to_the_one_before():
+    player = StepPlayer(server_config(ImageSchedule(4, 1, 1, image_on_every_capture=True)), RECT, FakeMouse(), view=RECT)
+    assert _requested(player, [0]) == [0]
+    player.take_step(rows_message(1, [_row(0.1)] * 2, read_frame=0), 1)
+    assert _requested(player, [10]) == [10]
+    player.request_dropped(10)
+    assert (player.last_request_frame, player.awaiting_step) == (0, False)
 
 
 def test_a_request_frame_the_full_send_queue_drops_is_asked_again(rig, monkeypatch):

@@ -3,7 +3,7 @@ set -eu
 
 UV_VERSION=0.13.13
 PYTHON_VERSION=3.13
-DEXTER_VERSION=0.1.2
+DEXTER_VERSION=0.1.3
 DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@v$DEXTER_VERSION#subdirectory=src/mcp"
 RELEASE_URL="https://github.com/Steelman-Labs/dexter/releases/download/v$DEXTER_VERSION"
 LINUX_GLIBC_TAG=manylinux_2_39

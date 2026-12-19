@@ -35,6 +35,7 @@ from dexter_server.config import (
     PRETRAINED_FILES,
     PROCESSOR_DIR,
     PROCESSOR_FILES,
+    SETTINGS_FILE,
 )
 from vla_protocol.messages import ROW_WIDTH
 
@@ -73,6 +74,7 @@ class ModelDirError(Exception):
 
 def require_model_dir(model_dir: Path) -> Path:
     required = (
+        Path(SETTINGS_FILE),
         *(Path(PRETRAINED_DIR) / name for name in PRETRAINED_FILES),
         *(Path(PROCESSOR_DIR) / name for name in PROCESSOR_FILES),
     )

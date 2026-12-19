@@ -245,3 +245,21 @@ def test_named_keys_and_other_characters_resolve_as_pynput_does():
     assert desktop_module.resolve_key("é") == KeyCode.from_char("é")
     with pytest.raises(ValueError, match="unknown key"):
         desktop_module.resolve_key("hyper")
+
+
+def test_a_capital_letter_resolves_with_shift_before_it():
+    assert desktop_module.resolve_keys(["A"]) == [Key.shift, KeyCode.from_vk(0x00)]
+
+
+def test_shift_goes_in_just_before_the_first_capital_of_a_chord():
+    assert desktop_module.resolve_keys(["cmd", "Q"]) == [Key.cmd, Key.shift, KeyCode.from_vk(0x0C)]
+
+
+def test_a_chord_that_has_shift_gets_no_second_shift():
+    assert desktop_module.resolve_keys(["shift", "A"]) == [Key.shift, KeyCode.from_vk(0x00)]
+    assert desktop_module.resolve_keys(["A", "shift_r"]) == [Key.shift_r, KeyCode.from_vk(0x00)]
+
+
+def test_a_lower_case_letter_and_a_capital_off_the_us_block_get_no_shift():
+    assert desktop_module.resolve_keys(["z"]) == [KeyCode.from_vk(0x06)]
+    assert desktop_module.resolve_keys(["É"]) == [KeyCode.from_char("É")]

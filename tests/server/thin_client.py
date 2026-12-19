@@ -1,11 +1,12 @@
 import time
 
-from dexter_server.config import MODEL_NAME, PLAY_NUMBERS
-from tests.server.support import jpeg
+from dexter_server.model_settings import load_model_settings
+from tests.server.support import SETTINGS_FIXTURE, jpeg
 from vla_protocol import messages as thin
 
-PLAY = PLAY_NUMBERS
-MODEL = MODEL_NAME
+SETTINGS = load_model_settings(SETTINGS_FIXTURE)
+PLAY = SETTINGS.play
+MODEL = SETTINGS.name
 DISPLAY = thin.Rect(0, 0, 1512, 982)
 NATIVE = thin.Rect(100, 50, 960, 512)
 CONFIG = thin.ConfigMessage("9.9.9", thin.Platform.MACOS)

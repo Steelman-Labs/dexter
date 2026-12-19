@@ -26,10 +26,13 @@ from dexter_server.config import (
     NOT_FOUND,
     PING_S,
     SESSION_OVER,
+    SETTINGS_FILE,
+    SETTINGS_VARIABLE,
     WEBSOCKET_ROUTE,
     WRONG_KEY,
 )
 from dexter_server.intel import select_arc
+from dexter_server.model_settings import ModelSettings, ModelSettingsError, load_model_settings
 from dexter_server.runner import ModelDirError, ModelRunner, Runner, download_model_dir
 from dexter_server.session import CallClock, Connection, build_thin_config
 
@@ -55,12 +58,13 @@ def key_matches(offered: str | None, key: str) -> bool:
 
 
 class SessionServer:
-    def __init__(self, runner: Runner, key: str | None):
+    def __init__(self, runner: Runner, settings: ModelSettings, key: str | None):
         if key == "":
             raise ValueError("the key must be None or a non-empty string")
         self.runner = runner
         self.key = key
-        self.thin_config = build_thin_config(runner.checkpoint)
+        self.thin_config = build_thin_config(runner.checkpoint, settings)
+        self.thresholds = settings.step_status
         self.checked_sizes: set[tuple[int, int]] = set()
         self.clock = CallClock()
         self.occupant: ServerConnection | None = None
@@ -110,7 +114,7 @@ class SessionServer:
             first = await ws.recv(decode=False)
         except ConnectionClosed:
             return
-        connection = Connection(ws, self.runner, self.thin_config, self.checked_sizes, self.clock)
+        connection = Connection(ws, self.runner, self.thin_config, self.thresholds, self.checked_sizes, self.clock)
         await connection.serve(first)
 
     def refusal_for(self, ws: ServerConnection) -> tuple[int, str] | None:
@@ -149,9 +153,15 @@ def stop_on_signals(loop: asyncio.AbstractEventLoop, stop: Callable[[], None]) -
 
 
 async def serve_until_stopped(
-    runner: Runner, key: str | None, host: str, port: int, label: str, device_report: Path | None
+    runner: Runner,
+    settings: ModelSettings,
+    key: str | None,
+    host: str,
+    port: int,
+    label: str,
+    device_report: Path | None,
 ) -> None:
-    server = SessionServer(runner, key)
+    server = SessionServer(runner, settings, key)
     stop_on_signals(asyncio.get_running_loop(), server.stop)
     keyed = "with a key" if key else "without a key"
 
@@ -191,8 +201,17 @@ def main() -> None:
     required=True,
     help=f"A torch device such as cuda:0 or xpu:0, intel-arc for automatic Arc selection, or {MLX_DEVICE} for Apple silicon.",
 )
-@click.option("--device-report", type=click.Path(path_type=Path), hidden=True)
-def serve(host: str, port: int, device: str, device_report: Path | None = None) -> None:
+@click.option(
+    "--settings",
+    "settings_path",
+    envvar=SETTINGS_VARIABLE,
+    type=click.Path(path_type=Path, dir_okay=False),
+    help=f"A {SETTINGS_FILE} to serve in place of the model's own.",
+)
+@click.option("--device-report", type=click.Path(path_type=Path, dir_okay=False), hidden=True)
+def serve(
+    host: str, port: int, device: str, settings_path: Path | None, device_report: Path | None
+) -> None:
     key = read_key()
     label = device
     if device == "intel-arc":
@@ -202,11 +221,15 @@ def serve(host: str, port: int, device: str, device_report: Path | None = None) 
             raise click.ClickException(str(error)) from error
         label = f"{name} ({device})"
     try:
-        runner = load_runner(download_model_dir(), device)
-    except ModelDirError as error:
+        model_dir = download_model_dir()
+        settings_path = settings_path or model_dir / SETTINGS_FILE
+        settings = load_model_settings(settings_path)
+        process_log.info("model settings from %s: %s", settings_path, settings)
+        runner = load_runner(model_dir, device)
+    except (ModelDirError, ModelSettingsError) as error:
         raise click.ClickException(str(error)) from error
     process_log.info("loaded the model on %s", label)
-    asyncio.run(serve_until_stopped(runner, key, host, port, label, device_report))
+    asyncio.run(serve_until_stopped(runner, settings, key, host, port, label, device_report))
 
 
 if __name__ == "__main__":

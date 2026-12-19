@@ -2,8 +2,11 @@ from unittest.mock import Mock
 
 import pytest
 import torch
+from click.testing import CliRunner
 
 from dexter_server import intel, runner, server
+from dexter_server.model_settings import load_model_settings
+from tests.server.support import SETTINGS_FIXTURE
 
 
 @pytest.mark.parametrize(
@@ -57,9 +60,18 @@ def test_report_follows_the_actual_server_binding(tmp_path, monkeypatch, bound):
         if bound:
             on_open()
 
-    monkeypatch.setattr(server, "SessionServer", Mock(return_value=Mock(run=listen)))
-    server.serve.callback("localhost", 8765, "intel-arc", report)
+    session = Mock(return_value=Mock(run=listen))
+    monkeypatch.setattr(server, "SessionServer", session)
+    result = CliRunner().invoke(
+        server.main,
+        [
+            "serve", "--host", "localhost", "--port", "8765", "--device", "intel-arc",
+            "--settings", str(SETTINGS_FIXTURE), "--device-report", str(report),
+        ],
+    )
+    assert result.exit_code == 0, result.output
     loaded.assert_called_once_with(tmp_path, "xpu:1")
+    session.assert_called_once_with(loaded.return_value, load_model_settings(SETTINGS_FIXTURE), None)
     if bound:
         assert report.read_text(encoding="utf-8") == label
     else:

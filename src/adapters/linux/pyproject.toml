@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dexter-adapter-linux"
-version = "0.1.2"
+version = "0.1.3"
 description = "The Dexter-1 adapter for Linux under X11 and Wayland"
 requires-python = ">=3.11"
 license = "Apache-2.0"

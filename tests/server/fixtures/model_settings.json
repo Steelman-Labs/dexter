@@ -1,0 +1,6 @@
+{
+  "name": "dexter-test",
+  "play": {"button_threshold": 0.4, "cursor_deadzone": 0.002, "scroll_threshold": 0.06, "scroll_gain": 2.0},
+  "combine": {"name": "play_to_end", "numbers": {}},
+  "step_status": {"complete_threshold": 0.6, "impossible_threshold": 0.7}
+}

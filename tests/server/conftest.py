@@ -16,9 +16,11 @@ from dexter_server.config import (
     PRETRAINED_DIR,
     PROCESSOR_DIR,
     PROCESSOR_FILES,
+    SETTINGS_FILE,
 )
 from dexter_server.runner import ModelRunner
 from tests.server.fake_runner import FakeRunner
+from tests.server.support import SETTINGS_FIXTURE
 from tests.server.test_serve import Running
 from tests.server.tiny_checkpoint import HALF_STATS, build_policy, tiny_qwen_model_dir
 
@@ -79,6 +81,7 @@ def tiny_model(tmp_path_factory) -> Path:
     (processor / "merges.txt").write_text("#version: 0.2\n")
     (processor / "vocab.json").write_text("{}")
     assert {path.name for path in processor.iterdir()} == set(PROCESSOR_FILES)
+    shutil.copyfile(SETTINGS_FIXTURE, root / SETTINGS_FILE)
     return root
 
 

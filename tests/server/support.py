@@ -21,6 +21,7 @@ CHECKPOINT = ServerConfig(
 SERVED = ServedGrids(GridSpec(32, 65536, 518400), ((960, 512), (896, 544)))
 JPEG_QUALITY = 90
 PARITY_FIXTURES = Path(__file__).parent / "fixtures" / "parity"
+SETTINGS_FIXTURE = Path(__file__).parent / "fixtures" / "model_settings.json"
 
 
 def checkpoint(**changes) -> ServerConfig:

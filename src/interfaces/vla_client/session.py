@@ -7,6 +7,7 @@ import ssl
 import threading
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -499,7 +500,7 @@ class StepPlayer:
         self.policy = MousePolicy(config.play)
         self.steps: list[Step] = []
         self.last_request_frame: int | None = None
-        self.request_before: int | None = None
+        self.requested: list[int] = []
         self.awaiting_step = False
         self.request_after = 0
         self.last_observed_frame = -1
@@ -508,6 +509,7 @@ class StepPlayer:
         self.presses: list[Press] = []
         self.scrolls: list[WheelTurn] = []
         self.commanded: ScreenPoint | None = None
+        self.holding = False
         self.ending = False
 
     @property
@@ -552,16 +554,31 @@ class StepPlayer:
         command = decision.command
         if decision.released:
             command = replace(command, position=self.commanded_point())
-            self.released = self.end_rule is EndRule.RELEASE
-        self.require_in_view(command)
+        self.require_in_view_or_release(command)
+        if decision.released and self.end_rule is EndRule.RELEASE:
+            self.released = True
         self.mouse.apply(command)
         self.commanded = command.position
+        self.holding = command.left_down or command.right_down
         if command.left_down and not left_was_down:
             self.presses.append(Press(command.position, MouseButton.LEFT))
         if command.right_down and not right_was_down:
             self.presses.append(Press(command.position, MouseButton.RIGHT))
         if command.scroll_ticks != 0:
             self.scrolls.append(WheelTurn(command.position, command.scroll_ticks))
+
+    def require_in_view_or_release(self, command: MouseCommand) -> None:
+        try:
+            self.require_in_view(command)
+        except ActionFailed:
+            self.release_held()
+            raise
+
+    def release_held(self) -> None:
+        if not self.holding:
+            return
+        self.mouse.apply(MouseCommand(self.commanded_point(), False, False, 0))
+        self.holding = False
 
     def require_in_view(self, command: MouseCommand) -> None:
         if not (command.left_down or command.right_down or command.scroll_ticks != 0):
@@ -584,16 +601,18 @@ class StepPlayer:
         self.last_observed_frame = frame
         request = self.request_due(frame)
         if request:
-            self.request_before = self.last_request_frame
+            self.requested.append(frame)
             self.last_request_frame = frame
             self.awaiting_step = True
         x, y = screen_to_norm(position, self.rect)
         state = (x, y, float(self.policy.left_down), float(self.policy.right_down), self.policy.take_scroll())
         return Sample(state, request)
 
-    def request_dropped(self) -> None:
-        self.last_request_frame = self.request_before
-        self.awaiting_step = False
+    def request_dropped(self, frame: int) -> None:
+        self.requested.remove(frame)
+        self.last_request_frame = max(self.requested, default=None)
+        if not any(later > frame for later in self.requested):
+            self.awaiting_step = False
 
     def end_requests(self) -> None:
         self.ending = True
@@ -1395,7 +1414,7 @@ class Play:
             raise ActionFailed(restarts[-1].failure())
         sent = self.connection.send_obs(jpeg, sample.state, frame, captured_at, request=sample.request)
         if sample.request and not sent:
-            self.player.request_dropped()
+            self.player.request_dropped(frame)
         if sent and self.trace is not None:
             self.trace.frame(frame, jpeg)
 
@@ -1438,7 +1457,10 @@ class Play:
         cause = teardown.cause
         try:
             drain(self.connection.actions)
-            self.desktop.release_all()
+            try:
+                self.player.release_held()
+            finally:
+                self.desktop.release_all()
         except Exception as failed:
             cause = failed
             raise
@@ -1861,18 +1883,23 @@ class ThinSession:
         trace: PointerTrace | None,
     ) -> PointerEnd:
         started = time.monotonic()
-        tries_left = {PointerHow.TIMED_OUT: timeout_retries, PointerHow.COMPLETE: idle_replays}
+        deadline = started + timeout_s
+        allowed = {PointerHow.TIMED_OUT: timeout_retries, PointerHow.COMPLETE: idle_replays}
+        retried: Counter[PointerHow] = Counter()
         tries = 0
         while True:
             tries += 1
             if trace is not None:
                 trace.begin_try()
-            end = self.play_try(link, wanted, instruction, timeout_s, stopped, end_rule, idle_s, trace)
-            if end.acted or stopped.is_set() or tries_left.get(end.how, 0) == 0:
-                return replace(end, seconds=round(time.monotonic() - started, 2), tries=tries)
-            tries_left[end.how] -= 1
+            end = self.play_try(link, wanted, instruction, deadline - time.monotonic(), stopped, end_rule, idle_s, trace)
+            if end.acted or stopped.is_set() or time.monotonic() >= deadline:
+                break
+            if retried[end.how] >= allowed.get(end.how, 0) or tries > max(timeout_retries, idle_replays):
+                break
+            retried[end.how] += 1
             log.info("the pointer try %d ended %s with no input, so it plays again", tries, end.how.value)
             link = self.require_ready("the pointer action")
+        return replace(end, seconds=round(time.monotonic() - started, 2), tries=tries)
 
     def play_try(
         self,

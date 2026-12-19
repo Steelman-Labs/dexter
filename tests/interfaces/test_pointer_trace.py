@@ -72,10 +72,10 @@ def test_the_trace_holds_a_row_per_event_and_every_frame_sent(session_on, tmp_pa
 
 
 def test_a_try_played_again_writes_its_own_try_folder(session_on, tmp_path):
-    with FakeSessionServer() as server:
+    with FakeSessionServer(on_message=answering([OPEN] * 3)) as server:
         session = ready(session_on(ready_api(server.url)))
         trace = PointerTrace(tmp_path / "s1")
-        end = session.play_pointer("click", None, 0.3, threading.Event(), timeout_retries=1, trace=trace)
+        end = session.play_pointer("click", None, 3.0, threading.Event(), idle_s=0.2, timeout_retries=1, trace=trace)
     assert (end.how, end.tries) == (PointerHow.TIMED_OUT, 2)
     written = rows_of(tmp_path / "s1")
     assert [row["try"] for row in written if row["kind"] == "try_start"] == [1, 2]

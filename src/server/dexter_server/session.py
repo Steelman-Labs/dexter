@@ -23,19 +23,16 @@ from dexter_model.episode import (
     obs_history_native_offsets,
 )
 from dexter_server.config import (
-    COMPLETE_THRESHOLD,
     IMAGES_PER_REQUEST,
-    IMPOSSIBLE_THRESHOLD,
     MODEL_FAILED,
-    MODEL_NAME,
     NO_TASK_YET,
-    PLAY_NUMBERS,
     PROBE_INSTRUCTION,
     PROBE_SESSION,
     PROMPT_DEVICE,
     REFUSED,
     STEP_STATUSES,
 )
+from dexter_server.model_settings import ModelSettings, StepThresholds
 from dexter_server.runner import Fire, FireResult, Runner, ServerConfig
 from vla_protocol import messages as thin
 from vla_protocol.messages import Rect
@@ -192,7 +189,7 @@ def to_pixel_rect(rect: Rect) -> PixelRect:
     return PixelRect(rect.x, rect.y, rect.w, rect.h)
 
 
-def build_thin_config(served: ServerConfig) -> thin.ServerConfigMessage:
+def build_thin_config(served: ServerConfig, settings: ModelSettings) -> thin.ServerConfigMessage:
     schedule = thin.ImageSchedule(
         served.chunk_size,
         IMAGES_PER_REQUEST,
@@ -201,7 +198,7 @@ def build_thin_config(served: ServerConfig) -> thin.ServerConfigMessage:
     )
     combine = thin.CombineRule(thin.CombineRuleName.PLAY_STEPS, {})
     config = thin.ServerConfigMessage(
-        served.control_hz, schedule, PLAY_NUMBERS, combine, model=MODEL_NAME
+        served.control_hz, schedule, settings.play, combine, model=settings.name
     )
     return thin.ServerConfigMessage.from_map(config.to_map())
 
@@ -240,12 +237,14 @@ class Connection:
         ws: ServerConnection,
         runner: Runner,
         config: thin.ServerConfigMessage,
+        thresholds: StepThresholds,
         checked_sizes: set[tuple[int, int]],
         clock: CallClock,
     ):
         self.ws = ws
         self.runner = runner
         self.config = config
+        self.thresholds = thresholds
         self.checked_sizes = checked_sizes
         self.clock = clock
         self.model_lock = asyncio.Lock()
@@ -475,7 +474,7 @@ class Connection:
         self, call: ModelCall, result: FireResult, elapsed_ms: float
     ) -> None:
         first_frame_id = call.frame_id + self.runner.checkpoint.action_offset
-        status = decide_step_status(result.task_status)
+        status = decide_step_status(result.task_status, self.thresholds)
         await self.send(
             thin.ActionsMessage(
                 call.session_id,
@@ -509,7 +508,9 @@ def require_capture_size(frame: JpegFrame | None, capture: thin.Rect) -> None:
         )
 
 
-def decide_step_status(task_status: tuple[float, float, float]) -> thin.StepStatus:
+def decide_step_status(
+    task_status: tuple[float, float, float], thresholds: StepThresholds
+) -> thin.StepStatus:
     return STEP_STATUSES[
-        TaskStatus.crossed(task_status, COMPLETE_THRESHOLD, IMPOSSIBLE_THRESHOLD)
+        TaskStatus.crossed(task_status, thresholds.complete, thresholds.impossible)
     ]
