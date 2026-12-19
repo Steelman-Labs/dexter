@@ -23,6 +23,7 @@ from dexter_server.config import (
     PROCESSOR_DIR,
     WEIGHTS_FILE,
 )
+from dexter_server.intel import select_arc
 from dexter_server.runner import (
     Fire,
     ModelDirError,
@@ -336,9 +337,24 @@ def published_mlx():
 def test_an_mlx_fp16_fire_of_the_published_model_acts_as_its_recorded_run(
     published_mlx, index
 ):
+    assert_recorded_run(published_mlx, index)
+
+
+@pytest.mark.slow
+def test_published_model_on_intel_arc():
+    if sys.platform != "win32" or not torch.xpu.is_available():
+        pytest.skip("requires a Windows Intel Arc GPU and XPU wheels")
+    device, _ = select_arc()
+    model = ModelRunner.load(download_model_dir(), device, CAPTURE_SIZES)
+    assert {p.device for p in model.backend.policy.parameters()} == {torch.device(device)}
+    for index in range(len(EXPECTED)):
+        assert_recorded_run(model, index)
+
+
+def assert_recorded_run(model, index):
     want = EXPECTED[index]
     fire = load_parity_fire(index)
-    got = asyncio.run(published_mlx.fire(fire))
+    got = asyncio.run(model.fire(fire))
     _, height, width = decode_jpeg_chw(fire.jpegs[-1]).shape
     gap = np.abs(np.asarray(got.pointer_xy) - np.asarray(want["pointer_xy"])) * (
         width,

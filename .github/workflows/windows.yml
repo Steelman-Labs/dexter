@@ -21,3 +21,4 @@ jobs:
       - run: uv sync
       - run: uv run pytest -q tests/adapters/windows
       - run: uv run pytest -q tests/client --ignore=tests/client/test_file_lock.py
+      - run: uv run pytest -q tests/setup/test_windows_server.py tests/setup/test_intel.py tests/mcp/test_intel.py

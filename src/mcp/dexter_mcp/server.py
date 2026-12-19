@@ -202,7 +202,10 @@ class App:
             if self.local_start_lock.locked():
                 raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
             async with self.local_start_lock:
-                await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
+                gpu = await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
+                if gpu:
+                    message = f"Dexter-1 is running on {gpu}."
+                    done = f"{done} {message}" if done else message
         self.ask = ask
         deliberate_close = name == "close" and tools.held() and tools.ended_text() is None
         try:

@@ -1,3 +1,4 @@
+import re
 import tomllib
 from pathlib import Path
 from urllib.parse import urlparse
@@ -45,6 +46,23 @@ def dependency_markers(package, name):
 
 def server_package(lock):
     return packages(lock, "dexter-server")[0]
+
+
+def test_xpu_wheels_are_pinned_and_match_the_windows_pytorch_versions(lock):
+    requirements = (SERVER_DIR / "requirements-xpu-win.txt").read_text()
+    versions = {}
+    for line in requirements.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"([a-z0-9-]+)==([a-z0-9.+]+) --hash=sha256:[0-9a-f]{64}", line)
+        assert match, line
+        name, version = match.groups()
+        assert name not in versions
+        versions[name] = version
+    for name in ("torch", "torchvision"):
+        cuda = server_dependencies_by_index(lock, name)[CU128_INDEX]["version"]
+        assert versions[name] == cuda.split("+")[0] + "+xpu"
+    assert {"pyelftools", "triton-xpu", "intel-sycl-rt"} <= versions.keys()
 
 
 @pytest.mark.parametrize(

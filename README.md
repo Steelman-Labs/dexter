@@ -105,11 +105,17 @@ Important: make sure to expose a TCP port over the usual HTTP.
 
 ### GPU on Windows
 
-On Windows x64, run the plugin's `setup` to choose a local GPU. If Windows reports an Intel Arc GPU, the form offers **This PC (Intel Arc, experimental)**. When both NVIDIA and Intel Arc are available, NVIDIA is listed first. Run `setup` again to switch.
+On Windows x64, use `setup` to choose a local GPU. If you have both NVIDIA and Intel Arc, NVIDIA appears first. Run `setup` again to switch. Each GPU backend has its own server environment and both share the model cache.
 
-The first `act` installs the Intel XPU builds of PyTorch and torchvision in a separate server environment. It checks that PyTorch can use `xpu:0` before downloading the model, then runs a prediction before marking the installation ready. Both GPU choices share the model cache. The first run can take several minutes.
+#### Intel Arc (experimental)
 
-The Intel option was tested on an Intel Arc B390. It uses the first XPU device and requires a compatible Intel graphics driver. If the GPU check fails, update the driver and retry. Close any Dexter server already listening on port 8765, or choose **My own server** to connect to it.
+Choose **This PC (Intel Arc, experimental)** to run Dexter locally on integrated or discrete Arc graphics. [Intel's PyTorch 2.10 guide](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-10.html) lists supported Windows 11 hardware and driver requirements. The plugin has been tested end to end on an Intel Arc B390.
+
+The first `act` installs the pinned XPU packages, checks the GPU before downloading the model and runs a prediction. This can take several minutes. At each server start, Dexter selects the first Intel Arc GPU visible to PyTorch and reports its name and XPU index. If no Arc is available, setup stops. Check the Intel graphics driver and retry.
+
+Close any Dexter server already listening on port 8765, or choose **My own server** to connect to it.
+
+#### NVIDIA
 
 For a manual NVIDIA installation, `uv sync` on Windows selects the CUDA 12.8 builds of PyTorch and torchvision.
 ```

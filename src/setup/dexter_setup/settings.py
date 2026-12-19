@@ -11,7 +11,7 @@ SETUP_FILE = "server.json"
 API_KEY_ACCOUNT = "api-key"
 RUNS_HERE = "runs_here"
 LOCAL_DEVICE = "local_device"
-INTEL_GPU = "xpu:0"
+INTEL_GPU = "intel-arc"
 MODEL = "model"
 HOSTED_URL = "https://api.steelmanlabs.com"
 DEFAULT_OWN_URL = "ws://127.0.0.1:8765/ws"
@@ -64,6 +64,8 @@ class SavedSetup:
 
     def local_device(self) -> str | None:
         device = self.read().get(LOCAL_DEVICE)
+        if device == "xpu:0":  # Initial experimental setup stored a device index.
+            return INTEL_GPU
         if device is not None and device != INTEL_GPU:
             raise ValueError(f"Unknown local device in {self.path}. Run setup again.")
         return device
