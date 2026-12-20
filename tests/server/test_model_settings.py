@@ -16,7 +16,7 @@ def write(tmp_path, entry):
 
 
 def test_the_settings_of_a_model_are_read():
-    expected = ModelSettings("dexter-test", PlayNumbers(0.4, 0.002, 0.06, 2.0), StepThresholds(0.6, 0.7))
+    expected = ModelSettings("dexter-test", PlayNumbers(0.4, 0.002, 0.06), StepThresholds(0.6, 0.7))
     assert expected == load_model_settings(SETTINGS_FIXTURE)
 
 
