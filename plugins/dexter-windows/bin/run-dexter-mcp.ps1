@@ -14,7 +14,7 @@ if (-not $env:ProgramFiles) {
 
 $UvVersion = '0.13.13'
 $PythonVersion = '3.13'
-$DexterVersion = '0.1.3'
+$DexterVersion = '0.1.4'
 $ReleaseUrl = "https://github.com/Steelman-Labs/dexter/releases/download/v$DexterVersion"
 $Packages = @('dexter-interfaces', 'dexter-client', 'dexter-adapter-mac', 'dexter-adapter-windows', 'dexter-setup', 'dexter-mcp')
 $UvBuilds = @{

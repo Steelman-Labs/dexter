@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dexter-interfaces"
-version = "0.1.3"
+version = "0.1.4"
 description = "The Dexter-1 wire protocol, and the session client that speaks it"
 requires-python = ">=3.11"
 license = "Apache-2.0"

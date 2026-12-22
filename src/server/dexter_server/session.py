@@ -4,6 +4,7 @@ import logging
 import math
 import statistics
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from PIL import Image
@@ -240,6 +241,7 @@ class Connection:
         thresholds: StepThresholds,
         checked_sizes: set[tuple[int, int]],
         clock: CallClock,
+        on_message: Callable[[], None],
     ):
         self.ws = ws
         self.runner = runner
@@ -247,6 +249,7 @@ class Connection:
         self.thresholds = thresholds
         self.checked_sizes = checked_sizes
         self.clock = clock
+        self.on_message = on_message
         self.model_lock = asyncio.Lock()
         self.new_frame = asyncio.Event()
         self.closing = False
@@ -311,6 +314,7 @@ class Connection:
 
     async def receive(self) -> None:
         async for data in self.ws:
+            self.on_message()
             try:
                 if not isinstance(data, bytes):
                     raise Refused("expected a binary message")

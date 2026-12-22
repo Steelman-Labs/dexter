@@ -4,7 +4,14 @@ import time
 
 import pytest
 
-from dexter_setup.local_server import LocalServer, LocalServerError, LocalServerHooks, server_command, server_source
+from dexter_setup.local_server import (
+    LocalServer,
+    LocalServerError,
+    LocalServerHooks,
+    ServerStart,
+    server_command,
+    server_source,
+)
 from dexter_setup.mac import MLX_DEVICE, MacHooks
 from vla_client.session import ProbeOutcome, ProbeResult
 
@@ -29,7 +36,7 @@ def test_fake_hooks_satisfy_the_protocol(hooks):
 def test_the_server_starts_on_demand_and_logs_to_a_file(hooks, probes, tmp_path, log_files):
     server = make(hooks, probes(NONE, NONE, FOUND), tmp_path / "logs")
     waits = []
-    server.ensure_running(5.0, waits.append)
+    assert server.ensure_running(5.0, waits.append) is ServerStart.STARTED
     assert [command for command, _ in hooks.spawned] == [COMMAND]
     assert hooks.log_was_open == [True]
     [log] = log_files(tmp_path / "logs")
@@ -40,7 +47,7 @@ def test_the_server_starts_on_demand_and_logs_to_a_file(hooks, probes, tmp_path,
 
 def test_a_server_that_was_already_running_is_used_and_never_stopped(hooks, probes, tmp_path):
     server = make(hooks, probes(FOUND), tmp_path)
-    server.ensure_running(5.0, lambda waited: None)
+    assert server.ensure_running(5.0, lambda waited: None) is ServerStart.REUSED
     server.close()
     assert hooks.spawned == []
     assert hooks.stopped == []
@@ -75,16 +82,36 @@ def test_close_before_any_start_does_nothing(hooks, probes, tmp_path):
 def test_a_running_server_of_ours_is_not_started_again(hooks, probes, tmp_path):
     server = make(hooks, probes(NONE, FOUND), tmp_path)
     server.ensure_running(5.0, lambda waited: None)
-    server.ensure_running(5.0, lambda waited: None)
+    assert server.ensure_running(5.0, lambda waited: None) is ServerStart.ALREADY_OURS
     assert len(hooks.spawned) == 1
 
 
-def test_a_server_that_exited_is_started_again(hooks, probes, tmp_path):
-    server = make(hooks, probes(NONE, FOUND, FOUND), tmp_path)
+@pytest.mark.parametrize("code", [0, 1])
+def test_a_server_that_exited_is_started_again(hooks, probes, tmp_path, code):
+    server = make(hooks, probes(NONE, FOUND, NONE, FOUND), tmp_path)
     server.ensure_running(5.0, lambda waited: None)
-    hooks.spawned[0][1].exit(1)
-    server.ensure_running(5.0, lambda waited: None)
+    hooks.spawned[0][1].exit(code)
+    assert server.ensure_running(5.0, lambda waited: None) is ServerStart.STARTED
     assert len(hooks.spawned) == 2
+    assert hooks.stopped == []
+
+
+def test_a_server_of_ours_that_is_stopping_is_replaced(hooks, probes, tmp_path):
+    server = make(hooks, probes(NONE, FOUND, NONE, FOUND), tmp_path)
+    server.ensure_running(5.0, lambda waited: None)
+    assert server.ensure_running(5.0, lambda waited: None) is ServerStart.STARTED
+    assert len(hooks.spawned) == 2
+    assert hooks.stopped == [hooks.spawned[0][1]]
+
+
+def test_after_ours_exited_a_server_someone_else_started_is_used_and_never_stopped(hooks, probes, tmp_path):
+    server = make(hooks, probes(NONE, FOUND), tmp_path)
+    server.ensure_running(5.0, lambda waited: None)
+    hooks.spawned[0][1].exit(0)
+    assert server.ensure_running(5.0, lambda waited: None) is ServerStart.REUSED
+    server.close()
+    assert len(hooks.spawned) == 1
+    assert hooks.stopped == []
 
 
 def test_a_server_that_exits_while_starting_reports_its_code_and_log(hooks, probes, tmp_path):
@@ -130,12 +157,12 @@ def test_a_device_error_is_raised_even_when_a_server_answers(make_hooks, probes,
         server.ensure_running(5.0, lambda waited: None)
 
 
-def test_the_server_command_names_the_device_and_the_loopback_address(monkeypatch):
+def test_the_server_command_names_the_device_the_loopback_address_and_the_idle_stop(monkeypatch):
     monkeypatch.setenv("UV", "/bin/uv")
     command = server_command("src", "mlx")
     assert command[:3] == ["/bin/uv", "tool", "run"]
     assert command[command.index("--from") + 1] == "src"
-    assert command[-6:] == ["--host", "127.0.0.1", "--port", "8765", "--device", "mlx"]
+    assert command[-8:] == ["--host", "127.0.0.1", "--port", "8765", "--device", "mlx", "--idle-stop-min", "15"]
 
 
 def test_the_server_command_needs_uv(monkeypatch):

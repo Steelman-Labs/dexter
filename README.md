@@ -68,6 +68,8 @@ Dexter runs under X11 and under Wayland.
 
 Serving Dexter-1 requires a server producing model predictions and a special client.
 
+The server stops by itself after 15 minutes without use, so a forgotten one does not hold memory. A message from a connected client counts as use, and an open silent session does not. Set another limit with `--idle-stop-min`, or pass `--keep-running` to turn the stop off. When the MCP runs the server on your computer, the next session starts it again.
+
 ### Local Mac
 
 On a Mac with Apple silicon you can quickly try the model by serving locally via MLX.
@@ -97,7 +99,7 @@ Then on the pod:
 git clone https://github.com/Steelman-Labs/dexter
 cd dexter/src/server
 uv sync
-uv run dexter-server serve --host 0.0.0.0 --port 8765 --device cuda:0
+uv run dexter-server serve --host 0.0.0.0 --port 8765 --device cuda:0 --keep-running
 ```
 
 Connect to `ws://<RUNPOD_PUBLIC_IP>:<RUNPOD_TCP_PORT_8765>/ws`.
@@ -132,7 +134,7 @@ Skip the MCP and drive Dexter from your own agent loop with the `dexter-client` 
 
 Install `dexter-client` with the package for your system: `dexter-adapter-mac`, `dexter-adapter-windows` or `dexter-adapter-linux`. The release attaches all of them as wheels:
 ```
-V=0.1.3
+V=0.1.4
 R=https://github.com/Steelman-Labs/dexter/releases/download/v$V
 uv pip install "$R/dexter_interfaces-$V-py3-none-any.whl" "$R/dexter_client-$V-py3-none-any.whl" "$R/dexter_adapter_mac-$V-py3-none-any.whl"
 ```

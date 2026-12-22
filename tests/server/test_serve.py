@@ -39,15 +39,16 @@ def free_port() -> int:
 
 
 class Running:
-    def __init__(self, runner: FakeRunner, key: str | None = KEY):
+    def __init__(self, runner: FakeRunner, key: str | None = KEY, idle_stop_s: float | None = None):
         self.runner, self.key, self.port, self.opened = runner, key, free_port(), threading.Event()
+        self.idle_stop_s = idle_stop_s
         self.thread = threading.Thread(target=lambda: asyncio.run(self.serve()))
         self.thread.start()
         assert self.opened.wait(10)
 
     async def serve(self):
         self.loop = asyncio.get_running_loop()
-        self.server = SessionServer(self.runner, SETTINGS, self.key)
+        self.server = SessionServer(self.runner, SETTINGS, self.key, self.idle_stop_s)
         await self.server.run("127.0.0.1", self.port, self.opened.set)
 
     def stop(self):
@@ -651,3 +652,56 @@ def played() -> tuple[MovingStepRunner, object]:
 def test_the_play_runs_to_its_timeout(played):
     _, end = played
     assert PointerHow.TIMED_OUT is end.how
+
+
+IDLE_STOP_S = 3.0
+IDLE_REASON = "the server stopped after 0.05 minutes without use"
+
+
+@pytest.fixture
+def idling(runner):
+    server = Running(runner, idle_stop_s=IDLE_STOP_S)
+    yield server
+    server.stop()
+
+
+def first_answer(url: str) -> thin.Message:
+    with open_client(url) as client:
+        client.send(CONFIG)
+        return client.receive()
+
+
+def stopped_by_itself(server: Running) -> bool:
+    server.thread.join(30)
+    return not server.thread.is_alive()
+
+
+def test_a_server_nobody_uses_stops_by_itself_and_says_why(idling, caplog):
+    with caplog.at_level(logging.INFO, logger="dexter_server"):
+        assert stopped_by_itself(idling)
+    assert [IDLE_REASON] == [record.getMessage() for record in caplog.records if "without use" in record.getMessage()]
+
+
+def test_a_forgotten_open_session_is_closed_a_full_limit_after_its_last_message(idling):
+    with open_client(idling.url) as client:
+        client.ready()
+        ready_at = idling.server.last_use
+        client.send(thin.SignalMessage(thin.MessageType.KEEPALIVE))
+        wait_until(lambda: idling.server.last_use > ready_at)
+        assert (4410, IDLE_REASON) == closed_with(client)
+        assert time.monotonic() - idling.server.last_use >= IDLE_STOP_S
+    assert stopped_by_itself(idling)
+
+
+def test_a_refused_client_does_not_count_as_use(running):
+    last_use = running.server.last_use
+    assert 4401 == close_code(running.url, headers=bearer("wrong"))[0]
+    assert last_use == running.server.last_use
+    assert thin.ServerConfigMessage is type(first_answer(running.url))
+    assert last_use < running.server.last_use
+
+
+def test_without_an_idle_stop_the_server_keeps_running(running):
+    time.sleep(IDLE_STOP_S)
+    assert running.thread.is_alive()
+    assert thin.ServerConfigMessage is type(first_answer(running.url))

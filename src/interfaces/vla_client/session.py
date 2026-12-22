@@ -404,6 +404,7 @@ def probe_server(url: str, key: str | None) -> ProbeResult:
             open_timeout=LAN_OR_INTERNET_ROUND_TRIP_WITHIN_S,
             close_timeout=LAN_OR_INTERNET_ROUND_TRIP_WITHIN_S,
             additional_headers=headers,
+            **tls_connect_options(url, None),
         ) as ws:
             ws.send(msgpack.packb({"protocol_version": UNSERVED_PROTOCOL_VERSION}))
             ws.recv(timeout=LAN_OR_INTERNET_ROUND_TRIP_WITHIN_S)
@@ -668,6 +669,9 @@ class PinMismatch(SessionLost):
         )
 
 
+NEWEST_TLS_SAFE_TO_READ_AND_WRITE_IN_TWO_THREADS = ssl.TLSVersion.TLSv1_2
+
+
 class PinnedContext(ssl.SSLContext):
     cert_sha256: str
 
@@ -688,12 +692,14 @@ class PinnedContext(ssl.SSLContext):
         return wrapped
 
 
-def pinned_connect_options(url: str, cert_sha256: str | None) -> dict:
-    if cert_sha256 is None:
-        return {}
+def tls_connect_options(url: str, cert_sha256: str | None) -> dict:
     if not url.startswith("wss://"):
-        raise ValueError(f"a certificate pin needs a wss:// address, the address is {url}")
-    return {"ssl": PinnedContext(require_cert_sha256(cert_sha256))}
+        if cert_sha256 is not None:
+            raise ValueError(f"a certificate pin needs a wss:// address, the address is {url}")
+        return {}
+    context = ssl.create_default_context() if cert_sha256 is None else PinnedContext(require_cert_sha256(cert_sha256))
+    context.maximum_version = NEWEST_TLS_SAFE_TO_READ_AND_WRITE_IN_TWO_THREADS
+    return {"ssl": context}
 
 
 class Cancelled(RuntimeError): ...
@@ -782,7 +788,7 @@ class Connection:
             compression=None,
             open_timeout=CONNECT_S,
             additional_headers=headers,
-            **pinned_connect_options(self.url, self.cert_sha256),
+            **tls_connect_options(self.url, self.cert_sha256),
         )
         try:
             self.ws.send(encode(ConfigMessage(package_version, platform)))

@@ -72,11 +72,35 @@ def served(tiny_model, monkeypatch):
     loads, settings = [], []
     monkeypatch.setattr(cli, "load_runner", lambda folder, device: loads.append((folder, device)) or "runner")
 
-    async def serve_until_stopped(runner, served_settings, key, host, port):
+    async def serve_until_stopped(runner, served_settings, key, host, port, idle_stop_s):
         settings.append(served_settings)
 
     monkeypatch.setattr(cli, "serve_until_stopped", serve_until_stopped)
     return loads, settings
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [([], 900.0), (["--idle-stop-min", "0.5"], 30.0), (["--keep-running"], None)],
+)
+def test_the_server_stops_when_idle_unless_told_to_keep_running(served, monkeypatch, options, expected):
+    limits = []
+
+    async def serve_until_stopped(*arguments):
+        limits.append(arguments[-1])
+
+    monkeypatch.setattr(cli, "serve_until_stopped", serve_until_stopped)
+    result = CliRunner().invoke(cli.main, [*serve_arguments(), *options])
+    assert result.exit_code == 0, result.output
+    assert limits == [expected]
+
+
+@pytest.mark.parametrize("options", [["--idle-stop-min", "5", "--keep-running"], ["--idle-stop-min", "0"]])
+def test_idle_options_that_make_no_sense_are_refused_before_the_model_loads(served, options):
+    result = CliRunner().invoke(cli.main, [*serve_arguments(), *options])
+    assert result.exit_code == 2
+    assert "--idle-stop-min" in result.output
+    assert served == ([], [])
 
 
 def other_settings(tmp_path) -> Path:

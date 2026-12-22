@@ -27,6 +27,7 @@ from dexter_mcp.config import (
     DISPLAY_CHANGED,
     DISTRIBUTION,
     INSTRUCTIONS,
+    LOCAL_SERVER_NOTICES,
     LOG_RETENTION_S,
     NO_FORMS,
     SERVER_NAME,
@@ -105,6 +106,7 @@ class App:
         self.local_start_s = local_start_s
         self.hosted = False
         self.local: LocalRuntime | None = None
+        self.local_notice: str | None = None
         self.adapter = None
         self.holder: SessionHolder | None = None
         self.tools: SessionTools | None = None
@@ -121,6 +123,7 @@ class App:
             if self.system.local is None:
                 raise ValueError(THIS_MAC_UNSUPPORTED)
             self.local = self.system.local()
+        self.local_notice = None
         self.hosted = address.hosted
         self.holder = None
         self.tools = None
@@ -192,7 +195,8 @@ class App:
             if self.local_start_lock.locked():
                 raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
             async with self.local_start_lock:
-                await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
+                start = await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
+            self.local_notice = LOCAL_SERVER_NOTICES.get(start, self.local_notice)
         self.ask = ask
         deliberate_close = name == "close" and tools.held() and tools.ended_text() is None
         try:
@@ -202,7 +206,10 @@ class App:
             raise Refused(self.system.refusal_text(error, app)) from error
         if deliberate_close and ask is not None:
             result = [*result, *await self.offer_waitlist(ask)]
-        return result if done is None else [text_block(done), *result]
+        notice = None
+        if name == "act":
+            notice, self.local_notice = self.local_notice, None
+        return [*(text_block(text) for text in (done, notice) if text is not None), *result]
 
     async def offer_waitlist(self, ask: Ask) -> list[types.ContentBlock]:
         if self.hosted or await anyio.to_thread.run_sync(self.usage.waitlist_settled):

@@ -412,7 +412,7 @@ def test_the_server_command_runs_the_installed_environment_on_loopback(tmp_path,
     assert command[command.index("--project") + 1] == str(installed.server_dir)
     assert command[command.index("--env-file") + 1] == installer.layout.env_file.as_posix()
     assert command[command.index("--host") + 1] == "127.0.0.1"
-    assert command[-2:] == ["--device", "cuda:0"]
+    assert command[-4:] == ["--device", "cuda:0", "--idle-stop-min", "15"]
     assert "git+" not in " ".join(command)
 
 

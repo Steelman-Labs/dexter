@@ -3,6 +3,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path
 from typing import BinaryIO, Protocol, runtime_checkable
 
@@ -16,11 +17,18 @@ SERVER_PYTHON = "3.13"
 UV_VARIABLE = "UV"
 LOCAL_HOST = "127.0.0.1"
 LOCAL_PORT = 8765
+LOCAL_IDLE_STOP_MIN = 15
 LOCAL_SERVER_POLL_S = 2.0
 
 
 class LocalServerError(Exception):
     pass
+
+
+class ServerStart(Enum):
+    STARTED = "started"
+    REUSED = "reused"
+    ALREADY_OURS = "already ours"
 
 
 @runtime_checkable
@@ -59,6 +67,8 @@ def server_command(source: str, device: str) -> list[str]:
         str(LOCAL_PORT),
         "--device",
         device,
+        "--idle-stop-min",
+        str(LOCAL_IDLE_STOP_MIN),
     ]
 
 
@@ -86,13 +96,17 @@ class LocalServer:
         self.process: subprocess.Popen[bytes] | None = None
         self.log_path: Path | None = None
 
-    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> None:
+    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> ServerStart:
         self.hooks.device()
-        if self.process is None and self.probe(self.url, None).found:
-            return
-        if self.process is None or self.process.poll() is not None:
-            self.start()
+        if self.probe(self.url, None).found:
+            return ServerStart.ALREADY_OURS if self.owns_running_process() else ServerStart.REUSED
+        self.close()
+        self.start()
         self.wait_ready(within_s, on_wait)
+        return ServerStart.STARTED
+
+    def owns_running_process(self) -> bool:
+        return self.process is not None and self.process.poll() is None
 
     def start(self) -> None:
         self.logs.mkdir(parents=True, exist_ok=True)
@@ -126,6 +140,5 @@ class LocalServer:
             time.sleep(self.poll_s)
 
     def close(self) -> None:
-        if self.process is None or self.process.poll() is not None:
-            return
-        self.hooks.stop(self.process)
+        if self.owns_running_process():
+            self.hooks.stop(self.process)

@@ -231,5 +231,5 @@ def line_reader(display_name: str, output: Path) -> Iterator[str]:
         wait_until(mapped, f"the xterm window on {display_name}", SERVER_START_S)
         yield found[0]
     finally:
-        process.terminate()
+        process.kill()
         process.wait(SERVER_STOP_S)

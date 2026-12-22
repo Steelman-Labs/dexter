@@ -19,6 +19,7 @@ import httpx
 
 from dexter_setup.local_server import (
     LOCAL_HOST,
+    LOCAL_IDLE_STOP_MIN,
     LOCAL_PORT,
     SERVER_PYTHON,
     UV_VARIABLE,
@@ -291,6 +292,8 @@ def frozen_server_command(uv: str, installed: Installed, device: str) -> list[st
         str(LOCAL_PORT),
         "--device",
         device,
+        "--idle-stop-min",
+        str(LOCAL_IDLE_STOP_MIN),
     )
 
 

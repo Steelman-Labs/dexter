@@ -23,6 +23,7 @@ from dexter_mcp.server import THIS_MAC_DONE, App, build_server, delete_old_files
 from dexter_mcp.setup import CANCELLED, HOSTED_CHOICE, JOIN_CHOICE, THIS_MAC_CHOICE
 from dexter_mcp.waitlist import USAGE_FILE, Usage, WaitlistError, join_waitlist
 from dexter_setup.flow import load_configuration
+from dexter_setup.local_server import ServerStart
 from dexter_setup.settings import DEFAULT_OWN_URL, HOSTED_URL, SETUP_FILE, SavedSetup, Settings
 from mcp import types
 from tests.client.fake_helpers import wait_until
@@ -90,7 +91,8 @@ LOCAL_START_S = 42.0
 
 
 class FakeLocalServer:
-    def __init__(self) -> None:
+    def __init__(self, *starts: ServerStart) -> None:
+        self.starts = list(starts or [ServerStart.STARTED])
         self.made_count = 0
         self.ensured: list[float] = []
         self.closed = 0
@@ -102,8 +104,9 @@ class FakeLocalServer:
     def describe(self) -> str | None:
         return "Install the server on this computer: download 6.0 GB"
 
-    def ensure_running(self, within_s: float, on_wait) -> None:
+    def ensure_running(self, within_s: float, on_wait) -> ServerStart:
         self.ensured.append(within_s)
+        return self.starts.pop(0)
 
     def close(self) -> None:
         self.closed += 1
@@ -511,6 +514,45 @@ def test_this_mac_is_saved_and_the_first_act_starts_the_local_server(rig, tmp_pa
     assert "Install the server on this computer: download 6.0 GB" in user.messages[0]
 
 
+STARTED_NOTICE = "Started a Dexter-1 server on this computer. It stops after 15 minutes without use."
+REUSED_NOTICE = (
+    "Using a Dexter-1 server that was already running at ws://127.0.0.1:8765/ws. "
+    "This MCP did not start it and will not stop it."
+)
+
+
+def act_on_this_computer(rig, tmp_path, local: FakeLocalServer, *calls) -> list[types.CallToolResult]:
+    address = ServerAddress(DEFAULT_OWN_URL, None)
+    return Built(rig, tmp_path, Servers({}), HostedApi(), address=address, local=local, runs_here=True).call(None, *calls)
+
+
+@pytest.mark.parametrize(
+    ("start", "notice"), [(ServerStart.STARTED, STARTED_NOTICE), (ServerStart.REUSED, REUSED_NOTICE)]
+)
+def test_the_act_that_gets_a_local_server_says_so_once(rig, tmp_path, start, notice):
+    opened, again = act_on_this_computer(
+        rig, tmp_path, FakeLocalServer(start), ("act", {"wait_s": 0}), ("act", {"wait_s": 0})
+    )
+    assert opened.content[0].text == notice
+    assert notice not in text_of(again.content)
+
+
+def test_a_new_session_on_our_running_server_gives_no_notice(rig, tmp_path):
+    local = FakeLocalServer(ServerStart.STARTED, ServerStart.ALREADY_OURS)
+    act = ("act", {"wait_s": 0})
+    _, closed, reopened = act_on_this_computer(rig, tmp_path, local, act, ("close", {}), act)
+    assert len(local.ensured) == 2
+    assert "Dexter-1 server" not in text_of(closed.content) + text_of(reopened.content)
+
+
+def test_a_refused_first_act_keeps_the_notice_for_the_next_one(rig, tmp_path):
+    local = FakeLocalServer(ServerStart.STARTED, ServerStart.ALREADY_OURS)
+    too_early = ("act", {"actions": [{"kind": "wait", "id": "w", "seconds": 1}], "wait_s": 0})
+    refused, opened = act_on_this_computer(rig, tmp_path, local, too_early, ("act", {"wait_s": 0}))
+    assert refused.isError
+    assert opened.content[0].text == STARTED_NOTICE
+
+
 def test_retry_during_local_start_does_not_start_a_second_install(rig, tmp_path):
     async def run():
         started = anyio.Event()
@@ -518,10 +560,11 @@ def test_retry_during_local_start_does_not_start_a_second_install(rig, tmp_path)
 
         class SlowLocalServer(FakeLocalServer):
             def ensure_running(self, within_s, on_wait):
-                super().ensure_running(within_s, on_wait)
+                start = super().ensure_running(within_s, on_wait)
                 if len(self.ensured) == 1:
                     anyio.from_thread.run_sync(started.set)
                     anyio.from_thread.run(release.wait)
+                return start
 
         local = SlowLocalServer()
         built = Built(
