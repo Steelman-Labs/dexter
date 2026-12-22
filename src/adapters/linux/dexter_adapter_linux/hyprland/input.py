@@ -121,10 +121,10 @@ class VirtualInput:
         self.sync()
         self.keymap = keymap
 
-    def tap(self, code: int, mask: int = 0) -> None:
+    def tap(self, code: int) -> None:
         self.require_usable()
         try:
-            self.keyboard.tap(code, millis(), mask)
+            self.keyboard.tap(code, millis())
         finally:
             self.sync()
 

@@ -17,6 +17,7 @@ This module needs no Wayland library, so key names and text are checked anywhere
 import unicodedata
 from dataclasses import dataclass
 
+KEYMAP_END = "  };\n};\n"
 # Includes resolve against the system xkb data, like a keyboard set to layout us.
 KEYMAP = (
     "xkb_keymap {\n"
@@ -26,8 +27,7 @@ KEYMAP = (
     '  xkb_symbols { include "pc+us+inet(evdev)"\n'
     # inet(evdev) gives most of F13 to F24 media and touchpad keysyms; the key names mean the function keys.
     + "".join(f"    replace key <FK{i}> {{ [ F{i} ] }};\n" for i in range(13, 25))
-    + "  };\n"
-    "};\n"
+    + KEYMAP_END
 )
 # Real modifier masks of the keymap above.
 SHIFT, CTRL, ALT, SUPER = 1, 4, 8, 64
@@ -122,8 +122,13 @@ def resolve_keys(keys) -> tuple[int, list[int]]:
 # The keys of the four character rows: typing on them never reaches a bind on Escape, Enter or a modifier.
 TEXT_CODES = tuple(start + i for start, row in ROWS.items() for i in range(len(row)))
 TEXT_KEYSYMS = {"\n": "Return", "\t": "Tab"}
-# xkb keycodes are evdev codes plus 8.
-XKB_OFFSET = 8
+# The xkb names of those keys. The text keymap is the US one with these keys replaced: XWayland drops a keymap
+# that holds them alone, and X11 apps then read "hi" as "12".
+TEXT_KEY_NAMES = {
+    start + i: f"{row}{i + 1:02}"
+    for start, row, count in ((2, "AE", 12), (16, "AD", 12), (30, "AC", 11), (44, "AB", 10))
+    for i in range(count)
+} | {41: "TLDE", 43: "BKSL"}
 
 
 @dataclass(frozen=True)
@@ -162,16 +167,5 @@ def text_keymaps(text: str) -> list[tuple[str, TextKeymap]]:
 
 
 def text_keymap(codes: dict[str, int], keysyms: dict[str, str]) -> TextKeymap:
-    lines = [
-        "xkb_keymap {\n",
-        '  xkb_keycodes "dexter-text" {\n    minimum = 8;\n    maximum = 255;\n',
-        *(f"    <T{code}> = {code + XKB_OFFSET};\n" for code in codes.values()),
-        "  };\n",
-        '  xkb_types { include "complete" };\n',
-        '  xkb_compat { include "complete" };\n',
-        "  xkb_symbols {\n",
-        *(f"    key <T{code}> {{ [ {keysyms[character]} ] }};\n" for character, code in codes.items()),
-        "  };\n",
-        "};\n",
-    ]
-    return TextKeymap("".join(lines), dict(codes))
+    lines = [f"    replace key <{TEXT_KEY_NAMES[code]}> {{ [ {keysyms[char]} ] }};\n" for char, code in codes.items()]
+    return TextKeymap(KEYMAP.removesuffix(KEYMAP_END) + "".join(lines) + KEYMAP_END, dict(codes))

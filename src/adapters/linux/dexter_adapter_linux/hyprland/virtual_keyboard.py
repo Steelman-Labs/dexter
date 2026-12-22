@@ -70,15 +70,11 @@ class VirtualKeyboard:
             # libwayland duplicates the descriptor while queuing the request.
             self.keyboard.keymap(XKB_V1, keymap.fileno(), len(data))
 
-    def tap(self, code: int, stamp: int, mask: int = 0) -> None:
-        """Press and release one key. A text keymap types each character with no modifier."""
-        self.keyboard.modifiers(mask, 0, 0, 0)
-        try:
-            self.keyboard.key(stamp, code, PRESSED)
-            self.keyboard.key(stamp, code, RELEASED)
-        finally:
-            if mask:
-                self.keyboard.modifiers(0, 0, 0, 0)
+    def tap(self, code: int, stamp: int) -> None:
+        """Press and release one key with no modifier, as a text keymap types a character."""
+        self.keyboard.modifiers(0, 0, 0, 0)
+        self.keyboard.key(stamp, code, PRESSED)
+        self.keyboard.key(stamp, code, RELEASED)
 
     def press(self, keys, stamp: int) -> None:
         mask, codes = resolve_keys(keys)

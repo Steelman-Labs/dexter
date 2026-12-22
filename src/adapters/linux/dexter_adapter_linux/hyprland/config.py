@@ -33,3 +33,5 @@ WAYLAND_SYNC_S = 2.0
 # Let the focused app take in a text keymap before its first character.
 TEXT_KEYMAP_SETTLE_S = 0.03
 TYPE_KEY_GAP_S = 0.005
+# An X11 app asks for the keymap only when it handles the change, so a busy one reads its queued keys late.
+TEXT_KEYMAP_HOLD_S = 0.2
