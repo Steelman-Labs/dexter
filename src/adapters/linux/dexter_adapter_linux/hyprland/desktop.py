@@ -1,10 +1,11 @@
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from threading import Event
 
 from dexter_adapter_linux.hyprland import config, ipc
 from dexter_adapter_linux.hyprland.keys import KEYMAP, resolve_keys, text_keymaps
 from dexter_adapter_linux.hyprland.link import Link
+from dexter_adapter_linux.hyprland.xwayland import focused_x11_keys, require_typeable
 from dexter_client.mouse import drag_path
 from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo, sizeable
 from vla_protocol import Rect
@@ -35,8 +36,11 @@ def is_shown(client: dict, shown: set[int] | None) -> bool:
 
 
 class HyprlandDesktop:
-    def __init__(self, link: Link) -> None:
+    def __init__(
+        self, link: Link, x11_keys: Callable[[], dict[str, tuple[int, int]] | None] = focused_x11_keys
+    ) -> None:
         self.link = link
+        self.x11_keys = x11_keys
         self.held: set[int] = set()
 
     def display_rects(self) -> tuple[Rect, ...]:
@@ -143,26 +147,28 @@ class HyprlandDesktop:
     def type_text(self, text: str, stopped: Event) -> None:
         """Type any Unicode text through a keymap of its own, then put the US keymap back.
 
+        An X11 app never sees that keymap, so there the text goes through the keys of its own keymap.
+
         The lock is taken per character, so the mouse watch keeps polling during long text.
         """
         self.link.require_open()
-        runs = text_keymaps(text)
+        runs = self.text_runs(text)
         typed, tapping, uploaded, failed = 0, False, False, False
 
-        def tap(code: int) -> None:
+        def tap(*key: int) -> None:
             nonlocal tapping
             tapping = True
-            self.link.input.tap(code)
+            self.link.input.tap(*key)
             tapping = False
 
         try:
-            for run, text_keymap in runs:
-                if not self.under_lock(stopped, self.link.input.use_keymap, text_keymap.keymap):
+            for run, keymap, keys in runs:
+                if not self.under_lock(stopped, self.link.input.use_keymap, keymap):
                     return
                 uploaded = True
                 stopped.wait(config.TEXT_KEYMAP_SETTLE_S)
                 for character in run:
-                    if not self.under_lock(stopped, tap, text_keymap.codes[character]):
+                    if not self.under_lock(stopped, tap, *keys[character]):
                         return
                     typed += 1
                     stopped.wait(config.TYPE_KEY_GAP_S)
@@ -183,6 +189,15 @@ class HyprlandDesktop:
                             f"cannot put the US keymap back after typing: {error}. Typed {typed} of {len(text)} "
                             "characters, so check the field before typing again"
                         ) from error
+
+    def text_runs(self, text: str) -> list[tuple[str, str, dict[str, tuple[int, ...]]]]:
+        """Split text into runs, each with the keymap to upload and the key of each character."""
+        runs = text_keymaps(text)
+        keys = self.x11_keys()
+        if keys is None:
+            return [(run, own.keymap, {char: (code,) for char, code in own.codes.items()}) for run, own in runs]
+        require_typeable(text, keys)
+        return [(text, KEYMAP, keys)] if text else []
 
     def under_lock(self, stopped: Event | None, send, *args) -> bool:
         """Send under the link's lock unless the action stopped; return whether it was sent."""

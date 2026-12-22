@@ -32,6 +32,7 @@ from dexter_adapter_linux.hyprland.link import Link, TargetMissed
 from dexter_adapter_linux.hyprland.permissions import HyprlandPermissions
 from dexter_adapter_linux.hyprland.virtual_keyboard import VirtualKeyboard
 from dexter_adapter_linux.hyprland.watch import HyprlandMouseWatch, WatchStuck
+from dexter_adapter_linux.hyprland.xwayland import focused_x11_keys, typed_by
 from dexter_adapter_linux.keysyms import FUNCTION_KEYS, NAMED
 from dexter_client.adapter import Adapter
 from dexter_client.permissions import Permission, PermissionMissing
@@ -72,7 +73,7 @@ def link(cursor) -> Link:
 
 @pytest.fixture
 def hypr(link) -> desktop.HyprlandDesktop:
-    return desktop.HyprlandDesktop(link)
+    return desktop.HyprlandDesktop(link, lambda: None)
 
 
 def hyprland_environ(tmp_path, display="wayland-1", lock_display="wayland-1") -> dict[str, str]:
@@ -858,6 +859,44 @@ def test_the_mouse_watch_polls_between_typed_characters(hypr, link, cursor, monk
     poller.join(1)
     # The poll got the lock after the first character, not after the whole text.
     assert polls == [1]
+
+
+# Keycodes 10 to 13 of a German-like keymap: 1/!, z/Z, ü/Ü as Unicode keysyms, Return.
+X_KEYMAP = [[0, 0], [0, 0], [0x31, 0x21], [0x7A, 0x5A], [0x010000FC, 0xDC], [0xFF0D, 0]]
+
+
+def test_text_in_an_x11_app_goes_through_the_keys_of_its_own_keymap(link, cursor, monkeypatch):
+    monkeypatch.setattr(config, "TEXT_KEYMAP_SETTLE_S", 0)
+    keys = typed_by(X_KEYMAP)
+    hypr = desktop.HyprlandDesktop(link, lambda: keys)
+    hypr.type_text("zZ1!Ü\n", threading.Event())
+    assert cursor.input.tap.call_args_list == [
+        call(3, 0), call(3, SHIFT), call(2, 0), call(2, SHIFT), call(4, SHIFT), call(5, 0)
+    ]
+    assert {c.args[0] for c in cursor.input.use_keymap.call_args_list} == {KEYMAP}
+
+
+def test_text_an_x11_app_has_no_key_for_is_refused_whole(link, cursor):
+    hypr = desktop.HyprlandDesktop(link, lambda: typed_by(X_KEYMAP))
+    with pytest.raises(ValueError, match="'М' at index 2.*X11 app"):
+        hypr.type_text("z1Мир", threading.Event())
+    cursor.input.use_keymap.assert_not_called()
+    cursor.input.tap.assert_not_called()
+
+
+@pytest.mark.parametrize("window", [{}, {"xwayland": False}])
+def test_a_native_window_or_none_keeps_the_text_keymap(monkeypatch, window):
+    monkeypatch.setattr(ipc, "query", lambda _command: window)
+    assert focused_x11_keys() is None
+
+
+def test_a_shifted_tap_lets_go_of_shift():
+    keyboard = VirtualKeyboard.__new__(VirtualKeyboard)
+    keyboard.keyboard = Mock()
+    keyboard.tap(30, 7, SHIFT)
+    assert keyboard.keyboard.method_calls == [
+        call.modifiers(SHIFT, 0, 0, 0), call.key(7, 30, 1), call.key(7, 30, 0), call.modifiers(0, 0, 0, 0)
+    ]
 
 
 def test_a_tap_presses_one_key_with_no_modifier():
