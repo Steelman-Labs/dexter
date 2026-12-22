@@ -43,12 +43,38 @@ def hyprland_display(environ: Mapping[str, str]) -> str | None:
     return lines[1].strip() if len(lines) > 1 else None
 
 
+def live_hyprland_on(display: str, runtime_dir: str) -> bool:
+    for lock in (Path(runtime_dir) / "hypr").glob("*/hyprland.lock"):
+        try:
+            pid, socket = lock.read_text().split()[:2]
+        except (OSError, ValueError):
+            continue
+        # A crashed Hyprland leaves its lock behind.
+        if socket == display and Path("/proc", pid).exists():
+            return True
+    return False
+
+
+def refuse_stale_signature(environ: Mapping[str, str]) -> None:
+    """A terminal multiplexer or an app older than the running Hyprland passes on the signature of the last one."""
+    signature, runtime_dir = environ.get("HYPRLAND_INSTANCE_SIGNATURE"), environ.get("XDG_RUNTIME_DIR")
+    wayland = environ.get("WAYLAND_DISPLAY")
+    if signature and runtime_dir and wayland and live_hyprland_on(wayland, runtime_dir):
+        raise UnsupportedSession(
+            "Hyprland was restarted after this app or its terminal started, so HYPRLAND_INSTANCE_SIGNATURE names "
+            "an instance that is gone. Start the app again from a new terminal. Restart tmux or a similar "
+            "terminal server too, because it keeps the old value."
+        )
+
+
 def wayland_kind(environ: Mapping[str, str]) -> SessionKind:
     # Hyprland's portal has no RemoteDesktop, so Dexter drives it through its own protocols.
     # A nested compositor inherits the signature, so it counts only for Hyprland's own display.
     display = hyprland_display(environ)
     if display is not None and display == environ.get("WAYLAND_DISPLAY"):
         return SessionKind.HYPRLAND
+    if display is None:
+        refuse_stale_signature(environ)
     return SessionKind.WAYLAND
 
 

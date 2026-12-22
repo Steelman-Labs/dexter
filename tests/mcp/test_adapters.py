@@ -1,5 +1,7 @@
 import importlib
+import os
 import sys
+from pathlib import Path
 from types import ModuleType
 
 import pytest
@@ -57,7 +59,7 @@ def test_the_session_kind_follows_the_phase_8_rules(system, environ, kind):
 def test_hyprland_is_chosen_only_for_its_own_wayland_display(tmp_path):
     instance = tmp_path / "hypr" / "sig"
     instance.mkdir(parents=True)
-    (instance / "hyprland.lock").write_text("4701\nwayland-1\n")
+    (instance / "hyprland.lock").write_text("999999999\nwayland-1\n")
     hyprland = {"XDG_RUNTIME_DIR": str(tmp_path), "HYPRLAND_INSTANCE_SIGNATURE": "sig", "WAYLAND_DISPLAY": "wayland-1"}
     assert session_kind("linux", {**hyprland, "XDG_SESSION_TYPE": "wayland"}) is SessionKind.HYPRLAND
     assert session_kind("linux", hyprland) is SessionKind.HYPRLAND
@@ -65,6 +67,18 @@ def test_hyprland_is_chosen_only_for_its_own_wayland_display(tmp_path):
     # A nested compositor inherits the signature, and a stale one names no live instance.
     assert session_kind("linux", {**hyprland, "WAYLAND_DISPLAY": "wayland-2"}) is SessionKind.WAYLAND
     assert session_kind("linux", {**hyprland, "HYPRLAND_INSTANCE_SIGNATURE": "gone"}) is SessionKind.WAYLAND
+
+
+def test_a_signature_from_before_hyprland_restarted_is_refused_with_the_way_out(tmp_path):
+    instance = tmp_path / "hypr" / "new"
+    instance.mkdir(parents=True)
+    (instance / "hyprland.lock").write_text(f"{os.getpid()}\nwayland-1\n")
+    stale = {"XDG_RUNTIME_DIR": str(tmp_path), "HYPRLAND_INSTANCE_SIGNATURE": "old", "WAYLAND_DISPLAY": "wayland-1"}
+    if Path("/proc").exists():
+        with pytest.raises(UnsupportedSession, match="Hyprland was restarted"):
+            session_kind("linux", stale)
+    # Another compositor on its own display keeps its portal.
+    assert session_kind("linux", {**stale, "WAYLAND_DISPLAY": "wayland-0"}) is SessionKind.WAYLAND
 
 
 @pytest.mark.parametrize(
