@@ -12,6 +12,10 @@ from vla_client.screen import FrameSlot, FrameSource, PixelFrameSource, ScreenSt
 from vla_protocol import Rect
 
 
+class GeometryChanged(RuntimeError):
+    pass
+
+
 def grim_args(display: Rect) -> list[str]:
     return ["grim", "-s", "1", "-t", "ppm", "-g", f"{display.x},{display.y} {display.w}x{display.h}", "-"]
 
@@ -19,7 +23,7 @@ def grim_args(display: Rect) -> list[str]:
 def decode(ppm: bytes, display: Rect) -> np.ndarray:
     with Image.open(io.BytesIO(ppm)) as image:
         if image.size != (display.w, display.h):
-            raise RuntimeError("the display geometry changed. Open the session again.")
+            raise GeometryChanged("the display geometry changed. Open the session again.")
         return np.frombuffer(image.tobytes("raw", "BGRX"), np.uint8).reshape(display.h, display.w, 4)
 
 
@@ -41,17 +45,28 @@ class GrimStream(ScreenStream):
 
     def capture(self, slot: FrameSlot) -> None:
         args = grim_args(slot.display)
-        try:
-            while not self.stopped.is_set():
-                start = time.monotonic()
+        failing_since: float | None = None
+        while not self.stopped.is_set():
+            start = time.monotonic()
+            try:
                 pixels = decode(run_tool(args), slot.display)
+            except Exception as error:  # noqa: BLE001
                 if self.stopped.is_set():
                     return
-                slot.put(pixels, time.monotonic())
-                self.stopped.wait(max(0.0, start + 1 / STREAM_FPS - time.monotonic()))
-        except Exception as error:  # noqa: BLE001
-            if not self.stopped.is_set():
-                slot.fail(error)
+                now = time.monotonic()
+                failing_since = now if failing_since is None else failing_since
+                # A first capture that fails has a cause to report, such as a compositor without screencopy.
+                hopeless = slot.frame is None or isinstance(error, GeometryChanged)
+                if hopeless or now - failing_since >= config.CAPTURE_RETRY_FOR_S:
+                    slot.fail(error)
+                    return
+                self.stopped.wait(config.CAPTURE_RETRY_GAP_S)
+                continue
+            if self.stopped.is_set():
+                return
+            failing_since = None
+            slot.put(pixels, time.monotonic())
+            self.stopped.wait(max(0.0, start + 1 / STREAM_FPS - time.monotonic()))
 
     def latest(self) -> StreamFrame:
         if self.slot is None:

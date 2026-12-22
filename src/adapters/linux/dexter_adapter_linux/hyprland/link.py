@@ -19,6 +19,14 @@ def cursor() -> ScreenPoint:
     return ScreenPoint(position["x"], position["y"])
 
 
+def distance(a: ScreenPoint, b: ScreenPoint) -> int:
+    return max(abs(a.x - b.x), abs(a.y - b.y))
+
+
+def contains(rect: Rect, point: ScreenPoint) -> bool:
+    return rect.x <= point.x < rect.x + rect.w and rect.y <= point.y < rect.y + rect.h
+
+
 def virtual_input():
     # Imported here: only an open session needs pywayland.
     from dexter_adapter_linux.hyprland.input import VirtualInput  # noqa: PLC0415
@@ -44,6 +52,7 @@ class Link:
         rects: Callable[[], tuple[Rect, ...]] = ipc.monitor_rects,
     ) -> None:
         self.position = position
+        self.rects = rects
         self.bounds = ipc.layout(rects())
         self.lock = threading.RLock()
         self.expected = position()
@@ -87,14 +96,49 @@ class Link:
             self.observe()
             if stopped is not None and stopped.is_set():
                 return
-            self.input.move(to, self.bounds)
+            self.reach(to, stopped)
+
+    def reach(self, to: ScreenPoint, stopped: Event | None) -> None:
+        """Send the move, and tell why the cursor is elsewhere when it is.
+
+        The same move ends at the same point, so two misses at one point are the desktop's doing, and
+        misses that differ are the user's hand. A hand is noted for the watch and does not fail the move:
+        the takeover rule decides about it. The layout is read again after a miss, because Hyprland maps
+        moves onto the monitors it has now.
+        """
+        missed: ScreenPoint | None = None
+        for _ in range(config.MOVE_TRIES):
+            self.send(to)
             actual = self.position()
             self.expected = actual
-        tolerance = config.REACH_TOLERANCE_PX
-        if abs(to.x - actual.x) > tolerance or abs(to.y - actual.y) > tolerance:
-            raise TargetMissed(
-                f"the cursor stopped at {actual} on the way to {to}. Check the monitor layout and any pointer lock."
-            )
+            if distance(to, actual) <= config.REACH_TOLERANCE_PX:
+                if missed is not None:
+                    self.seen.append(time.monotonic())
+                return
+            if actual == missed:
+                break
+            if not self.layout_changed():
+                missed = actual
+            if stopped is not None and stopped.is_set():
+                return
+        else:
+            if missed is not None and distance(to, actual) <= config.USER_DRIFT_PX:
+                self.seen.append(time.monotonic())
+                return
+        raise TargetMissed(
+            f"the cursor stopped at {actual} on the way to {to}. Check the monitor layout and any pointer lock."
+        )
+
+    def send(self, to: ScreenPoint) -> None:
+        if not contains(self.bounds, to):
+            # A monitor added since the last move can hold the point.
+            self.layout_changed()
+        self.input.move(to, self.bounds)
+
+    def layout_changed(self) -> bool:
+        """Read the monitor layout again and return whether it differs from the last one."""
+        before, self.bounds = self.bounds, ipc.layout(self.rects())
+        return self.bounds != before
 
     def close(self) -> None:
         # Input holds the lock for at most a Wayland sync; past STOP_JOIN_S a takeover handler is stuck,

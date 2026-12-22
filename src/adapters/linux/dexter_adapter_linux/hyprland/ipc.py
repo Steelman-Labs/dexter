@@ -45,7 +45,10 @@ def session_problem(environ: Mapping[str, str] = os.environ) -> str | None:
     if missing:
         return f"Install {' and '.join(missing)}, for example with sudo dnf install {' '.join(missing)}."
     if importlib.util.find_spec("pywayland") is None:
-        return "Install pywayland, which builds from source with the Wayland development headers where it has no wheel."
+        return (
+            "Install pywayland, for example with the hyprland extra of dexter-adapter-linux. "
+            "Where it has no wheel it builds from source, with the Wayland development headers."
+        )
     return None
 
 
@@ -60,7 +63,8 @@ def query(command: str):
         client.connect(str(socket_path()))
         client.sendall(f"j/{command}".encode())
         with client.makefile("rb") as response:
-            return json.load(response)
+            # Window titles are the apps' own bytes, and Hyprland passes on those that are not UTF-8.
+            return json.loads(response.read().decode(errors="replace"))
 
 
 def scale_checks_disabled() -> bool:

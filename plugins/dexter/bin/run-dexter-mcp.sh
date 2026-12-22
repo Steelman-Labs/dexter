@@ -116,7 +116,8 @@ if [ "$linux" -eq 1 ]; then
     add_override dexter-client "dexter_client-$version_tag"
     add_override dexter-adapter-mac "dexter_adapter_mac-$version_tag"
     add_override dexter-adapter-windows "dexter_adapter_windows-$version_tag"
-    add_override dexter-adapter-linux "dexter_adapter_linux-$DEXTER_VERSION-py3-none-${LINUX_GLIBC_TAG}_$(uname -m).whl"
+    # uv drops the extras of a requirement when its override names none.
+    add_override "dexter-adapter-linux[hyprland]" "dexter_adapter_linux-$DEXTER_VERSION-py3-none-${LINUX_GLIBC_TAG}_$(uname -m).whl"
     add_override dexter-setup "dexter_setup-$version_tag"
     add_override dexter-mcp "dexter_mcp-$version_tag"
     overrides="$data_dir/linux-overrides.txt"

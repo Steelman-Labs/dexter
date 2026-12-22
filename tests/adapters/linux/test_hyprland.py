@@ -2,7 +2,9 @@ import ctypes
 import ctypes.util
 import io
 import os
+import socket
 import string
+import subprocess
 import threading
 import time
 from unittest.mock import Mock, call
@@ -280,6 +282,52 @@ def test_moves_only_note_user_motion_and_the_watch_reports_it(link, cursor, hypr
     user.assert_called_once()
 
 
+def drifting(cursor, *drifts):
+    """Make the user's hand carry the cursor off by each drift, right after the matching move."""
+    left = list(drifts)
+
+    def move(point, _bounds):
+        dx = left.pop(0) if left else 0
+        cursor.point = ScreenPoint(point.x + dx, point.y)
+
+    cursor.input.move.side_effect = move
+
+
+@pytest.mark.parametrize("drifts", [(5,), (5, 9, 14)], ids=["a-bump", "a-steady-hand"])
+def test_a_user_moving_during_a_move_is_reported_and_fails_nothing(hypr, link, cursor, drifts):
+    drifting(cursor, *drifts)
+    hypr.apply(MouseCommand(ScreenPoint(200, 200), True, False, 0))
+    cursor.input.button.assert_called_once_with(LEFT, down=True)
+    assert len(link.check()) == 1
+    assert link.check() == []
+
+
+def test_a_cursor_carried_far_off_never_clicks(hypr, cursor):
+    drifting(cursor, 300, 500, 700)
+    with pytest.raises(TargetMissed):
+        hypr.click(ScreenPoint(200, 200), "left", 1, threading.Event())
+    cursor.input.button.assert_not_called()
+
+
+def test_a_monitor_added_during_the_session_is_taken_into_account(cursor):
+    monitors = [DISPLAY]
+
+    def compositor(point, bounds):
+        now = ipc.layout(tuple(monitors))
+        cursor.point = ScreenPoint(round(point.x / bounds.w * now.w), round(point.y / bounds.h * now.h))
+
+    cursor.input.move.side_effect = compositor
+    link = Link(lambda: cursor.input, cursor.position, lambda: tuple(monitors))
+    monitors.append(Rect(1920, 0, 1920, 1080))
+    link.move(ScreenPoint(960, 500))
+    assert cursor.point == ScreenPoint(960, 500)
+    # That was the layout, not the user.
+    assert link.check() == []
+    monitors.append(Rect(3840, 0, 1920, 1080))
+    link.move(ScreenPoint(4000, 500))
+    assert cursor.point == ScreenPoint(4000, 500)
+
+
 def test_a_failing_poll_ends_the_watch(link, monkeypatch):
     monkeypatch.setattr(config, "CURSOR_POLL_S", 0.001)
     failed = threading.Event()
@@ -362,10 +410,16 @@ def test_keys_resolve_to_us_evdev_codes():
         resolve_keys(["alt_gr", "e"])
 
 
-@pytest.mark.parametrize("name", sorted({*NAMED, *FUNCTION_KEYS} - {"alt_gr"}))
+@pytest.mark.parametrize("name", sorted({*NAMED, *FUNCTION_KEYS} - {"alt_gr", "caps_lock", "num_lock"}))
 def test_every_linux_key_name_resolves_to_a_key(name):
     _, codes = resolve_keys([name])
     assert codes
+
+
+@pytest.mark.parametrize("name", ["caps_lock", "num_lock"])
+def test_a_lock_key_is_refused_because_its_lock_would_not_hold(name):
+    with pytest.raises(ValueError, match="keeps no lock"):
+        resolve_keys([name])
 
 
 def test_the_virtual_keyboard_releases_keys_and_modifiers_in_reverse():
@@ -502,6 +556,84 @@ def test_a_capture_failure_reaches_the_reader(monkeypatch):
             stream.start(DISPLAY)
     finally:
         stream.stop()
+
+
+def ppm(width=8, height=6) -> bytes:
+    output = io.BytesIO()
+    Image.new("RGB", (width, height)).save(output, "PPM")
+    return output.getvalue()
+
+
+def wait_for(condition) -> bool:
+    deadline = time.monotonic() + 2
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+def test_a_few_failed_captures_do_not_end_the_stream(monkeypatch):
+    monkeypatch.setattr(config, "CAPTURE_RETRY_GAP_S", 0.001)
+    failures = [RuntimeError("output is off"), subprocess.TimeoutExpired("grim", 3)]
+    calls = []
+
+    def grim(_args):
+        calls.append(1)
+        if len(calls) > 1 and failures:
+            raise failures.pop(0)
+        return ppm()
+
+    monkeypatch.setattr(capture, "run_tool", grim)
+    stream = capture.GrimStream()
+    try:
+        stream.start(Rect(0, 0, 8, 6))
+        assert wait_for(lambda: not failures and stream.latest().number >= 3)
+    finally:
+        stream.stop()
+
+
+@pytest.mark.parametrize("why", ["keeps-failing", "geometry"])
+def test_a_lasting_capture_failure_ends_the_stream(monkeypatch, why):
+    monkeypatch.setattr(config, "CAPTURE_RETRY_GAP_S", 0.001)
+    monkeypatch.setattr(config, "CAPTURE_RETRY_FOR_S", 0.05 if why == "keeps-failing" else 60)
+    calls = []
+
+    def grim(_args):
+        calls.append(1)
+        if len(calls) == 1:
+            return ppm()
+        if why == "geometry":
+            return ppm(10, 10)
+        raise RuntimeError("output is off")
+
+    monkeypatch.setattr(capture, "run_tool", grim)
+    stream = capture.GrimStream()
+    try:
+        stream.start(Rect(0, 0, 8, 6))
+        assert wait_for(lambda: stream.slot.error is not None)
+        assert (len(calls) == 2) == (why == "geometry")
+        with pytest.raises(RuntimeError, match="off|geometry changed"):
+            stream.latest()
+    finally:
+        stream.stop()
+
+
+def test_a_window_title_that_is_not_utf8_does_not_hide_the_windows(tmp_path, monkeypatch):
+    for name, value in hyprland_environ(tmp_path).items():
+        monkeypatch.setenv(name, value)
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(str(ipc.socket_path()))
+        server.listen()
+
+        def answer():
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(100)
+                connection.sendall(b'[{"title": "caf\xe9"}]')
+
+        thread = threading.Thread(target=answer)
+        thread.start()
+        assert ipc.query("clients") == [{"title": "caf\ufffd"}]
+        thread.join(1)
 
 
 def test_a_capture_that_cannot_stop_says_so_and_publishes_nothing_late(monkeypatch):

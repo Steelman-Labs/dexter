@@ -15,7 +15,7 @@ dev = [
     "cryptography",
     "dexter-client",
     "dexter-interfaces",
-    "dexter-adapter-linux",
+    "dexter-adapter-linux[hyprland]",
     "dexter-adapter-mac",
     "dexter-mcp",
     "dexter-setup",

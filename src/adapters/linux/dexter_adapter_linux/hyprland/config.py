@@ -1,9 +1,16 @@
 TOOL_TIMEOUT_S = 3.0
 FIRST_FRAME_WAIT_S = TOOL_TIMEOUT_S + 1
+# A display that turns off or a busy compositor fails some captures. The session ends only when they keep failing.
+CAPTURE_RETRY_FOR_S = 3.0
+CAPTURE_RETRY_GAP_S = 0.2
 STOP_JOIN_S = TOOL_TIMEOUT_S + 1
 CURSOR_POLL_S = 0.04
 # Integer cursor coordinates can differ by one pixel after scaling.
 REACH_TOLERANCE_PX = 1
+# A user's hand can carry the cursor off between a move and its check. Each try sets the cursor anew.
+MOVE_TRIES = 3
+# How far a hand can carry it in that gap. Farther off, the cursor is not where a click may go.
+USER_DRIFT_PX = 32
 # Hyprland reports a monitor's scale with two decimals, and its scales are steps of 1/120.
 SCALE_ROUNDING = 0.005
 SCALE_STEPS = 120

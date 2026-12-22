@@ -286,6 +286,10 @@ dependencies = [
     { name = "jeepney", marker = "sys_platform == 'linux'" },
     { name = "mss", marker = "sys_platform == 'linux'" },
     { name = "python-xlib", marker = "sys_platform == 'linux'" },
+]
+
+[package.optional-dependencies]
+hyprland = [
     { name = "pywayland", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
 ]
 
@@ -296,8 +300,9 @@ requires-dist = [
     { name = "jeepney", marker = "sys_platform == 'linux'", specifier = ">=0.9,<1" },
     { name = "mss", marker = "sys_platform == 'linux'", specifier = ">=10.2,<11" },
     { name = "python-xlib", marker = "sys_platform == 'linux'", specifier = ">=0.33,<1" },
-    { name = "pywayland", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = ">=0.4.19,<0.5" },
+    { name = "pywayland", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'hyprland'", specifier = ">=0.4.19,<0.5" },
 ]
+provides-extras = ["hyprland"]
 
 [[package]]
 name = "dexter-adapter-mac"
@@ -391,7 +396,7 @@ name = "dexter-mcp"
 version = "0.1.4"
 source = { editable = "src/mcp" }
 dependencies = [
-    { name = "dexter-adapter-linux", marker = "sys_platform == 'linux'" },
+    { name = "dexter-adapter-linux", extra = ["hyprland"], marker = "sys_platform == 'linux'" },
     { name = "dexter-adapter-mac", marker = "sys_platform == 'darwin'" },
     { name = "dexter-adapter-windows", marker = "sys_platform == 'win32'" },
     { name = "dexter-client" },
@@ -401,7 +406,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dexter-adapter-linux", marker = "sys_platform == 'linux'", editable = "src/adapters/linux" },
+    { name = "dexter-adapter-linux", extras = ["hyprland"], marker = "sys_platform == 'linux'", editable = "src/adapters/linux" },
     { name = "dexter-adapter-mac", marker = "sys_platform == 'darwin'", editable = "src/adapters/mac" },
     { name = "dexter-adapter-windows", marker = "sys_platform == 'win32'", editable = "src/adapters/windows" },
     { name = "dexter-client", editable = "src/client" },
@@ -437,7 +442,7 @@ source = { virtual = "." }
 dev = [
     { name = "build" },
     { name = "cryptography" },
-    { name = "dexter-adapter-linux" },
+    { name = "dexter-adapter-linux", extra = ["hyprland"] },
     { name = "dexter-adapter-mac" },
     { name = "dexter-adapter-windows" },
     { name = "dexter-client" },
@@ -457,7 +462,7 @@ dev = [
 dev = [
     { name = "build" },
     { name = "cryptography" },
-    { name = "dexter-adapter-linux", editable = "src/adapters/linux" },
+    { name = "dexter-adapter-linux", extras = ["hyprland"], editable = "src/adapters/linux" },
     { name = "dexter-adapter-mac", editable = "src/adapters/mac" },
     { name = "dexter-adapter-windows", editable = "src/adapters/windows" },
     { name = "dexter-client", editable = "src/client" },

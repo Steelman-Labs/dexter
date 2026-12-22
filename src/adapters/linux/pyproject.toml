@@ -14,9 +14,12 @@ dependencies = [
     "python-xlib>=0.33,<1; sys_platform == 'linux'",
     "mss>=10.2,<11; sys_platform == 'linux'",
     "jeepney>=0.9,<1; sys_platform == 'linux'",
-    # The Hyprland backend. PyPI has x86-64 wheels only; elsewhere install pywayland by hand.
-    "pywayland>=0.4.19,<0.5; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
+
+[project.optional-dependencies]
+# An extra, so X11 and portal users need no Wayland headers where pywayland has no wheel.
+# PyPI has x86-64 wheels only; elsewhere install pywayland by hand.
+hyprland = ["pywayland>=0.4.19,<0.5; sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
 [tool.uv.sources]
 dexter-client = { workspace = true }

@@ -47,7 +47,13 @@ MODIFIERS = {
     "alt_r": (ALT, 100),
 }
 # The US keymap has no AltGr level, so an AltGr shortcut cannot be pressed as such.
-UNSUPPORTED = {"alt_gr": "the US keymap of Dexter's keyboard has no AltGr. Use the type action for its characters"}
+# A press states every modifier and ends with none, so a lock would go off again with the key that set it.
+NO_LOCK = "Dexter's keyboard keeps no lock on. Use the type action for the text itself"
+UNSUPPORTED = {
+    "alt_gr": "the US keymap of Dexter's keyboard has no AltGr. Use the type action for its characters",
+    "caps_lock": NO_LOCK,
+    "num_lock": NO_LOCK,
+}
 
 # Linux evdev codes, from linux/input-event-codes.h.
 NAMED = {
@@ -66,8 +72,6 @@ NAMED = {
     "page_down": 109,
     "insert": 110,
     "delete": 111,
-    "caps_lock": 58,
-    "num_lock": 69,
     "scroll_lock": 70,
     "print_screen": 99,
     "media_volume_mute": 113,
