@@ -25,6 +25,8 @@ from vla_client.config import (
     ANSWER_TIMEOUT_S,
     CONNECT_S,
     DETAIL_TEXT_CHARS,
+    DOUBLE_CLICK_PX,
+    DOUBLE_CLICK_S,
     DOUBLE_PRESS,
     HANDSHAKE_S,
     HTTP_KEY_REFUSED,
@@ -59,6 +61,8 @@ from vla_client.screen import (
     MouseIntent,
     MousePolicy,
     ScreenPoint,
+    apply_deadzone,
+    norm_to_screen,
     screen_to_norm,
     sizeable,
 )
@@ -494,6 +498,7 @@ class StepPlayer:
         require_step_model(config)
         self.end_rule = end_rule
         self.request_stride = config.image_schedule.request_stride
+        self.double_click_frames = round(DOUBLE_CLICK_S * config.control_hz)
         self.rect = rect
         self.view = view
         self.mouse = mouse
@@ -564,12 +569,26 @@ class StepPlayer:
         x, y = self.cursor.advance((x, y))
         return MouseIntent(x, y, left, right, scroll)
 
-    def presses_again(self, frame: int) -> bool:
+    def double_clicks(self, frame: int, released: frozenset[MouseButton]) -> bool:
+        """Whether the step's next press clicks the released button again, in the same place and soon."""
         step = self.step_at(frame)
         if step is None or step is not self.pressed_in:
             return False
-        rest = step.source.rows[frame - step.start + 1 :]
-        return any(max(left, right) > self.policy.play.button_threshold for _, _, left, right, _ in rest)
+        first = self.presses[-1]
+        held = self.cursor.held
+        after = frame - step.start + 1
+        for x, y, left, right, _ in step.source.rows[after : after + self.double_click_frames]:
+            held = apply_deadzone(held, (x, y), self.cursor.deadzone)
+            pressed = {
+                button
+                for button, value in ((MouseButton.LEFT, left), (MouseButton.RIGHT, right))
+                if value > self.policy.play.button_threshold
+            }
+            if pressed:
+                at = norm_to_screen(*held, self.rect)
+                near = max(abs(at.x - first.point.x), abs(at.y - first.point.y)) <= DOUBLE_CLICK_PX
+                return near and pressed == released == {first.button}
+        return False
 
     def execute(self, intent: MouseIntent, frame: int) -> None:
         left_was_down, right_was_down = self.policy.left_down, self.policy.right_down
@@ -580,7 +599,9 @@ class StepPlayer:
         self.require_in_view_or_release(command)
         # A double click is one step with two presses, so its first release does not end the play. The release of a
         # button that an earlier step pressed does: that is the drop of a drag.
-        if decision.released and self.end_rule is EndRule.RELEASE and not self.presses_again(frame):
+        if decision.released and self.end_rule is EndRule.RELEASE and not self.double_clicks(
+            frame, decision.released
+        ):
             self.released = True
         self.mouse.apply(replace(command, stopped=self.stopped))
         self.commanded = command.position

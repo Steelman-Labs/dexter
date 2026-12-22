@@ -126,6 +126,33 @@ def test_a_release_ends_the_play_when_the_step_holds_no_second_press():
     assert player.released
 
 
+RIGHT_DOWN = (0.5, 0.5, 0.0, 1.0, 0.0)
+LEFT_DOWN_ELSEWHERE = (0.6, 0.5, 1.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    "later",
+    [[RIGHT_DOWN], [LEFT_DOWN_ELSEWHERE], [(0.5, 0.5, 1.0, 1.0, 0.0)], [OPEN] * HZ + [LEFT_DOWN]],
+    ids=["other-button", "elsewhere", "both-buttons", "late"],
+)
+def test_a_later_press_that_is_no_double_click_is_not_played(later):
+    mouse = FakeMouse()
+    player = StepPlayer(server_config(), RECT, mouse, view=RECT)
+    player.take_step(rows_message(2, [LEFT_DOWN, OPEN, *later, OPEN]), 2)
+    player.tick(2)
+    player.tick(3)
+    assert player.released
+    assert player.presses == [Press(ScreenPoint(600, 350), MouseButton.LEFT)]
+
+
+def test_a_double_click_with_a_small_drift_and_a_short_gap_plays_whole():
+    player = StepPlayer(server_config(), RECT, FakeMouse(), view=RECT)
+    player.take_step(rows_message(2, [LEFT_DOWN, OPEN, OPEN, OPEN, (0.505, 0.5, 1.0, 0.0, 0.0), OPEN]), 2)
+    player.tick(7)
+    assert player.released
+    assert len(player.presses) == 2
+
+
 def test_a_double_click_under_the_release_rule_reaches_the_desktop_whole(session_on):
     rows = [LEFT_DOWN, OPEN, LEFT_DOWN, OPEN, OPEN]
     with FakeSessionServer(on_message=answering(rows)) as server:
