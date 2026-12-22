@@ -41,6 +41,7 @@ from dexter_model.episode import (
 from dexter_model.prefix import (
     PixelStats,
     PrefixLayout,
+    bind_cpu_linear_attn_torch_fallback,
     read_layout_spec,
     build_batch_layout,
     build_layout_spec,
@@ -473,6 +474,8 @@ def load_policy_and_preprocessor_for_inference(checkpoint_dir: Path, device: str
     policy.to(device)
     policy.config.device = device
     policy.config.pad_language_to = "max_length"
+    if torch.device(device).type == "cpu":
+        bind_cpu_linear_attn_torch_fallback(policy.model.vlm_with_expert.language_model)
     stats = load_checkpoint_stats(pretrained_dir)
     preprocessor = load_preprocessor(policy.config, stats)
     return policy, preprocessor, stats

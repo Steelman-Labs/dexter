@@ -1037,6 +1037,22 @@ def bind_linear_attn_mask_shim(text_model) -> None:
     text_model._update_linear_attn_mask = shim
 
 
+def bind_cpu_linear_attn_torch_fallback(text_model) -> None:
+    from transformers.models.qwen3_5.modeling_qwen3_5 import (
+        Qwen3_5GatedDeltaNet,
+        torch_causal_conv1d_update,
+        torch_chunk_gated_delta_rule,
+        torch_recurrent_gated_delta_rule,
+    )
+
+    for module in text_model.modules():
+        if isinstance(module, Qwen3_5GatedDeltaNet):
+            module.chunk_gated_delta_rule = torch_chunk_gated_delta_rule
+            module.recurrent_gated_delta_rule = torch_recurrent_gated_delta_rule
+            module.causal_conv1d_fn = None
+            module.causal_conv1d_update = torch_causal_conv1d_update
+
+
 class LinearizedPatchEmbed(nn.Module):
 
     proj: nn.Conv3d
