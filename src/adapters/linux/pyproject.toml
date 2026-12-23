@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "dexter-adapter-linux"
 version = "0.1.5"
-description = "The Dexter-1 adapter for Linux under X11 and Wayland"
+description = "The Dexter-1 adapter for Linux under X11, Wayland and Hyprland"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
@@ -15,6 +15,11 @@ dependencies = [
     "mss>=10.2,<11; sys_platform == 'linux'",
     "jeepney>=0.9,<1; sys_platform == 'linux'",
 ]
+
+[project.optional-dependencies]
+# An extra, so X11 and portal users need no Wayland headers where pywayland has no wheel.
+# PyPI has x86-64 wheels only; elsewhere install pywayland by hand.
+hyprland = ["pywayland>=0.4.19,<0.5; sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
 [tool.uv.sources]
 dexter-client = { workspace = true }

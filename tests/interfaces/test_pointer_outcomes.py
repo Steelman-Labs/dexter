@@ -255,6 +255,18 @@ def test_a_failed_action_releases_the_button_it_held():
     assert not player.holding
 
 
+def test_the_model_s_commands_and_their_release_carry_the_play_s_stop():
+    mouse = FakeMouse()
+    player = StepPlayer(server_config(), RECT, mouse, view=Rect(RECT.x, RECT.y, 200, 200))
+    player.stopped = threading.Event()
+    player.take_step(rows_message(2, [[0.1, 0.1, 1.0, 0, 0], [0.9, 0.9, 1.0, 0, 0]]), 2)
+    player.tick(2)
+    with pytest.raises(ActionFailed, match="outside the view"):
+        player.tick(3)
+    assert [command.left_down for command in mouse.applied] == [True, False]
+    assert all(command.stopped is player.stopped for command in mouse.applied)
+
+
 def test_a_scroll_outside_the_view_fails_and_a_move_outside_it_does_not():
     mouse = FakeMouse()
     view = Rect(RECT.x, RECT.y, 200, 200)

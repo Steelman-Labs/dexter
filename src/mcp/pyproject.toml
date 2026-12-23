@@ -13,7 +13,7 @@ dependencies = [
     "dexter-setup",
     "dexter-adapter-mac; sys_platform == 'darwin'",
     "dexter-adapter-windows; sys_platform == 'win32'",
-    "dexter-adapter-linux; sys_platform == 'linux'",
+    "dexter-adapter-linux[hyprland]; sys_platform == 'linux'",
     "mcp>=1.26,<2",
 ]
 

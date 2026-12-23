@@ -519,6 +519,8 @@ class StepPlayer:
         self.pressed_in: Step | None = None
         self.must_end: Callable[[], bool] = lambda: False
         self.ending = False
+        # The play's stop, carried by every command: a desktop waiting for its input sends only releases once it is set.
+        self.stopped: threading.Event | None = None
 
     @property
     def acted(self) -> bool:
@@ -597,7 +599,7 @@ class StepPlayer:
             frame, decision.released
         ):
             self.released = True
-        self.mouse.apply(command)
+        self.mouse.apply(replace(command, stopped=self.stopped))
         self.commanded = command.position
         self.holding = command.left_down or command.right_down
         if (command.left_down and not left_was_down) or (command.right_down and not right_was_down):
@@ -619,7 +621,7 @@ class StepPlayer:
     def release_held(self) -> None:
         if not self.holding:
             return
-        self.mouse.apply(MouseCommand(self.commanded_point(), False, False, 0))
+        self.mouse.apply(MouseCommand(self.commanded_point(), False, False, 0, self.stopped))
         self.holding = False
 
     def require_in_view(self, command: MouseCommand) -> None:
@@ -2029,6 +2031,7 @@ class ThinSession:
             if trace is not None:
                 trace.capture(capture)
             play = self.new_play(link, capture, instruction, uuid.uuid4().hex, end_rule, wanted, idle_s, trace)
+            play.player.stopped = stopped
             self.play = play
             play.begin()
         play.run(stopped, deadline)
@@ -2098,7 +2101,7 @@ class ThinSession:
         self.require_live("scroll")
         if stopped.is_set():
             return
-        self.desktop.apply(MouseCommand(ScreenPoint(round(x), round(y)), False, False, notches))
+        self.desktop.apply(MouseCommand(ScreenPoint(round(x), round(y)), False, False, notches, stopped))
 
     def frame(self, view: View | None) -> bytes:
         phase = self.state().phase
