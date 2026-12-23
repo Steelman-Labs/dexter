@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dexter-server"
-version = "0.1.4"
+version = "0.1.5"
 description = "Self-hosted Dexter-1 server: the session layer and the model that runs one step per fire"
 requires-python = ">=3.13,<3.14"
 license = "Apache-2.0"

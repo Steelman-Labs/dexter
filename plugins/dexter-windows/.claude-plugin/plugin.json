@@ -1,6 +1,6 @@
 {
   "name": "dexter-windows",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "author": { "name": "Steelman Labs" },
   "description": "VLA sessions that click, type and scroll on your own Windows screen with Dexter-1"
 }

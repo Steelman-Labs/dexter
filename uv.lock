@@ -278,7 +278,7 @@ wheels = [
 
 [[package]]
 name = "dexter-adapter-linux"
-version = "0.1.4"
+version = "0.1.5"
 source = { editable = "src/adapters/linux" }
 dependencies = [
     { name = "dexter-client" },
@@ -306,7 +306,7 @@ provides-extras = ["hyprland"]
 
 [[package]]
 name = "dexter-adapter-mac"
-version = "0.1.4"
+version = "0.1.5"
 source = { editable = "src/adapters/mac" }
 dependencies = [
     { name = "dexter-client" },
@@ -335,7 +335,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-adapter-windows"
-version = "0.1.4"
+version = "0.1.5"
 source = { editable = "src/adapters/windows" }
 dependencies = [
     { name = "dexter-client" },
@@ -356,7 +356,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-client"
-version = "0.1.4"
+version = "0.1.5"
 source = { editable = "src/client" }
 dependencies = [
     { name = "dexter-interfaces" },
@@ -371,7 +371,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-interfaces"
-version = "0.1.4"
+version = "0.1.5"
 source = { editable = "src/interfaces" }
 dependencies = [
     { name = "httpx" },
@@ -393,7 +393,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-mcp"
-version = "0.1.4"
+version = "0.1.5"
 source = { editable = "src/mcp" }
 dependencies = [
     { name = "dexter-adapter-linux", extra = ["hyprland"], marker = "sys_platform == 'linux'" },
@@ -416,7 +416,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-setup"
-version = "0.1.4"
+version = "0.1.5"
 source = { editable = "src/setup" }
 dependencies = [
     { name = "dexter-client" },
@@ -435,7 +435,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-workspace"
-version = "0.1.4"
+version = "0.1.5"
 source = { virtual = "." }
 
 [package.dev-dependencies]
