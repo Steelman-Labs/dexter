@@ -177,9 +177,8 @@ changed and then stayed still for that many seconds. It never runs longer than s
 act returns at the first action that ends, or after wait_s. Then call act with no actions again and again until the
 queue is empty. Each result brings the result of each action that ended, what plays, the queue and the newest frame.
 The batch plays on while you read it. The frame shows what you name as watch: a window number or a screen area in
-points. It is the whole main display when you name none. A pointer action's view is what the model sees and does not
-change your frame. A small window or area comes back enlarged, so watch a small area to check a small detail, such as
-whether a checkbox is checked. Do not stop to check a frame before you queue the next action of the batch.
+points. Both watch and view accept relative_to="frame" for pixels of the last image. The defaults are the selected
+window or main display. Use watch to inspect a small area without changing the model's view.
 
 Steer the batch with act:
 - An action with a queued id rewrites that action. An action with a new id is added after the queue.
@@ -213,8 +212,9 @@ user in a form whether to join the waitlist.
 """
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,40}$"
 WATCH_DESCRIPTION = (
-    "What the frame shows: a window number or a screen area in points. The whole main display when omitted. A "
-    "pointer action's view does not change it."
+    "Choose the image returned to you. Use a window ID, KDE selector or rectangle in screen points. "
+    "Set relative_to=frame for pixels of the last image. Defaults to the selected window or main display. "
+    "Use pointer.view separately to aim the model."
 )
 OPENING_TAKES_NO_ACTIONS = (
     "the first act opens the session and takes no actions, because no frame came yet. Send act with no actions, then "
@@ -295,7 +295,11 @@ if ON_WINDOWS:
         "whatever the keyboard layout."
     )
 elif ON_LINUX:
-    INSTRUCTIONS = with_changes(MAC_INSTRUCTIONS, LINUX_INSTRUCTION_CHANGES)
+    INSTRUCTIONS = with_changes(MAC_INSTRUCTIONS, LINUX_INSTRUCTION_CHANGES) + """
+On KDE use act with inspect=true for window IDs. Use window=<id> in a separate idle act to focus and select
+the target. Check the returned frame before sending actions. Use window={"op":"release"} to clear the selection.
+For a Wayland terminal use type with paste="terminal".
+"""
     THIS_MAC_CHOICE = "This computer"
     THIS_MAC_UNSUPPORTED = LOCAL_UNSUPPORTED_TEXT
     THIS_MAC_DONE = (
@@ -305,5 +309,5 @@ elif ON_LINUX:
     HOSTED_KEY_TEXT = "Paste your Steelman API key. It goes to the Dexter-1 MCP and the system keyring, not to Claude."
     KEYS_DESCRIPTION = (
         f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
-        "cmd is the Super key."
+        "cmd is the Super key. Return is an alias for enter."
     )

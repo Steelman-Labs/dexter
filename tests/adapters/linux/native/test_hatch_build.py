@@ -70,6 +70,21 @@ def test_without_the_variable_the_wheel_is_pure_and_has_no_child(project):
     assert not any("dexter-wayland-capture" in name for name in zipfile.ZipFile(wheel).namelist())
 
 
+def test_editable_capture_binary_is_excluded_from_the_universal_wheel(tmp_path):
+    project = tmp_path / "checkout"
+    package = project / "dexter_adapter_linux"
+    wayland = package / "wayland"
+    wayland.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (wayland / "dexter-wayland-capture").write_bytes(b"developer build")
+    for filename in ("pyproject.toml", "hatch_build.py"):
+        (project / filename).write_text((LINUX_PACKAGE / filename).read_text())
+    result = build_wheel(project)
+    assert result.returncode == 0, result.stderr
+    with zipfile.ZipFile(only_wheel(project)) as archive:
+        assert "dexter_adapter_linux/wayland/dexter-wayland-capture" not in archive.namelist()
+
+
 def test_a_disabled_hook_builds_a_pure_wheel_even_with_the_variable(project):
     result = build_wheel(project, DEXTER_BUILD_CAPTURE_CHILD="1", HATCH_BUILD_HOOKS_ENABLE="")
     assert result.returncode == 0, result.stderr

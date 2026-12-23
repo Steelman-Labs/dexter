@@ -60,14 +60,38 @@ def session_kind(system: str, environ: Mapping[str, str]) -> SessionKind:
     raise UnsupportedSession(f"Dexter-1 runs on macOS, Windows and Linux, and this system is {system!r}.")
 
 
-def make_adapter(kind: SessionKind, importer: Importer, tokens: Callable[[], object]) -> Adapter:
+def use_kde(environ: Mapping[str, str]) -> bool:
+    backend = environ.get("DEXTER_LINUX_BACKEND", "auto").lower()
+    if backend not in ("auto", "kde", "generic"):
+        raise ValueError("DEXTER_LINUX_BACKEND must be auto, kde or generic")
+    desktop = environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":")
+    return backend == "kde" or (backend == "auto" and "KDE" in desktop)
+
+
+def make_adapter(
+    kind: SessionKind, importer: Importer, tokens: Callable[[], object], environ: Mapping[str, str] | None = None
+) -> Adapter:
     if kind is SessionKind.MAC:
         return importer("dexter_adapter_mac").MacAdapter()
     if kind is SessionKind.WINDOWS:
         return importer("dexter_adapter_windows").WindowsAdapter()
+    if environ is None:
+        environ = {}
+    kde = use_kde(environ)
+    linux = importer("dexter_adapter_linux")
     if kind is SessionKind.X11:
-        return importer("dexter_adapter_linux").X11Adapter()
-    return importer("dexter_adapter_linux").WaylandAdapter(tokens())
+        return linux.KdeX11Adapter() if kde else linux.X11Adapter()
+    clipboard = environ.get("DEXTER_WAYLAND_UNICODE", "1" if kde else "0")
+    if clipboard not in ("0", "1"):
+        raise ValueError("DEXTER_WAYLAND_UNICODE must be 0 or 1")
+    if kde:
+        backend = environ.get("DEXTER_LINUX_INPUT", "portal")
+        if backend == "uinput":
+            return linux.KdeWaylandAdapter(
+                screencast_token_store=tokens(), input_backend=backend, clipboard_typing=clipboard == "1"
+            )
+        return linux.KdeWaylandAdapter(tokens(), input_backend=backend, clipboard_typing=clipboard == "1")
+    return linux.WaylandAdapter(tokens(), clipboard_typing=True) if clipboard == "1" else linux.WaylandAdapter(tokens())
 
 
 def make_hooks(system: str, importer: Importer) -> LocalServerHooks:
@@ -178,11 +202,13 @@ def select_system(
 
     def token_store() -> object:
         if not tokens:
-            tokens.append(importer("dexter_setup.tokens").KeyringTokenStore())
+            store = importer("dexter_setup.tokens").KeyringTokenStore
+            screencast = use_kde(environ) and environ.get("DEXTER_LINUX_INPUT") == "uinput"
+            tokens.append(store(screencast=True) if screencast else store())
         return tokens[0]
 
     def adapter() -> Adapter:
-        return make_adapter(session_kind(system, environ), importer, token_store)
+        return make_adapter(session_kind(system, environ), importer, token_store, environ)
 
     local = local_runtime_factory(system, importer, data_dir, logs, local_server_from)
     change_display = display_changer(system, environ, token_store)
