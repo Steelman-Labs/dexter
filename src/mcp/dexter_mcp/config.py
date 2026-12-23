@@ -305,5 +305,5 @@ elif ON_LINUX:
     HOSTED_KEY_TEXT = "Paste your Steelman API key. It goes to the Dexter-1 MCP and the system keyring, not to Claude."
     KEYS_DESCRIPTION = (
         f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
-        "cmd is the Super key."
+        "cmd is the Super key. Return is an alias for enter."
     )

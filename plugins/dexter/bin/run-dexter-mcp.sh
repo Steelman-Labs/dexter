@@ -83,6 +83,15 @@ case "$(uname -s)-$(uname -m)" in
         ;;
 esac
 
+# An explicit local command keeps a development build and the active plugin in sync.
+if [ -n "${DEXTER_MCP_BIN:-}" ]; then
+    case "$DEXTER_MCP_BIN" in
+        /*) [ -x "$DEXTER_MCP_BIN" ] || fail "DEXTER_MCP_BIN is not executable" ;;
+        *) fail "DEXTER_MCP_BIN must be an absolute path" ;;
+    esac
+    exec "$DEXTER_MCP_BIN"
+fi
+
 uv_dir="$data_dir/uv-$UV_VERSION"
 uv="$uv_dir/uv"
 
