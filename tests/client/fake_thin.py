@@ -27,7 +27,7 @@ class FakeThin:
         self.lock = threading.Lock()
         self.play_started = threading.Event()
         self.block_play = False
-        self.end_rules: list[EndRule] = []
+        self.end_rules: list[EndRule | None] = []
         self.traces: list = []
         self.ends_with = PointerHow.RELEASED
         self.end_presses = (Press(ScreenPoint(40, 50), MouseButton.LEFT),)
@@ -79,7 +79,7 @@ class FakeThin:
         view,
         timeout_s,
         stopped,
-        end_rule=EndRule.RELEASE,
+        end_rule=None,
         idle_s=None,
         timeout_retries=0,
         idle_replays=0,

@@ -206,7 +206,7 @@ class Session(Protocol):
         view: View | None,
         timeout_s: float,
         stopped: threading.Event,
-        end_rule: EndRule = EndRule.RELEASE,
+        end_rule: EndRule | None = None,
         idle_s: float | None = None,
         timeout_retries: int = 0,
         idle_replays: int = 0,
@@ -491,7 +491,7 @@ class StepPlayer:
         config: ServerConfigMessage,
         rect: Rect,
         mouse: MouseOutput,
-        end_rule: EndRule = EndRule.RELEASE,
+        end_rule: EndRule | None = None,
         *,
         view: Rect,
     ):
@@ -554,7 +554,6 @@ class StepPlayer:
             self.execute(intent, frame)
 
     def halted(self) -> bool:
-        # A held button plays on to its release, so a late click or drag still ends where the model ended it.
         return not self.holding and self.must_end()
 
     def step_at(self, frame: int) -> Step | None:
@@ -570,7 +569,6 @@ class StepPlayer:
         return MouseIntent(x, y, left, right, scroll)
 
     def double_clicks(self, frame: int, released: frozenset[MouseButton]) -> bool:
-        """Whether the step's next press clicks the released button again, in the same place and soon."""
         step = self.step_at(frame)
         if step is None or step is not self.pressed_in:
             return False
@@ -597,9 +595,7 @@ class StepPlayer:
         if decision.released:
             command = replace(command, position=self.commanded_point())
         self.require_in_view_or_release(command)
-        # A double click is one step with two presses, so its first release does not end the play. The release of a
-        # button that an earlier step pressed does: that is the drop of a drag.
-        if decision.released and self.end_rule is EndRule.RELEASE and not self.double_clicks(
+        if decision.released and self.end_rule is not EndRule.STATUS and not self.double_clicks(
             frame, decision.released
         ):
             self.released = True
@@ -1333,7 +1329,7 @@ class Play:
         session_id: str,
         end_remote: Callable[[Connection], None],
         answer_timeout_s: float,
-        end_rule: EndRule,
+        end_rule: EndRule | None,
         *,
         view: Rect,
         idle_s: float | None,
@@ -1454,8 +1450,14 @@ class Play:
             step = self.player.take_step(message, frame)
             self.note_ending(message, step)
 
+    @property
+    def status_ends(self) -> bool:
+        if self.end_rule is None:
+            return bool(self.player.scrolls) and not self.player.presses
+        return self.end_rule is EndRule.STATUS
+
     def note_ending(self, message: ActionsMessage, step: Step) -> None:
-        if self.end_rule is not EndRule.STATUS or self.ending is not None:
+        if self.ending is not None or not self.status_ends:
             return
         how = ENDING_HOWS.get(message.step_status)
         if how is not None:
@@ -1901,7 +1903,7 @@ class ThinSession:
         view: View | None,
         timeout_s: float,
         stopped: threading.Event,
-        end_rule: EndRule = EndRule.RELEASE,
+        end_rule: EndRule | None = None,
         idle_s: float | None = None,
         timeout_retries: int = 0,
         idle_replays: int = 0,
@@ -1933,7 +1935,7 @@ class ThinSession:
         instruction: str,
         timeout_s: float,
         stopped: threading.Event,
-        end_rule: EndRule,
+        end_rule: EndRule | None,
         idle_s: float | None,
         timeout_retries: int,
         idle_replays: int,
@@ -1965,7 +1967,7 @@ class ThinSession:
         instruction: str,
         timeout_s: float,
         stopped: threading.Event,
-        end_rule: EndRule,
+        end_rule: EndRule | None,
         idle_s: float | None,
         trace: PointerTrace | None,
     ) -> PointerEnd:
@@ -2018,7 +2020,7 @@ class ThinSession:
         instruction: str,
         deadline: float,
         stopped: threading.Event,
-        end_rule: EndRule,
+        end_rule: EndRule | None,
         idle_s: float | None,
         trace: PointerTrace | None,
     ) -> PointerEnd:
@@ -2046,7 +2048,7 @@ class ThinSession:
         capture: Rect,
         instruction: str,
         session_id: str,
-        end_rule: EndRule,
+        end_rule: EndRule | None,
         wanted: Rect,
         idle_s: float | None,
         trace: PointerTrace | None,

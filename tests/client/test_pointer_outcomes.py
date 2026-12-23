@@ -69,9 +69,11 @@ def test_a_pointer_that_did_not_do_its_job_fails_with_its_end(thin, how, presses
         (PointerHow.COMPLETE, (PRESS,), (), EndRule.STATUS),
         (PointerHow.COMPLETE, (), (TURN,), EndRule.STATUS),
         (PointerHow.TIMED_OUT, (), (TURN,), EndRule.RELEASE),
+        (PointerHow.TIMED_OUT, (), (TURN,), None),
+        (PointerHow.COMPLETE, (), (TURN,), None),
         (PointerHow.STOPPED, (), (), EndRule.RELEASE),
     ],
-    ids=["released", "complete-after-a-press", "complete-after-a-scroll", "release-rule-scroll", "stopped"],
+    ids=["released", "complete-after-a-press", "complete-after-a-scroll", "release-rule-scroll", "default-scroll-timeout", "default-scroll-complete", "stopped"],
 )
 def test_a_pointer_that_did_its_job_or_was_stopped_returns_its_end(thin, how, presses, scrolls, end):
     ended(thin, how, presses, scrolls)

@@ -101,15 +101,19 @@ class StepSpec(BaseModel):
 
 class PointerSpec(StepSpec):
     tool: Literal["pointer"] = Field(
-        description="The VLA model plays one instruction. By default it ends at the first button release, the second one "
-        "for a double click, or at timeout_s."
+        description="The VLA model plays one instruction with the mouse, for at most timeout_s."
     )
     instruction: str
     view: int | Area | None = Field(
         default=None, description="What the model sees: a window number or a screen area. The main display when omitted."
     )
     timeout_s: float = Field(default=DEFAULT_POINTER_TIMEOUT_S, gt=0, le=MAX_POINTER_TIMEOUT_S)
-    end: Literal["release", "status"] = "release"
+    end: Literal["release", "status"] | None = Field(
+        default=None,
+        description="Leave out to end by gesture: a click or drag when the button comes up, a scroll when Dexter-1 says "
+        "it is done. status: end when Dexter-1 says it is done, for a hover or several clicks. release: ignore what "
+        "Dexter-1 says.",
+    )
     needs_input: bool = Field(
         default=True,
         description="False for a hover, which never presses or scrolls. Otherwise a pointer that ends with no press "
@@ -122,7 +126,7 @@ class PointerSpec(StepSpec):
             self.instruction,
             main_display if view is None else view,
             self.timeout_s,
-            EndRule(self.end),
+            None if self.end is None else EndRule(self.end),
             needs_input=self.needs_input,
             id=self.id,
         )

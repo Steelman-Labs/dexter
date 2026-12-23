@@ -394,7 +394,7 @@ class DexterSession:
         view: View,
         *,
         timeout_s: float = DEFAULT_POINTER_TIMEOUT_S,
-        end: EndRule = EndRule.RELEASE,
+        end: EndRule | None = None,
         idle_s: float | None = None,
         timeout_retries: int = 0,
         idle_replays: int = 0,

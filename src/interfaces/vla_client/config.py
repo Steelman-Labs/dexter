@@ -11,7 +11,6 @@ DETAIL_TEXT_CHARS = 200
 LAN_OR_INTERNET_ROUND_TRIP_WITHIN_S = 5.0
 UNSERVED_PROTOCOL_VERSION = 0
 DOUBLE_PRESS = 2
-# A later press counts as the next click of a double click within these, like on a desktop.
 DOUBLE_CLICK_S = 0.5
 DOUBLE_CLICK_PX = 10
 

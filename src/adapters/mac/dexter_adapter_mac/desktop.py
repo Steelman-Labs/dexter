@@ -13,11 +13,14 @@ from pynput.keyboard import Controller as KeyboardController
 
 from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, MAX_CLICK_COUNT, TYPE_KEY_GAP_S
 from dexter_client.mouse import drag_path
-from vla_client.config import NORMAL_WINDOW_LAYER
+from vla_client.config import DOUBLE_CLICK_PX, DOUBLE_CLICK_S, NORMAL_WINDOW_LAYER
 from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo, sizeable
 from vla_protocol import Rect
+from vla_protocol.config import SCROLL_PX_PER_NOTCH
 
 PynputKey = keyboard.Key | keyboard.KeyCode
+CHROME_PX_PER_LINE = 40
+LINES_PER_NOTCH = SCROLL_PX_PER_NOTCH // CHROME_PX_PER_LINE
 KEYPAD_KEYCODES = range(0x41, 0x5D)
 
 logger = logging.getLogger(__name__)
@@ -28,6 +31,19 @@ class LeftPress:
     started_s: float
     at: ScreenPoint
     drag_events: int = 0
+
+
+@dataclass(frozen=True)
+class ClickRun:
+    button: ButtonName
+    pressed_s: float
+    at: ScreenPoint
+    count: int
+
+    def continues(self, button: ButtonName, at: ScreenPoint, now_s: float) -> bool:
+        near = max(abs(at.x - self.at.x), abs(at.y - self.at.y)) <= DOUBLE_CLICK_PX
+        return button == self.button and near and now_s - self.pressed_s <= DOUBLE_CLICK_S
+
 
 SHIFT_KEYS = (keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r)
 US_KEYS = {
@@ -147,6 +163,7 @@ class MacDesktop:
         self.left_down = False
         self.right_down = False
         self.left_press: LeftPress | None = None
+        self.click_run: ClickRun | None = None
         self.last_commanded_point: ScreenPoint | None = None
 
     def display_rects(self) -> tuple[Rect, ...]:
@@ -166,11 +183,27 @@ class MacDesktop:
     def apply(self, command: MouseCommand) -> None:
         self.move_pointer(command.position)
         if command.left_down != self.left_down:
-            self.set_button("left", down=command.left_down)
+            self.play_button("left", down=command.left_down)
         if command.right_down != self.right_down:
-            self.set_button("right", down=command.right_down)
+            self.play_button("right", down=command.right_down)
         if command.scroll_ticks:
             self.scroll(command.scroll_ticks)
+
+    def play_button(self, button: ButtonName, *, down: bool) -> None:
+        if down:
+            self.click_run = self.next_click_run(button)
+        run = self.click_run
+        if run is None or run.button != button:
+            self.set_button(button, down=down, click_state=1)
+            return
+        self.set_button(button, down=down, click_state=run.count)
+
+    def next_click_run(self, button: ButtonName) -> ClickRun:
+        now_s = time.monotonic()
+        at = self.commanded_point()
+        run = self.click_run
+        count = run.count + 1 if run is not None and run.continues(button, at, now_s) else 1
+        return ClickRun(button, now_s, at, count)
 
     def move(self, to: ScreenPoint, stopped: threading.Event) -> None:
         if stopped.is_set():
@@ -256,7 +289,7 @@ class MacDesktop:
 
     def scroll(self, ticks: int) -> None:
         point = self.commanded_point()
-        event = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, ticks)
+        event = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, ticks * LINES_PER_NOTCH)
         Quartz.CGEventSetLocation(event, (point.x, point.y))
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 

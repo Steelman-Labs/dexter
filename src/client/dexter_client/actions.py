@@ -86,7 +86,7 @@ class Pointer(Action):
     instruction: str
     view: View
     timeout_s: float = DEFAULT_POINTER_TIMEOUT_S
-    end: EndRule = EndRule.RELEASE
+    end: EndRule | None = None
     idle_s: float | None = field(default=None, kw_only=True)
     timeout_retries: int = field(default=0, kw_only=True)
     idle_replays: int = field(default=0, kw_only=True)
@@ -101,8 +101,8 @@ class Pointer(Action):
             raise TypeError(f"view must be a window number or a Rect, got {self.view!r}")
         if not 0 < self.timeout_s <= MAX_POINTER_TIMEOUT_S:
             raise ValueError(f"timeout_s must be above 0 and at most {MAX_POINTER_TIMEOUT_S:g}")
-        if not isinstance(self.end, EndRule):
-            raise TypeError(f"end must be an EndRule, got {self.end!r}")
+        if self.end is not None and not isinstance(self.end, EndRule):
+            raise TypeError(f"end must be an EndRule or None, got {self.end!r}")
         require_pointer_tries(self.timeout_s, self.idle_s, self.timeout_retries, self.idle_replays)
         if not isinstance(self.needs_input, bool):
             raise TypeError(f"needs_input must be a bool, got {self.needs_input!r}")

@@ -49,6 +49,20 @@ def answering(rows, status=StepStatus.NONE, at_obs=1):
     return on_message
 
 
+def answering_in_turn(steps):
+    sent: dict[str, int] = {}
+
+    def on_message(conn, message) -> None:
+        if not isinstance(message, ObsMessage) or message.jpeg is None or not message.request:
+            return
+        turn = sent.get(message.session_id, 0)
+        sent[message.session_id] = turn + 1
+        rows, status = steps[min(turn, len(steps) - 1)]
+        conn.send(ActionsMessage(message.session_id, tuple(rows), message.frame_id + 2, message.frame_id, 1.0, status))
+
+    return on_message
+
+
 def instructions(server) -> int:
     return sum(isinstance(message, InstructionMessage) for conn in server.connections for message in conn.received)
 
@@ -420,3 +434,42 @@ def test_a_window_wholly_off_the_display_is_refused(session_on):
         session = ready(session_on(ready_api(server.url), FakeDesktop(windows=(window,))))
         with pytest.raises(Refused, match="is not on the display"):
             session.resolve_view(7)
+
+
+STILL = [OPEN] * 6
+WHEEL = [(0.5, 0.5, 0.0, 0.0, -1.0)] * 6
+HELD = [LEFT_DOWN] * 6
+CLICK = [OPEN, LEFT_DOWN, LEFT_DOWN, OPEN, OPEN, OPEN]
+NONE, COMPLETE, IMPOSSIBLE = StepStatus.NONE, StepStatus.COMPLETE, StepStatus.IMPOSSIBLE
+
+
+@pytest.mark.parametrize(
+    ("steps", "rule", "how", "presses", "scrolled"),
+    [
+        ([(WHEEL, NONE), (STILL, COMPLETE)], None, PointerHow.COMPLETE, 0, True),
+        ([(WHEEL, NONE), (STILL, IMPOSSIBLE)], None, PointerHow.IMPOSSIBLE, 0, True),
+        ([(WHEEL, NONE), (STILL, NONE)], None, PointerHow.TIMED_OUT, 0, True),
+        ([(WHEEL, NONE), (STILL, COMPLETE)], EndRule.RELEASE, PointerHow.TIMED_OUT, 0, True),
+        ([(WHEEL, NONE), (CLICK, NONE), (STILL, COMPLETE)], None, PointerHow.RELEASED, 1, True),
+        ([(STILL, COMPLETE), (CLICK, NONE)], None, PointerHow.RELEASED, 1, False),
+        ([(STILL, IMPOSSIBLE), (CLICK, NONE)], None, PointerHow.RELEASED, 1, False),
+        ([(HELD, COMPLETE), (HELD, COMPLETE), (STILL, NONE)], None, PointerHow.RELEASED, 1, False),
+        ([(STILL, NONE), (STILL, COMPLETE)], EndRule.STATUS, PointerHow.COMPLETE, 0, False),
+    ],
+    ids=[
+        "scroll-complete",
+        "scroll-impossible",
+        "scroll-with-no-status",
+        "scroll-on-the-release-rule",
+        "scroll-then-click",
+        "complete-before-a-click",
+        "impossible-before-a-click",
+        "complete-during-a-drag",
+        "hover-on-the-status-rule",
+    ],
+)
+def test_the_gesture_decides_what_ends_the_play(session_on, steps, rule, how, presses, scrolled):
+    with FakeSessionServer(on_message=answering_in_turn(steps)) as server:
+        session = ready(session_on(ready_api(server.url)))
+        end = session.play_pointer("play", None, 1.5, threading.Event(), rule)
+    assert (end.how, len(end.presses), bool(end.scrolls)) == (how, presses, scrolled)

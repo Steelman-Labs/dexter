@@ -96,6 +96,22 @@ def test_a_server_that_exited_is_started_again(hooks, probes, tmp_path, code):
     assert hooks.stopped == []
 
 
+def test_a_restart_in_the_same_second_preserves_the_previous_log(hooks, probes, tmp_path, monkeypatch):
+    monkeypatch.setattr("dexter_setup.local_server.stamp", lambda: "20261222T040000Z")
+    server = make(hooks, probes(NONE, FOUND, NONE, FOUND), tmp_path)
+    server.ensure_running(5.0, lambda waited: None)
+    first_log = server.log_path
+    assert first_log is not None
+    with first_log.open("ab") as out:
+        out.write(b"first server failed\n")
+    hooks.spawned[0][1].exit(1)
+
+    assert server.ensure_running(5.0, lambda waited: None) is ServerStart.STARTED
+    assert server.log_path != first_log
+    assert first_log.read_bytes() == b"server output\nfirst server failed\n"
+    assert server.log_path.read_bytes() == b"server output\n"
+
+
 def test_a_server_of_ours_that_is_stopping_is_replaced(hooks, probes, tmp_path):
     server = make(hooks, probes(NONE, FOUND, NONE, FOUND), tmp_path)
     server.ensure_running(5.0, lambda waited: None)

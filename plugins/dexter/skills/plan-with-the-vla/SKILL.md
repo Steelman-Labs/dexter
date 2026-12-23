@@ -13,7 +13,7 @@ Dexter-1 can click, hold, double-click, right-click, drag, move sliders, hover, 
 
 Use Dexter-1 for sequences of mouse actions, moving targets, maps, canvases, and other visual controls. Include steps to close popups or clear obstacles when needed. Its completion reports still need visual checks.
 
-The tools are `act`, `close`, and `setup`. Send each Dexter-1 instruction inside `act.actions` with `"tool": "pointer"`. This field selects the action type inside the batch.
+The tools are `act`, `close`, and `setup`. A `pointer` action is one item in `act.actions` with `"tool": "pointer"`. Dexter-1 plays its instruction with the mouse.
 
 Use Dexter-1 first for mouse work. Use raw `click`, `drag`, `move`, or `scroll` actions to correct a missed step. Use `key` for a known keyboard shortcut and `type` for text.
 
@@ -24,10 +24,6 @@ Start each instruction with the action, such as `Click`, `Hold`, `Double-click`,
 For example: `Click the "Apply" button in the "Filters" panel`.
 
 Give each instruction one target or gesture. Split `Click "Sort" and select "Price"` into `Click the "Sort" button` and `Click "Price" in the menu`. Put both actions in the same batch.
-
-By default, a Dexter-1 action ends at the first button release or its timeout. A double-click ends at its second release. This does not mean the target was reached. Use `"end": "status"` when the action must continue until Dexter-1 reports complete or impossible; the timeout still applies.
-
-Each result names where Dexter-1 pressed and scrolled, in pixels of the returned frame. A Dexter-1 action fails and holds the batch when Dexter-1 reports impossible, when it ends with no press and no scroll, or when it times out with a button held. With `"end": "status"`, every timeout fails. Set `"needs_input": false` for a hover, which never presses. A press outside the action's `view` fails the action before it reaches the screen.
 
 Keep instructions specific:
 
@@ -45,6 +41,26 @@ For scrolling, name the direction and quote the exact text that should become vi
 You can name the scroll area: `Scroll the "Category" list until "Cable Splitters" shows`. Avoid vague targets such as "until the product prices show" or a bare `Scroll down`. Use a raw `scroll` action when there is no target text to name.
 
 A vague scroll instruction can be read as a click.
+
+## When a `pointer` action ends
+
+By default, the end depends on the gesture:
+
+- A click, double-click, hold or drag ends when Dexter-1 lets go of the mouse button.
+- A scroll ends when Dexter-1 says it is done.
+
+Set `end` to override this:
+
+- `"end": "status"` ends the action when Dexter-1 says it is done. Use it for a hover, or for several clicks in one instruction.
+- `"end": "release"` ignores what Dexter-1 says. Use it when a scroll stops too early. The scroll then runs until `timeout_s`.
+
+A hover also needs `"needs_input": false`:
+
+```json
+{"id": "help", "tool": "pointer", "instruction": "Hover over the \"Help\" menu", "end": "status", "needs_input": false}
+```
+
+Every action stops at `timeout_s`, 15 seconds by default. Check the frame afterwards, because an action can end normally and still miss its target.
 
 ## Execution
 
@@ -73,7 +89,7 @@ Give each new action a unique `id` within the session. Use a `wait` action for a
 
 Check the active app in the latest frame before sending text or keys. Click the intended window or field to focus it, then place `type` or `key` immediately after that click. A `key` action presses its keys together, such as `["cmd", "a"]` or `["enter"]`.
 
-Keep the target window visible and in front. Use a Dexter-1 action's `view` to focus on its window for small targets. The server can expand the capture area to fit its image shape, which can include nearby windows.
+Keep the target window visible and in front. Use a `pointer` action's `view` to focus on its window for small targets.
 
 Use `watch` to choose the frame returned to you. Both `watch` and `view` accept a returned window number or an area in screen points. Changing `view` does not change `watch`.
 
@@ -83,14 +99,12 @@ Do not send mouse or keyboard input outside the batch while it plays. Call `act`
 
 The batch continues after `act` returns. Call `act` with `{}` to receive updates and the newest frame. Handle a held batch or ended session before polling again.
 
-Check the screen after important actions. Neither "released" nor "complete" proves that Dexter-1 reached the correct target. Stop and correct the batch if later actions would use the wrong state.
+Check the screen after important actions. Stop and correct the batch if later actions would use the wrong state.
 
 A stalled drag can keep the mouse button pressed until its timeout. Check missed gestures carefully:
 
-- Check whether a brief drag moved the item instead of treating its duration as proof of success.
 - Set `timeout_s` to a duration suited to the gesture to limit a stalled drag.
 - Check the current state before retrying a toggle because a second click reverses the first.
-- Replace vague repeated instructions such as `Drag a card` with a specific item and destination.
 - Use `watch` to inspect a small area when the full frame does not show enough detail.
 
 Finish only when nothing is playing, the queue is empty, and the visible result matches the request. Call `close` and report the verified result. State any unfinished work.
@@ -109,9 +123,9 @@ If `search_focus` failed and the frame shows the field at the top, send:
 }
 ```
 
-If Dexter-1 missed the target, replace that step with a raw mouse action. Its coordinates are pixels of the last returned frame. Raw actions can share a batch with Dexter-1 actions.
+If Dexter-1 missed the target, replace that step with a raw mouse action. Its coordinates are pixels of the last returned frame. Raw actions can share a batch with `pointer` actions.
 
-For raw `click`, use `button` as `left` or `right` and `count: 2` for a double-click. A raw `scroll` uses `notches`; negative values scroll down.
+For raw `click`, use `button` as `left` or `right` and `count: 2` for a double-click. A raw `scroll` uses `notches`; negative values scroll down. One notch moves a page in Chrome 120 pixels.
 
 Change the queue through `act`:
 

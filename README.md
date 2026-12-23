@@ -51,7 +51,7 @@ For the hosted API, set `DEXTER_MODEL` to a model name that `GET /api/vla/models
 #### What the launchers need
 
 - macOS: the launcher installs the plugin with `uv` from this repository. Grant Screen Recording and Accessibility when macOS asks.
-- Windows: Windows x64 and nothing beyond PowerShell. Windows on ARM is not supported, because the screen capture package has no ARM64 build. The launcher downloads a pinned `uv`, Python 3.13 and the release wheels into the plugin data folder.
+- Windows: Windows x64 and nothing beyond PowerShell. To scroll, set the mouse wheel to scroll multiple lines at a time in Settings, Bluetooth & devices, Mouse. Dexter refuses a scroll under the one screen setting. Windows on ARM is not supported, because the screen capture package has no ARM64 build. The launcher downloads a pinned `uv`, Python 3.13 and the release wheels into the plugin data folder.
 - Linux: `curl` or `wget`, `sha256sum` and `tar`. The launcher downloads the same files as on Windows. No compiler or `git` is needed. The Linux wheels need glibc 2.39 or newer, such as Ubuntu 24.04, on x86_64 or aarch64.
 
 #### Linux desktops
@@ -162,7 +162,8 @@ with connect(MacAdapter(), ServerAddress("ws://127.0.0.1:8765/ws", None)) as ses
 Send `screenshot` to your planner, turn its answer into actions, and repeat. A failed step holds the batch at itself, so later steps never land in the wrong place.
 
 - A `Pointer` step returns a `PointerEnd`. It lists each press and scroll the model made as screen points. `Frame.pixel` turns a screen point into a pixel of a frame.
-- A `Pointer` step fails with `PointerFailed` and holds the batch when the model says impossible, when it ends with no press and no scroll, or when it times out with a button held. With `EndRule.STATUS`, every timeout fails. The error's `end` holds what the model did. Pass `needs_input=False` for a hover, which never presses.
+- By default, a click, double-click, hold or drag ends when the model lets go of the button, and a scroll ends when the model says it is done. Pass `end=EndRule.STATUS` to end when the model says it is done, for a hover or several clicks. Pass `end=EndRule.RELEASE` to ignore what the model says. A hover also needs `needs_input=False`.
+- A `Pointer` step that did not do its job fails with `PointerFailed` and holds the batch. The error's `end` holds what the model did. A scroll that reaches its timeout still passes, except with `EndRule.STATUS`.
 - A press outside the pointer's view fails the step before it reaches the screen. A button that is held releases first. Every pointer step, whatever ends it, releases a held button before it hands back.
 - `Pointer` takes `idle_s` to end a try that has not pressed or scrolled that many seconds after the model's first answer. `timeout_retries` plays again a try that timed out with no input. `idle_replays` plays again a try the model ended complete with no input. `timeout_s` bounds the whole call, all tries together, and a try gets what is left of it. A call never retries more than the larger of `timeout_retries` and `idle_replays`, and each kind stays within its own count. A try that pressed or scrolled never plays again.
 - `pointer_outcome(end, frame_place(frame))` describes a `PointerEnd` in words, with each press as a pixel of the frame your planner saw.

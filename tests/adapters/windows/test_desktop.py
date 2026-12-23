@@ -113,8 +113,8 @@ def test_a_double_click_is_one_batch_so_windows_times_it_as_a_double_click():
     assert sent.flags() == [MOVE, down, up, down, up]
 
 
-@pytest.mark.parametrize(("ticks", "lines", "data"), [(1, 3, 40), (-2, 3, -80), (3, 1, 360), (1, 6, 20)])
-def test_a_scroll_tick_is_one_line_like_a_macos_line_event(ticks, lines, data):
+@pytest.mark.parametrize(("ticks", "lines", "data"), [(1, 3, 144), (-2, 3, -288), (3, 1, 1296), (1, 6, 72)])
+def test_a_notch_moves_a_chrome_page_120_pixels_at_any_lines_per_click_setting(ticks, lines, data):
     sent = Recorded()
     pointer(sent, lines).scroll(ScreenPoint(10, 10), ticks)
     [[move, (_, flags, _, _, raw)]] = sent.batches
@@ -126,6 +126,17 @@ def test_a_scroll_tick_is_one_line_like_a_macos_line_event(ticks, lines, data):
 def test_a_failed_wheel_setting_read_is_an_error_not_a_guess(monkeypatch):
     monkeypatch.setattr(win32.user32, "SystemParametersInfoW", lambda *_arguments: 0)
     with pytest.raises(OSError, match="SystemParametersInfoW failed"):
+        desktop_module.wheel_lines()
+
+
+@pytest.mark.parametrize("setting", [0, win32.WHEEL_PAGESCROLL], ids=["no lines", "one screen"])
+def test_a_wheel_setting_that_counts_no_lines_is_refused(monkeypatch, setting):
+    def read_setting(_action, _parameter, lines, _flags) -> int:
+        lines._obj.value = setting
+        return 1
+
+    monkeypatch.setattr(win32.user32, "SystemParametersInfoW", read_setting)
+    with pytest.raises(desktop_module.WheelSettingUnsupported, match="scroll multiple lines at a time"):
         desktop_module.wheel_lines()
 
 

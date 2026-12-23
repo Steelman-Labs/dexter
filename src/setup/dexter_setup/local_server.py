@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import BinaryIO, Protocol, runtime_checkable
 
 from dexter_setup.settings import DEFAULT_OWN_URL
@@ -110,8 +111,10 @@ class LocalServer:
 
     def start(self) -> None:
         self.logs.mkdir(parents=True, exist_ok=True)
-        self.log_path = self.logs / f"dexter-server-{stamp()}.log"
-        with open(self.log_path, "wb") as out:
+        with NamedTemporaryFile(
+            mode="wb", prefix=f"dexter-server-{stamp()}-", suffix=".log", dir=self.logs, delete=False
+        ) as out:
+            self.log_path = Path(out.name)
             self.process = self.hooks.spawn(self.command, out)
 
     def wait_ready(self, within_s: float, on_wait: Callable[[float], None]) -> None:

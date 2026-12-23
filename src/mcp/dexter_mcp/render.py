@@ -41,7 +41,7 @@ from dexter_mcp.config import (
 )
 from mcp import types
 from vla_client.screen import WindowInfo
-from vla_client.session import LIVE_PHASES, EndRule, Phase, PointerEnd, Refused, SessionState
+from vla_client.session import LIVE_PHASES, Phase, PointerEnd, Refused, SessionState
 from vla_protocol import Rect
 
 IMAGE_LIMITS = ImageLimits(SHOWN_SIDE, IMAGE_MAX_SIDE, IMAGE_MAX_TOKENS, IMAGE_TOKEN_SIDE)
@@ -85,7 +85,7 @@ def shown_pointer(action: Pointer, main_display: Rect) -> str:
         parts.append(f"view={action.view!r}")
     if action.timeout_s != DEFAULT_POINTER_TIMEOUT_S:
         parts.append(f"timeout_s={action.timeout_s!r}")
-    if action.end is not EndRule.RELEASE:
+    if action.end is not None:
         parts.append(f"end={action.end.value!r}")
     if not action.needs_input:
         parts.append("needs_input=False")

@@ -8,7 +8,7 @@ from pynput.keyboard import Key, KeyCode
 from dexter_adapter_mac import desktop as desktop_module
 from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, TYPE_KEY_GAP_S
 from tests.adapters.mac.mac_events import Recorder, click_state_of, kind_of, point_of
-from vla_client.screen import ButtonName, Desktop, ScreenPoint
+from vla_client.screen import ButtonName, Desktop, MouseCommand, ScreenPoint
 
 LEFT_DOWN, LEFT_UP = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp
 RIGHT_DOWN, RIGHT_UP = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp
@@ -64,6 +64,34 @@ def test_click_posts_a_press_and_release_pair_for_each_count_with_its_click_stat
     assert {point_of(event) for event in posted.events} == {(10, 20)}
     assert not desktop.left_down
     assert not desktop.right_down
+
+
+def play_clicks(desktop, posted, *presses: tuple[ScreenPoint, bool, bool]) -> list[int]:
+    for at, left, right in presses:
+        desktop.apply(MouseCommand(at, left, right, 0))
+        desktop.apply(MouseCommand(at, False, False, 0))
+    edges = (LEFT_DOWN, LEFT_UP, RIGHT_DOWN, RIGHT_UP)
+    return [click_state_of(event) for event in posted.events if kind_of(event) in edges]
+
+
+def test_a_played_double_click_carries_the_click_count_an_app_reads(desktop, posted):
+    states = play_clicks(desktop, posted, (ScreenPoint(10, 20), True, False), (ScreenPoint(13, 20), True, False))
+    assert states == [1, 1, 2, 2]
+
+
+@pytest.mark.parametrize(
+    "second",
+    [(ScreenPoint(60, 20), True, False), (ScreenPoint(10, 20), False, True)],
+    ids=["elsewhere", "other-button"],
+)
+def test_a_played_press_elsewhere_or_of_the_other_button_is_a_new_click(desktop, posted, second):
+    assert play_clicks(desktop, posted, (ScreenPoint(10, 20), True, False), second) == [1, 1, 1, 1]
+
+
+def test_a_played_press_after_the_double_click_time_is_a_new_click(desktop, posted, monkeypatch):
+    monkeypatch.setattr(desktop_module, "DOUBLE_CLICK_S", -1.0)
+    press = (ScreenPoint(10, 20), True, False)
+    assert play_clicks(desktop, posted, press, press) == [1, 1, 1, 1]
 
 
 @pytest.mark.parametrize("count", [0, 4])
@@ -263,3 +291,12 @@ def test_a_chord_that_has_shift_gets_no_second_shift():
 def test_a_lower_case_letter_and_a_capital_off_the_us_block_get_no_shift():
     assert desktop_module.resolve_keys(["z"]) == [KeyCode.from_vk(0x06)]
     assert desktop_module.resolve_keys(["É"]) == [KeyCode.from_char("É")]
+
+
+@pytest.mark.parametrize(("ticks", "lines"), [(1, 3), (-1, -3), (-4, -12)])
+def test_a_notch_is_three_lines_so_a_chrome_page_moves_120_pixels(desktop, posted, ticks, lines):
+    desktop.apply(MouseCommand(ScreenPoint(30, 40), left_down=False, right_down=False, scroll_ticks=ticks))
+
+    [event] = [e for e in posted.events if kind_of(e) == Quartz.kCGEventScrollWheel]
+    assert Quartz.CGEventGetIntegerValueField(event, Quartz.kCGScrollWheelEventDeltaAxis1) == lines
+    assert Quartz.CGEventGetIntegerValueField(event, Quartz.kCGScrollWheelEventIsContinuous) == 0

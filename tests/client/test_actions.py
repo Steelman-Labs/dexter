@@ -40,7 +40,7 @@ def controls():
 def test_the_pointer_defaults_match_the_tool_contract():
     pointer = Pointer("Click Save", 7)
     assert pointer.timeout_s == DEFAULT_POINTER_TIMEOUT_S == 15.0
-    assert pointer.end is EndRule.RELEASE
+    assert pointer.end is None
     assert pointer.id is None
     assert Pointer("Click Save", Rect(0, 0, 10, 10), id="save").id == "save"
 
@@ -186,12 +186,22 @@ def test_still_s_may_equal_seconds():
     assert Wait(5, still_s=5).still_s == 5
 
 
+class RecordedWaits(Event):
+    def __init__(self) -> None:
+        super().__init__()
+        self.waits: list[float | None] = []
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waits.append(timeout)
+        return super().wait(timeout)
+
+
 def test_a_wait_without_still_s_never_reads_a_frame():
     controls = scripted([jpeg("white")])
-    started = time.monotonic()
-    Wait(0.2).run(controls, Event())
+    stopped = RecordedWaits()
+    Wait(0.2).run(controls, stopped)
     assert controls.session.calls == 0
-    assert time.monotonic() - started >= 0.2
+    assert stopped.waits == [0.2]
 
 
 def test_a_wait_ends_early_once_the_screen_changed_and_stayed_still():

@@ -297,9 +297,14 @@ def test_a_window_that_is_not_visible_falls_back_to_the_main_display(tools, thin
     assert "frame: 1512x982 pixels" in text
 
 
-def test_a_pointer_spec_ends_on_the_release_unless_it_says_status():
+def test_a_pointer_spec_ends_by_gesture_unless_it_names_an_end():
     spec = {"id": "s1", "tool": "pointer", "instruction": "Click Save"}
-    assert EndRule.RELEASE is PointerSpec(**spec).action(Pixels(None), DISPLAY).end
+    default = PointerSpec(**spec).action(Pixels(None), DISPLAY)
+    assert default.end is None
+    assert "end=" not in shown_action(default, DISPLAY)
+    release = PointerSpec(**spec, end="release").action(Pixels(None), DISPLAY)
+    assert release.end is EndRule.RELEASE
+    assert "end='release'" in shown_action(release, DISPLAY)
     assert EndRule.STATUS is PointerSpec(**spec, end="status").action(Pixels(None), DISPLAY).end
     with pytest.raises(ValueError, match="end"):
         PointerSpec(**spec, end="manual")

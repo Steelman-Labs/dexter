@@ -446,6 +446,7 @@ def test_a_play_sends_the_instruction_at_frame_zero(rig):
         (EndRule.STATUS, StepStatus.IMPOSSIBLE, 1, PointerHow.IMPOSSIBLE),
         (EndRule.STATUS, StepStatus.NONE, 2, None),
         (EndRule.RELEASE, StepStatus.COMPLETE, 0, PointerHow.RELEASED),
+        (None, StepStatus.COMPLETE, 0, PointerHow.RELEASED),
     ],
 )
 def test_the_end_rule_decides_when_the_play_stops(rig, rule, status, last_open, how):

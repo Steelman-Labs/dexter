@@ -322,7 +322,7 @@ class Rig:
     def conn(self) -> ServerConn:
         return self.server.connections[-1]
 
-    def start(self, instruction: str = "click the button", timeout_s: float = 60.0, end_rule: EndRule = EndRule.RELEASE) -> Play:
+    def start(self, instruction: str = "click the button", timeout_s: float = 60.0, end_rule: EndRule | None = None) -> Play:
         previous = self.session.play
         self.thread = threading.Thread(target=self.play_pointer, args=(instruction, timeout_s, end_rule), daemon=True)
         self.thread.start()
@@ -332,7 +332,7 @@ class Rig:
         self.play.clock.start = 0.0
         return self.play
 
-    def play_pointer(self, instruction: str, timeout_s: float, end_rule: EndRule) -> None:
+    def play_pointer(self, instruction: str, timeout_s: float, end_rule: EndRule | None) -> None:
         try:
             self.end = self.session.play_pointer(instruction, None, timeout_s, self.stopped, end_rule)
         except Exception as error:  # noqa: BLE001
