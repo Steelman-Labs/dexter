@@ -96,7 +96,8 @@ class WaylandAdapter:
         executable = Path(self.child_command[0])
         if not executable.is_file():
             raise MissingCaptureChild(
-                f"the Wayland capture executable {executable} is missing. Install the dexter-adapter-linux release wheel."
+                f"the Wayland capture executable {executable} is missing. Install the dexter-adapter-linux release wheel "
+                "or run .venv/bin/python src/adapters/linux/hatch_build.py in a development checkout."
             )
 
     @contextmanager
