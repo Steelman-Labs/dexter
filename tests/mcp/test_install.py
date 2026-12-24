@@ -14,6 +14,8 @@ REPO_DIR = Path(__file__).resolve().parents[2]
 SRC_DIR = REPO_DIR / "src"
 MCP_DIR = SRC_DIR / "mcp"
 PYTHON_VERSION = "3.11"
+ADAPTER = "linux" if sys.platform.startswith("linux") else "mac"
+ADAPTER_MODULE = "dexter_adapter_linux.wayland.capture" if ADAPTER == "linux" else "dexter_adapter_mac.capture"
 INSTALL_TIMEOUT_S = 600
 FORBIDDEN = ["torch", "transformers", "lerobot", "peft", "pyarrow", "PySide6"]
 PRIVATE_URL = re.compile(r"git\+(ssh|https?)://|@\s*git|ssh://", re.IGNORECASE)
@@ -31,9 +33,10 @@ PYPROJECTS = (
 IMPORT_ALL = textwrap.dedent(
     """
     import importlib, importlib.metadata, json, pkgutil, sys
-    import dexter_client, dexter_adapter_mac, dexter_mcp, dexter_setup
+    import dexter_client, dexter_mcp, dexter_setup
+    adapter = importlib.import_module("dexter_adapter_" + sys.argv[1])
 
-    names = [m.name for p in (dexter_client, dexter_adapter_mac, dexter_mcp, dexter_setup) for m in pkgutil.walk_packages(p.__path__, p.__name__ + ".")]
+    names = [m.name for p in (dexter_client, adapter, dexter_mcp, dexter_setup) for m in pkgutil.walk_packages(p.__path__, p.__name__ + ".")]
     for name in names:
         importlib.import_module(name)
     distributions = sorted(d.metadata["Name"].lower().replace("_", "-") for d in importlib.metadata.distributions())
@@ -71,16 +74,16 @@ def test_iv1_every_module_imports_in_an_empty_environment_without_model_dependen
             str(python),
             str(MCP_DIR),
             str(SRC_DIR / "client"),
-            str(SRC_DIR / "adapters" / "mac"),
+            str(SRC_DIR / "adapters" / ADAPTER),
             str(SRC_DIR / "setup"),
             str(SRC_DIR / "interfaces"),
         ]
     )
-    answer = json.loads(run([str(python), "-I", "-c", IMPORT_ALL], cwd=tmp_path).stdout)
+    answer = json.loads(run([str(python), "-I", "-c", IMPORT_ALL, ADAPTER], cwd=tmp_path).stdout)
     assert "dexter_mcp.server" in answer["modules"]
     assert "dexter_setup.local_server" in answer["modules"]
     assert "dexter_mcp.adapters" in answer["modules"]
-    assert "dexter_adapter_mac.capture" in answer["modules"]
+    assert ADAPTER_MODULE in answer["modules"]
     assert {"vla_client", "vla_protocol"} <= set(answer["top_level"])
     forbidden_found = [
         name for name in FORBIDDEN if name in answer["top_level"] or name.lower() in answer["distributions"]
@@ -90,9 +93,9 @@ def test_iv1_every_module_imports_in_an_empty_environment_without_model_dependen
 
 DIRECT_URLS = textwrap.dedent(
     """
-    import importlib.metadata, json
+    import importlib.metadata, json, sys
 
-    print(json.dumps({name: json.loads(importlib.metadata.distribution(name).read_text("direct_url.json")) for name in ("dexter-client", "dexter-interfaces", "dexter-adapter-mac", "dexter-setup")}))
+    print(json.dumps({name: json.loads(importlib.metadata.distribution(name).read_text("direct_url.json")) for name in ("dexter-client", "dexter-interfaces", "dexter-adapter-" + sys.argv[1], "dexter-setup")}))
     """
 )
 
@@ -119,11 +122,11 @@ def test_installing_the_mcp_from_a_git_subdirectory_takes_its_siblings_from_the_
     run(["uv", "venv", "--python", PYTHON_VERSION, str(env_dir)])
     python = env_dir / "bin" / "python"
     run(["uv", "pip", "install", "--python", str(python), f"dexter-mcp @ git+file://{repo}@{commit}#subdirectory=src/mcp"])
-    sources = json.loads(run([str(python), "-I", "-c", DIRECT_URLS], cwd=tmp_path).stdout)
+    sources = json.loads(run([str(python), "-I", "-c", DIRECT_URLS, ADAPTER], cwd=tmp_path).stdout)
     assert {name: (source["vcs_info"]["commit_id"], source["subdirectory"]) for name, source in sources.items()} == {
         "dexter-client": (commit, "src/client"),
         "dexter-interfaces": (commit, "src/interfaces"),
-        "dexter-adapter-mac": (commit, "src/adapters/mac"),
+        f"dexter-adapter-{ADAPTER}": (commit, f"src/adapters/{ADAPTER}"),
         "dexter-setup": (commit, "src/setup"),
     }
 

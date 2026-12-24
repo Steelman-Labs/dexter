@@ -184,6 +184,15 @@ Send `screenshot` to your planner, turn its answer into actions, and repeat. A f
 
 ## Development
 
+For a Wayland checkout, install a C compiler, pkg-config and the PipeWire development headers. Build the capture helper in place after syncing the workspace.
+
+```sh
+uv sync --frozen --group dev
+.venv/bin/python src/adapters/linux/hatch_build.py
+```
+
+To use that checkout in the plugin, set `DEXTER_MCP_BIN` to the absolute path of `.venv/bin/dexter-mcp` in the MCP launch environment. This skips the release download and the first-run Playground.
+
 ```
 uv sync
 uv run pytest
