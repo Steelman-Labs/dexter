@@ -15,7 +15,7 @@ dev = [
     "cryptography",
     "dexter-client",
     "dexter-interfaces",
-    "dexter-adapter-linux",
+    "dexter-adapter-linux[clipboard]",
     "dexter-adapter-mac",
     "dexter-mcp",
     "dexter-setup",

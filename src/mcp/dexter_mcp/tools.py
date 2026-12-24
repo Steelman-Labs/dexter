@@ -175,7 +175,7 @@ class ScrollSpec(StepSpec):
 
 class TypeSpec(StepSpec):
     tool: Literal["type"] = Field(
-        description="Type text into the app in front. On Linux under Wayland, only ASCII, newline and tab can be typed."
+        description="Type into the focused field. On Wayland, Unicode needs clipboard typing. Verify the field before submitting."
     )
     text: str
 
