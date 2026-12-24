@@ -1,5 +1,7 @@
 import logging
 from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Literal
 
 import anyio
@@ -15,6 +17,7 @@ from dexter_client import (
     DexterSession,
     Drag,
     Frame,
+    ImageLimits,
     Key,
     KeyRefused,
     Move,
@@ -225,6 +228,12 @@ class ActArgs(BaseModel):
         description=f"Return after this many seconds, at most {MAX_WAIT_S:g}.",
     )
     watch: int | Area | None = Field(default=None, description=WATCH_DESCRIPTION)
+    save_frame: str | None = Field(
+        default=None,
+        description="If set, write this act's frame JPEG to this path (a file, or an existing directory -> "
+        "frame-<UTC>.jpg there) and do not attach the image to the result; the text names the saved path. "
+        "Saves the token cost of the inline frame.",
+    )
 
 
 class NoArgs(BaseModel):
@@ -292,6 +301,18 @@ def finished_batch_change(run: Run, actions: list[Action], remove: list[str]) ->
     return fresh, refused
 
 
+def write_frame(frame: Frame, target: str) -> str:
+    """Write the frame JPEG to target (file, or directory -> frame-<UTC>.jpg); return the path written."""
+    path = Path(target).expanduser()
+    if path.is_dir():
+        path = path / f"frame-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}.jpg"
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(frame.jpeg)
+    log.info("frame saved to %s (%d bytes)", path, len(frame.jpeg))
+    return str(path)
+
+
 class SessionTools:
     def __init__(self, holder: SessionHolder, on_closed: Callable[[CloseResult], None]) -> None:
         self.holder = holder
@@ -346,13 +367,24 @@ class SessionTools:
         actions = [spec.action(pixels, main_display) for spec in args.actions]
         news = await anyio.to_thread.run_sync(lambda: self.apply(run, actions, args.remove, stop=args.stop))
         report = await anyio.to_thread.run_sync(session.report, args.wait_s)
-        frame, frame_error = await anyio.to_thread.run_sync(self.frame_for, run, report.state, as_view(args.watch))
+        limits = None if args.save_frame else IMAGE_LIMITS
+        frame, frame_error = await anyio.to_thread.run_sync(
+            self.frame_for, run, report.state, as_view(args.watch), limits
+        )
+        saved_to = None
+        if args.save_frame and frame is not None:
+            try:
+                saved_to = await anyio.to_thread.run_sync(write_frame, frame, args.save_frame)
+            except OSError as error:
+                frame_error = f"could not save the frame to {args.save_frame}: {error}"
         extra = None
         if opened:
             displays = await anyio.to_thread.run_sync(session.displays)
             windows = await anyio.to_thread.run_sync(session.windows)
             extra = describe_targets(displays, windows)
-        return build_content(report, run.steps, main_display, frame, frame_error, news=tuple(news), extra=extra)
+        return build_content(
+            report, run.steps, main_display, frame, frame_error, news=tuple(news), extra=extra, saved_to=saved_to
+        )
 
     def apply(self, run: Run, actions: list[Action], remove: list[str], *, stop: bool) -> list[str]:
         change = Change(tuple(actions), tuple(remove))
@@ -381,22 +413,26 @@ class SessionTools:
                 continue
             run.steps[action.id] = Step(action.id, action)
 
-    def frame_for(self, run: Run, state, watch: View | None) -> tuple[Frame | None, str | None]:
+    def frame_for(
+        self, run: Run, state, watch: View | None, limits: ImageLimits | None = IMAGE_LIMITS
+    ) -> tuple[Frame | None, str | None]:
         if state.phase not in LIVE_PHASES:
             return None, None
-        frame, error = self.fetch_frame(run, watch)
+        frame, error = self.fetch_frame(run, watch, limits)
         if frame is not None:
             run.frame = frame
         return frame, error
 
-    def fetch_frame(self, run: Run, view: View | None) -> tuple[Frame | None, str | None]:
+    def fetch_frame(
+        self, run: Run, view: View | None, limits: ImageLimits | None = IMAGE_LIMITS
+    ) -> tuple[Frame | None, str | None]:
         try:
             target = run.main_display() if view is None else view
-            return run.session.frame(target, limits=IMAGE_LIMITS), None
+            return run.session.frame(target, limits=limits), None
         except Refused as error:
             if view is None:
                 return None, f"Refused: {error}"
-            frame, failure = self.fetch_frame(run, None)
+            frame, failure = self.fetch_frame(run, None, limits)
             note = f"no frame of {view}, so this is the main display: {error}"
             return frame, note if failure is None else f"{note}; {failure}"
         except Exception as error:
