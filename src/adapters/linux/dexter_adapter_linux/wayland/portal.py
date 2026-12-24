@@ -15,6 +15,7 @@ DEVICE_KEYBOARD = 1
 DEVICE_POINTER = 2
 DEVICES = DEVICE_KEYBOARD | DEVICE_POINTER
 SOURCE_MONITOR = 1
+CURSOR_HIDDEN = 1
 CURSOR_METADATA = 4
 PERSIST_UNTIL_REVOKED = 2
 PERSIST_VERSION = 2
@@ -55,6 +56,7 @@ class PortalSession:
         self.handle = handle
         self.node = node
         self.display = display
+        self.position_known = True
         self.pipewire_fd = pipewire_fd
         self.guard = threading.Lock()
         self.closed = False
@@ -84,9 +86,11 @@ def require_response(code: int, step: str) -> None:
     raise PortalDenied(f"the portal ended the {step} request with code {code}")
 
 
-def check_support(bus: Bus) -> int:
+def check_support(bus: Bus, *, cursor_mode: int = CURSOR_METADATA) -> int:
     cursor_modes = bus.property(SCREEN_CAST, "AvailableCursorModes")
-    if not cursor_modes & CURSOR_METADATA:
+    if not cursor_modes & cursor_mode:
+        if cursor_mode == CURSOR_HIDDEN:
+            raise PortalUnsupported("the desktop cannot share a monitor with the cursor hidden")
         raise PortalUnsupported("the desktop cannot report the cursor separately, so user movement cannot be detected")
     if not bus.property(SCREEN_CAST, "AvailableSourceTypes") & SOURCE_MONITOR:
         raise PortalUnsupported("the desktop cannot share a monitor")
@@ -107,7 +111,7 @@ def stream_of(results: dict) -> tuple[int, Rect]:
     return node, Rect(x, y, width, height)
 
 
-def negotiate(bus: Bus, handle: str, token: str | None, *, persists: bool) -> dict:
+def negotiate(bus: Bus, handle: str, token: str | None, *, persists: bool, cursor_mode: int = CURSOR_METADATA) -> dict:
     device_options: Options = {"types": ("u", DEVICES)}
     if persists:
         device_options["persist_mode"] = ("u", PERSIST_UNTIL_REVOKED)
@@ -118,7 +122,7 @@ def negotiate(bus: Bus, handle: str, token: str | None, *, persists: bool) -> di
     source_options: Options = {
         "types": ("u", SOURCE_MONITOR),
         "multiple": ("b", False),
-        "cursor_mode": ("u", CURSOR_METADATA),
+        "cursor_mode": ("u", cursor_mode),
     }
     code, _ = bus.request(SCREEN_CAST, "SelectSources", (("o", handle),), source_options)
     require_response(code, "source")
@@ -129,8 +133,8 @@ def negotiate(bus: Bus, handle: str, token: str | None, *, persists: bool) -> di
     return results
 
 
-def open_portal(bus: Bus, tokens: RestoreTokenStore) -> PortalSession:
-    version = check_support(bus)
+def open_portal(bus: Bus, tokens: RestoreTokenStore, *, cursor_mode: int = CURSOR_METADATA) -> PortalSession:
+    version = check_support(bus, cursor_mode=cursor_mode)
     token = tokens.load()
     persists = version >= PERSIST_VERSION
     handle: str | None = None
@@ -148,10 +152,11 @@ def open_portal(bus: Bus, tokens: RestoreTokenStore) -> PortalSession:
         require_response(code, "session")
         handle = results["session_handle"]
         bus.on_session_closed(handle, revoke)
-        results = negotiate(bus, handle, token if persists else None, persists=persists)
+        results = negotiate(bus, handle, token if persists else None, persists=persists, cursor_mode=cursor_mode)
         node, display = stream_of(results)
         (fd,) = bus.call(PORTAL_PATH, SCREEN_CAST, "OpenPipeWireRemote", "oa{sv}", (handle, {}))
         session = PortalSession(bus, handle, node, display, fd)
+        session.position_known = "position" in results["streams"][0][1]
         session.revoked = revoked
         new_token = results.get("restore_token")
         if persists and new_token:

@@ -9,7 +9,7 @@ from dexter_adapter_linux.wayland.capture import WaylandFrameSource
 from dexter_adapter_linux.wayland.desktop import WaylandDesktop
 from dexter_adapter_linux.wayland.link import RECOVERY, Link
 from dexter_adapter_linux.wayland.permissions import WaylandPermissions
-from dexter_adapter_linux.wayland.portal import Bus, PortalDenied, open_portal
+from dexter_adapter_linux.wayland.portal import CURSOR_METADATA, Bus, PortalDenied, open_portal
 from dexter_adapter_linux.wayland.tokens import MemoryTokenStore, RestoreTokenStore
 from dexter_adapter_linux.wayland.watch import WaylandWatch
 from dexter_client.adapter import MouseWatch, ScreenLock, UserMouseHandler, WatchFailureHandler
@@ -31,6 +31,9 @@ def default_bus() -> Bus:
 
 class WaylandAdapter:
     name = Platform.LINUX
+    cursor_mode = CURSOR_METADATA
+    link_type = Link
+    desktop_type = WaylandDesktop
 
     def __init__(
         self,
@@ -61,7 +64,7 @@ class WaylandAdapter:
         return f"{self.denial}. {RECOVERY} Tick \"Allow Remote Interaction\" in the prompt."
 
     def desktop(self) -> Desktop:
-        return WaylandDesktop(self.require_link("input"))
+        return self.desktop_type(self.require_link("input"))
 
     def capture(self) -> FrameSource:
         return WaylandFrameSource(self.require_link("capture"))
@@ -82,7 +85,7 @@ class WaylandAdapter:
         self.denial = None
         bus = self.bus_factory()
         try:
-            portal = open_portal(bus, self.tokens)
+            portal = open_portal(bus, self.tokens, cursor_mode=self.cursor_mode)
         except PortalDenied as denied:
             bus.close()
             self.denial = str(denied)
@@ -90,7 +93,7 @@ class WaylandAdapter:
         except BaseException:
             bus.close()
             raise
-        self.link = Link(portal, bus, self.tokens, self.child_command)
+        self.link = self.link_type(portal, bus, self.tokens, self.child_command)
 
     def require_child(self) -> None:
         executable = Path(self.child_command[0])
