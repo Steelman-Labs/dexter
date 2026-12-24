@@ -64,6 +64,10 @@ Every action stops at `timeout_s`, 15 seconds by default. Check the frame afterw
 
 ## Execution
 
+Use `setup` with `{"check":true}` to check model availability. If an endpoint is offline, start a local server with its configured launcher or ask the owner to start a remote server. A busy server is already running. A managed local server starts on the first `act`.
+
+For tasks that explicitly need only local input, open with `{"local_only":true}`. Close the session before changing modes. Never switch to local input silently when a task requires the model.
+
 Call `act` with `{}` to open the session. This first call rejects actions and returns the available displays, window numbers, and a frame. Plan the first batch from that frame.
 
 Actions queued while the session opens start when it becomes ready. The "session ready" message names the model when the server supplies its name. If opening fails, read which queued actions did not run.

@@ -212,6 +212,9 @@ ActionSpec = Annotated[
 
 
 class ActArgs(BaseModel):
+    local_only: bool | None = Field(
+        default=None, strict=True, description="Open without a model for raw actions only. Close before changing mode."
+    )
     actions: list[ActionSpec] = Field(
         default_factory=list,
         description="Play in the order listed, from the place of the first queued id among them, or after the queue.",
@@ -225,6 +228,14 @@ class ActArgs(BaseModel):
         description=f"Return after this many seconds, at most {MAX_WAIT_S:g}.",
     )
     watch: int | Area | None = Field(default=None, description=WATCH_DESCRIPTION)
+
+
+class SetupArgs(BaseModel):
+    check: bool = Field(
+        default=False,
+        strict=True,
+        description="Report adapter and model status without opening a desktop session or changing settings.",
+    )
 
 
 class NoArgs(BaseModel):
@@ -254,10 +265,9 @@ TOOL_DEFINITIONS = (
 SESSION_TOOL_NAMES = frozenset(tool.name for tool in TOOL_DEFINITIONS)
 SETUP_TOOL = tool_definition(
     "setup",
-    "Ask the user in forms where Dexter-1 runs: the Steelman hosted API with an API key, or their own server. A user "
-    "with no key for the hosted API can join the waitlist for the Dexter-1 4B API there. Save the answer and connect to "
-    "it. The first act runs it when Dexter-1 is not set up. Call it again for a new key, a new server or the waitlist.",
-    NoArgs,
+    'Use {"check":true} to inspect the desktop adapter and model endpoint without changing settings. '
+    "Use {} for the setup forms to configure a hosted model, a local server or your own endpoint.",
+    SetupArgs,
     read_only=False,
 )
 
@@ -344,6 +354,8 @@ class SessionTools:
         main_display = run.main_display()
         pixels = Pixels(run.frame)
         actions = [spec.action(pixels, main_display) for spec in args.actions]
+        if self.holder.address is None and any(isinstance(action, Pointer) for action in actions):
+            raise Refused("Pointer needs the model. Call close, then act without local_only.")
         news = await anyio.to_thread.run_sync(lambda: self.apply(run, actions, args.remove, stop=args.stop))
         report = await anyio.to_thread.run_sync(session.report, args.wait_s)
         frame, frame_error = await anyio.to_thread.run_sync(self.frame_for, run, report.state, as_view(args.watch))
