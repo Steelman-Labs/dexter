@@ -216,6 +216,9 @@ class ActArgs(BaseModel):
         default_factory=list,
         description="Play in the order listed, from the place of the first queued id among them, or after the queue.",
     )
+    wait_until: Literal["news", "idle"] = Field(
+        default="news", description="Return on the first update or wait for the queue to drain or pause. Both respect wait_s."
+    )
     remove: list[str] = Field(default_factory=list, description="Queued ids to drop.")
     stop: bool = Field(default=False, description="Empty the queue and stop the playing action, before the change.")
     wait_s: float = Field(
@@ -243,9 +246,9 @@ def tool_definition(name: str, description: str, args: type[BaseModel], *, read_
 TOOL_DEFINITIONS = (
     tool_definition(
         "act",
-        "Open the session when none is held, then queue, rewrite or remove actions by id, and return at the first news "
-        "or after wait_s with the news and the newest frame. With no actions and no remove it only waits. The batch "
-        "plays on after it returns.",
+        "Open the session when none is held, then queue, rewrite or remove actions by id, and return the latest frame. "
+        "Return on the first update by default. Use wait_until=idle to wait for the queue to finish or pause. "
+        "Both modes return within wait_s even if actions are still playing.",
         ActArgs,
         read_only=False,
     ),
@@ -345,7 +348,9 @@ class SessionTools:
         pixels = Pixels(run.frame)
         actions = [spec.action(pixels, main_display) for spec in args.actions]
         news = await anyio.to_thread.run_sync(lambda: self.apply(run, actions, args.remove, stop=args.stop))
-        report = await anyio.to_thread.run_sync(session.report, args.wait_s)
+        report = await anyio.to_thread.run_sync(
+            lambda: session.report(args.wait_s, until_idle=args.wait_until == "idle")
+        )
         frame, frame_error = await anyio.to_thread.run_sync(self.frame_for, run, report.state, as_view(args.watch))
         extra = None
         if opened:
