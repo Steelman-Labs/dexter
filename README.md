@@ -116,6 +116,18 @@ uv run dexter-server serve --host 127.0.0.1 --port 8765 --device cuda:0
 
 The setup form of the plugin can also install and run this server for you on Windows, Linux and Mac.
 
+### Intel Arc
+
+To run the pytorch server on an Intel Arc GPU on Windows or Linux, install the server dependencies without CUDA torch and torchvision, then install the matching XPU builds from the PyTorch XPU index. See [Intel's driver requirements](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-10.html).
+```
+cd src/server
+uv sync --no-install-package torch --no-install-package torchvision
+uv pip install --python .venv --torch-backend=xpu torch==2.10.0 torchvision==0.25.0
+uv run --no-sync dexter-server serve --host 127.0.0.1 --port 8765 --device xpu:0
+```
+
+Keep `--no-sync` so `uv` does not replace the XPU packages with the CUDA build from the lock file. On Linux, also pass `--no-install-package triton` to `uv sync` so it does not clash with `triton-xpu`, and set `SYCL_CACHE_PERSISTENT=1` to keep compiled GPU kernels across restarts. If you have more than one XPU device, pass its index such as `xpu:1`. In the plugin setup form, choose "My own server" and connect to `ws://127.0.0.1:8765/ws`.
+
 ### Model settings
 
 The server reads the model's name, play numbers and step status thresholds from `model_settings.json`, which comes with the model from Hugging Face. A step ends when the model's complete or impossible probability reaches its threshold.
