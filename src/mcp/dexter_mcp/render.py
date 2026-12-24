@@ -211,15 +211,17 @@ def refusal_line(event: Refusal) -> str:
     return f"{text}. Give it a new id to play it again" if event.kind == "set" else text
 
 
-def frame_lines(frame: Frame | None, frame_error: str | None) -> list[str]:
+def frame_lines(frame: Frame | None, frame_error: str | None, saved_to: str | None = None) -> list[str]:
     lines = [] if frame_error is None else [f"no frame: {frame_error}"]
     if frame is None:
         return [*lines, "x and y of click, drag, move and scroll still refer to the last frame you got"]
-    return [
-        *lines,
+    line = (
         f"frame: {frame.width}x{frame.height} pixels showing {describe_rect(frame.rect)} in screen points. x and y of "
-        "click, drag, move and scroll are pixels of this frame",
-    ]
+        "click, drag, move and scroll are pixels of this frame"
+    )
+    if saved_to is not None:
+        line += f". The frame JPEG is saved at {saved_to} and is not attached to this result"
+    return [*lines, line]
 
 
 def build_content(
@@ -231,6 +233,7 @@ def build_content(
     *,
     news: tuple[str, ...] = (),
     extra: str | None = None,
+    saved_to: str | None = None,
 ) -> list[types.ContentBlock]:
     lines = [report.state.shown()]
     lines += [f"news: {item}" for item in (*news, *event_lines(report, main_display, frame))]
@@ -243,10 +246,10 @@ def build_content(
         times = f", failed {report.held.failures} times" if report.held.failures > 1 else ""
         held = f"{report.held.id} {error_line(report.held.error, frame)}{times}"
         lines.append(f"held: {held}. The next act with actions or remove plays on from the head of the queue.")
-    lines += frame_lines(frame, frame_error)
+    lines += frame_lines(frame, frame_error, saved_to)
     if extra is not None:
         lines.append(extra)
     blocks: list[types.ContentBlock] = [text_block("\n".join(lines))]
-    if frame is not None:
+    if frame is not None and saved_to is None:
         blocks.append(image_block(frame.jpeg))
     return blocks

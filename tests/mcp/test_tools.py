@@ -153,6 +153,49 @@ def test_a_large_display_is_shrunk_and_its_pixels_still_land_on_the_right_point(
     assert wait_until(lambda: ("move", ScreenPoint(1504, 845)) in desktop.events)
 
 
+def test_save_frame_writes_the_frame_file_and_attaches_no_image(tools, thin_factory, tmp_path):
+    ready_session(tools, thin_factory)
+    target = tmp_path / "frames" / "shot.jpg"
+    blocks = act(tools, save_frame=str(target))
+    assert images_of(blocks) == []
+    text = text_of(blocks)
+    assert "frame: 1512x982 pixels showing 1512x982 at (0, 0)" in text
+    assert f"The frame JPEG is saved at {target}" in text
+    assert target.read_bytes()[:2] == b"\xff\xd8"
+    assert "frame is saved" not in text_of(act(tools))
+
+
+def test_save_frame_into_a_directory_names_the_file_by_time(tools, thin_factory, tmp_path):
+    ready_session(tools, thin_factory)
+    blocks = act(tools, save_frame=str(tmp_path))
+    assert images_of(blocks) == []
+    saved = list(tmp_path.glob("frame-*.jpg"))
+    assert len(saved) == 1
+    assert f"The frame JPEG is saved at {saved[0]}" in text_of(blocks)
+
+
+def test_a_saved_frame_keeps_the_full_display_size(tools, thin_factory, tmp_path, desktop):
+    desktop.display = Rect(0, 0, 3008, 1692)
+    ready_session(tools, thin_factory)
+    target = tmp_path / "shot.jpg"
+    text = text_of(act(tools, save_frame=str(target)))
+    assert "frame: 3008x1692 pixels showing 3008x1692 at (0, 0)" in text
+    with Image.open(target) as image:
+        assert image.size == (3008, 1692)
+
+
+def test_an_unwritable_save_frame_reports_the_error_and_keeps_the_frame(tools, thin_factory, tmp_path):
+    ready_session(tools, thin_factory)
+    target = tmp_path / "shot.jpg"
+    target.mkdir()
+    (target / "blocked").write_text("x")
+    blocks = act(tools, save_frame=str(target / "blocked" / "shot.jpg"))
+    text = text_of(blocks)
+    assert "could not save the frame" in text
+    assert len(images_of(blocks)) == 1
+    assert "frame is saved" not in text
+
+
 def test_a_pixel_outside_the_last_frame_is_refused_and_changes_nothing(tools, thin_factory):
     thin = ready_session(tools, thin_factory)
     actions = [{"id": "s1", "tool": "type", "text": "x"}, {"id": "s2", "tool": "click", "x": DISPLAY.w, "y": 1}]
