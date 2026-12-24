@@ -1,6 +1,7 @@
 import importlib
 
 BACKENDS = {
+    "KdeWaylandAdapter": "dexter_adapter_linux.kde",
     "X11Adapter": "dexter_adapter_linux.x11",
     "WaylandAdapter": "dexter_adapter_linux.wayland",
 }

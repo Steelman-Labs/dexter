@@ -82,6 +82,22 @@ def test_only_the_selected_adapter_package_is_imported(kind, package, label):
     assert importer.names == [package]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="loads Linux adapters")
+@pytest.mark.parametrize(
+    "session, desktop, expected",
+    [
+        ("wayland", "KDE", "KdeWaylandAdapter"),
+        ("wayland", "other:KDE", "KdeWaylandAdapter"),
+        ("wayland", "GNOME", "WaylandAdapter"),
+        ("x11", "KDE", "X11Adapter"),
+    ],
+)
+def test_kwin_is_used_only_on_plasma_wayland(tmp_path, session, desktop, expected):
+    env = {"XDG_SESSION_TYPE": session, "XDG_CURRENT_DESKTOP": desktop}
+    system = select_system("linux", env, data_dir=tmp_path, logs=tmp_path)
+    assert type(system.adapter()).__name__ == expected
+
+
 def test_wayland_gets_the_token_store_and_x11_gets_none():
     importer = Importer()
     make_adapter(SessionKind.WAYLAND, importer, lambda: "store")

@@ -58,6 +58,8 @@ For the hosted API, set `DEXTER_MODEL` to a model name that `GET /api/vla/models
 
 Dexter runs under X11 and under Wayland.
 
+On KDE Plasma 6 Wayland, MCP uses `KdeWaylandAdapter`. A temporary read-only KWin script lists visible windows and tracks the cursor. Capture and input use the same portal session as on other Wayland desktops. Share a monitor or the whole desktop as a single stream. If two monitors have the same size and the portal omits their positions, share the whole desktop.
+
 - X11 needs the XTEST and XInput2 extensions, which every common X server has.
 - Wayland needs `xdg-desktop-portal` with the RemoteDesktop and ScreenCast portals and PipeWire. GNOME 46 is tested.
 - On Wayland, the desktop asks once to share a screen. Tick "Allow Remote Interaction" and share. Dexter saves the portal's restore token, so later sessions open without asking.

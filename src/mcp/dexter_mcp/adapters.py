@@ -60,14 +60,17 @@ def session_kind(system: str, environ: Mapping[str, str]) -> SessionKind:
     raise UnsupportedSession(f"Dexter-1 runs on macOS, Windows and Linux, and this system is {system!r}.")
 
 
-def make_adapter(kind: SessionKind, importer: Importer, tokens: Callable[[], object]) -> Adapter:
+def make_adapter(
+    kind: SessionKind, importer: Importer, tokens: Callable[[], object], *, kde: bool = False
+) -> Adapter:
     if kind is SessionKind.MAC:
         return importer("dexter_adapter_mac").MacAdapter()
     if kind is SessionKind.WINDOWS:
         return importer("dexter_adapter_windows").WindowsAdapter()
     if kind is SessionKind.X11:
         return importer("dexter_adapter_linux").X11Adapter()
-    return importer("dexter_adapter_linux").WaylandAdapter(tokens())
+    linux = importer("dexter_adapter_linux")
+    return linux.KdeWaylandAdapter(tokens()) if kde else linux.WaylandAdapter(tokens())
 
 
 def make_hooks(system: str, importer: Importer) -> LocalServerHooks:
@@ -182,7 +185,8 @@ def select_system(
         return tokens[0]
 
     def adapter() -> Adapter:
-        return make_adapter(session_kind(system, environ), importer, token_store)
+        kde = "KDE" in environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":")
+        return make_adapter(session_kind(system, environ), importer, token_store, kde=kde)
 
     local = local_runtime_factory(system, importer, data_dir, logs, local_server_from)
     change_display = display_changer(system, environ, token_store)
