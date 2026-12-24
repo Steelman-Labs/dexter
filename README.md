@@ -61,7 +61,11 @@ Dexter runs under X11 and under Wayland.
 - X11 needs the XTEST and XInput2 extensions, which every common X server has.
 - Wayland needs `xdg-desktop-portal` with the RemoteDesktop and ScreenCast portals and PipeWire. GNOME 46 is tested.
 - On Wayland, the desktop asks once to share a screen. Tick "Allow Remote Interaction" and share. Dexter saves the portal's restore token, so later sessions open without asking.
-- On Wayland, Dexter types only printable ASCII, because the portal gives no access to the keyboard layout. Other characters raise an error before anything is typed.
+- On Wayland, Dexter types ASCII with key events. For Unicode, install `dexter-adapter-linux[clipboard]` and set `DEXTER_WAYLAND_UNICODE=1` or use `WaylandAdapter(clipboard_typing=True)`. Text containing non-ASCII characters is pasted with Ctrl+V.
+
+This option needs one Wayland seat, `ext-data-control-v1` and PyWayland. The extra installs PyWayland on Linux x86-64. On other architectures install a compatible build separately. Tested on KDE Plasma 6 with KWin.
+
+Dexter saves clipboard formats up to 32 MiB for up to six seconds before pasting. It restores them unless it detects a newer copy. Reads before Ctrl+V do not count as a paste. A clipboard manager can also read after Ctrl+V, and a new copy during publication can race the transfer. Verify the field before submitting.
 
 ## Running the server
 
