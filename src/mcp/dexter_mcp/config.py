@@ -173,8 +173,9 @@ refuses the whole act, and none of it plays.
 - wait: holds the batch for some seconds, such as while a page loads. With still_s it ends early once the screen has
 changed and then stayed still for that many seconds. It never runs longer than seconds.
 
-act returns at the first action that ends, or after wait_s. Then call act with no actions again and again until the
-queue is empty. Each result brings the result of each action that ended, what plays, the queue and the newest frame.
+By default act returns on the first news or after wait_s. With wait_until="idle", it waits until the batch
+finishes, is held or paused, or reaches wait_s. Poll with act while work remains. Each reply includes the completed
+actions, what is playing, the queue and the newest frame.
 The batch plays on while you read it. The frame shows what you name as watch: a window number or a screen area in
 points. It is the whole main display when you name none. A pointer action's view is what the model sees and does not
 change your frame. A small window or area comes back enlarged, so watch a small area to check a small detail, such as
