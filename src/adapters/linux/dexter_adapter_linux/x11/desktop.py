@@ -45,7 +45,6 @@ class X11Desktop(KeyboardInput[int], DeviceInput):
     resolve = staticmethod(resolve_keys)
     click_gap_s = CLICK_GAP_S
 
-
     def __init__(self) -> None:
         super().__init__(drag_hold_s=DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
         display = open_display()

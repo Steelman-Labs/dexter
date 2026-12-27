@@ -6,6 +6,7 @@ from dexter_mcp.render import build_content
 from dexter_mcp.tools import ActArgs, Pixels, PointerSpec, SessionTools
 from tests.client.fake_helpers import wait_until
 from tests.client.fake_thin import jpeg_of
+from tests.mcp.conftest import play_act
 from vla_client.screen import MouseButton, ScreenPoint
 from vla_client.session import Phase, PointerEnd, PointerHow, Press, SessionState, WheelTurn
 from vla_protocol import Rect
@@ -71,16 +72,16 @@ def test_a_hover_spec_makes_a_pointer_that_needs_no_input():
 
 
 def test_an_impossible_pointer_holds_the_batch_through_the_tool(tools: SessionTools, thin_factory):
-    anyio.run(tools.call, ActArgs(wait_s=0))
+    anyio.run(play_act, tools, ActArgs(wait_s=0))
     thin = thin_factory.made[0]
     thin.ready()
     thin.ends_with = PointerHow.IMPOSSIBLE
     thin.end_presses = ()
     actions = [{"id": "s1", "tool": "pointer", "instruction": "Click Save"}, {"id": "s2", "tool": "type", "text": "later"}]
-    texts = [text_of(anyio.run(tools.call, ActArgs(wait_s=0, actions=actions)))]
+    texts = [text_of(anyio.run(play_act, tools, ActArgs(wait_s=0, actions=actions)))]
 
     def held() -> bool:
-        texts.append(text_of(anyio.run(tools.call, ActArgs(wait_s=0))))
+        texts.append(text_of(anyio.run(play_act, tools, ActArgs(wait_s=0))))
         return "held: s1" in texts[-1]
 
     assert wait_until(held)

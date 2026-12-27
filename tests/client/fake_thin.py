@@ -4,7 +4,17 @@ import threading
 from PIL import Image
 
 from vla_client.screen import CaptureRestart, MouseButton, MouseCommand, ScreenPoint
-from vla_client.session import EndRule, Phase, PointerEnd, PointerHow, Press, Refused, SessionState, WheelTurn
+from vla_client.session import (
+    EndRule,
+    Phase,
+    PointerEnd,
+    PointerHow,
+    Press,
+    Refused,
+    SessionState,
+    ThinSession,
+    WheelTurn,
+)
 from vla_protocol import Rect
 
 
@@ -15,6 +25,8 @@ def jpeg_of(width: int, height: int) -> bytes:
 
 
 class FakeThin:
+    require_live = ThinSession.require_live
+
     def __init__(self, desktop, order: list[str]) -> None:
         self.desktop = desktop
         self.order = order

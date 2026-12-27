@@ -1,10 +1,14 @@
 from contextlib import contextmanager
+from threading import Event
 
 import pytest
 
 from dexter_client import BatchStatus, OpenUrl, SessionError, open_session
+from dexter_client.actions import Controls
 from dexter_client.adapter import PageAdapter
 from dexter_client.page import PageInput
+from tests.client.fake_thin import FakeThin
+from vla_client.session import Phase, Refused, SessionState
 
 
 class MemoryInput(PageInput):
@@ -55,3 +59,13 @@ def test_page_session_without_desktop_services(thin_factory, local_address):
         assert session.submit([action]).wait().status is BatchStatus.COMPLETE
         assert session.windows()[0].title == action.url
     assert page.history == [page.start_url, action.url, 'closed']
+
+
+def test_ended_session_cannot_navigate():
+    page = MemoryPage('https://example.org/', (800, 600))
+    with page.open_page() as surface:
+        thin = FakeThin(surface, [])
+        thin.set_state(SessionState(Phase.CLOSED))
+        with pytest.raises(Refused, match='open_url'):
+            OpenUrl('https://example.org/next').run(Controls(thin, surface), Event())
+        assert page.history == [page.start_url]

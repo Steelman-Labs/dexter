@@ -85,3 +85,4 @@ def test_release_does_not_wait_for_a_blocked_press():
         clearing.result()
     assert keyboard.events == [("down", "ctrl"), ("up", "ctrl"), ("down", "a"), ("up", "a")]
     assert not chord.held
+    assert keyboard.stop.is_set()

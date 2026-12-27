@@ -76,3 +76,8 @@ def closed_counts() -> list[int]:
 @pytest.fixture
 def tools(holder, closed_counts) -> SessionTools:
     return SessionTools(holder, lambda result: closed_counts.append(result.pointers_played))
+
+
+async def play_act(tools, request):
+    run, opened = await tools.prepare(request)
+    return await tools.act(request, run, opened=opened)

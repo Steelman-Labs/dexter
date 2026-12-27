@@ -69,7 +69,7 @@ class Browser:
             raise CaptureLost(self.failure) from error
 
     def fail(self, reason):
-        if self.failure is None:
+        if not self.closing and self.failure is None:
             self.failure = reason
 
     def check(self):
@@ -144,8 +144,7 @@ class Browser:
             self.jpeg = base64.b64decode(event["data"], validate=True)
             await self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
         except (Error, KeyError, ValueError, TypeError) as error:
-            if not self.closing:
-                self.fail(f"Hidden Chrome stopped sending frames: {error}")
+            self.fail(f"Hidden Chrome stopped sending frames: {error}")
 
     def start(self, display):
         if display != self.display:

@@ -30,7 +30,7 @@ KEYED_CHARACTERS = {"\n": win32.VK_RETURN, "\t": win32.VK_TAB}
 
 
 def resolve_key(name: str) -> PynputKey:
-    return resolve_pynput_key(name, keyboard, US_KEYS)
+    return resolve_pynput_key(name, keyboard.Key.__members__, keyboard.KeyCode, US_KEYS)
 
 
 def resolve_keys(names: Sequence[str]) -> list[PynputKey]:

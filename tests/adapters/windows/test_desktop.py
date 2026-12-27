@@ -201,7 +201,9 @@ def test_a_click_count_out_of_range_sends_nothing():
 
 def test_a_multi_click_is_one_atomic_send():
     pointer = FakePointer()
-    desktop_with(pointer).click(ScreenPoint(1, 2), "right", 3, Event())
+    desktop = desktop_with(pointer)
+    desktop.click(ScreenPoint(1, 2), "right", 3, Event())
+    assert desktop.commanded_point() == ScreenPoint(1, 2)
     assert pointer.calls == [("clicks", ScreenPoint(1, 2), "right", 3)]
 
 

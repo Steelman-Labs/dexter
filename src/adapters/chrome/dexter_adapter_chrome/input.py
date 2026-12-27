@@ -23,6 +23,10 @@ CHROME_KEY_NAMES = {
 }
 
 
+def playwright_key(key: str) -> str:
+    return key if len(key) == 1 else CHROME_KEY_NAMES[key]
+
+
 class ChromeInput(PageInput):
     def __init__(self, browser: Browser):
         super().__init__(browser, "Chrome", browser.display)
@@ -31,8 +35,7 @@ class ChromeInput(PageInput):
         self.browser.run(self.page.mouse.move(center.x, center.y))
 
     def send_motion(self, point: ScreenPoint) -> None:
-        if point != self.position():
-            self.browser.run(self.page.mouse.move(point.x, point.y))
+        self.browser.run(self.page.mouse.move(point.x, point.y))
 
     def send_button(self, change: ButtonChange) -> None:
         send = self.page.mouse.down if change.down else self.page.mouse.up
@@ -45,7 +48,7 @@ class ChromeInput(PageInput):
         self.browser.run(self.page.keyboard.insert_text(text))
 
     def press(self, key: str) -> None:
-        self.browser.run(self.page.keyboard.down(CHROME_KEY_NAMES.get(key, key)))
+        self.browser.run(self.page.keyboard.down(playwright_key(key)))
 
     def release(self, key: str) -> None:
-        self.browser.run(self.page.keyboard.up(CHROME_KEY_NAMES.get(key, key)))
+        self.browser.run(self.page.keyboard.up(playwright_key(key)))

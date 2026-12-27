@@ -365,7 +365,9 @@ class WindowsDesktop(DeviceInput):
         self.pointer.scroll(self.commanded_point(), ticks)
 
     def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
-        self.pointer.clicks(at, button, count)
+        if not stopped.is_set():
+            self.pointer.clicks(at, button, count)
+            self.last_commanded_point = at
 
     def release_held(self) -> None:
         self.keyboard.release_held()

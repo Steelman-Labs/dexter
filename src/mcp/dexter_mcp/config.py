@@ -155,6 +155,7 @@ model moves the real mouse for pointer actions, and you can also click, drag, mo
 
 For a web page that needs no login, set background_url to its HTTP or HTTPS address on the first act.
 This mode uses one hidden Chrome page with an empty profile. Input goes only to that page. The user can keep working.
+In background mode, type inserts text without key events. Use key actions when a page needs key events.
 Use an open_url action with id and url to navigate in the same tab. New tabs end the session. Close before changing modes.
 A native dropdown can hide its options in a background frame. Focus it with the pointer. Use separate key actions
 for the first letter or arrow keys, then Enter. Verify the selected value in the next frame.
@@ -239,8 +240,6 @@ NO_FRAME = "click, drag, move and scroll take pixels of the last frame, and no f
 PIXEL_X = "x in pixels of the last frame."
 PIXEL_Y = "y in pixels of the last frame."
 BACKGROUND_VIEWPORT = (1512, 982)
-KEYS_DESCRIPTION = f'Such as ["cmd", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}.'
-
 ON_WINDOWS = sys.platform == "win32"
 ON_LINUX = sys.platform.startswith("linux")
 WINDOWS_INSTRUCTION_CHANGES = (
@@ -304,11 +303,6 @@ if ON_WINDOWS:
     HOSTED_KEY_TEXT = (
         "Paste your Steelman API key. It goes to the Dexter-1 MCP and the Windows Credential Manager, not to Claude."
     )
-    KEYS_DESCRIPTION = (
-        f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
-        "cmd is the Windows key. A letter, digit or unshifted punctuation mark names its key on a US keyboard, "
-        "whatever the keyboard layout."
-    )
 elif ON_LINUX:
     INSTRUCTIONS = with_changes(MAC_INSTRUCTIONS, LINUX_INSTRUCTION_CHANGES)
     THIS_MAC_CHOICE = "This computer"
@@ -318,9 +312,19 @@ elif ON_LINUX:
         "model, about 6 GB. That can take several minutes. Later starts take about half a minute."
     )
     HOSTED_KEY_TEXT = "Paste your Steelman API key. It goes to the Dexter-1 MCP and the system keyring, not to Claude."
-    KEYS_DESCRIPTION = (
-        f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
-        "cmd is the Super key."
-    )
 
-KEYS_DESCRIPTION = f"On the desktop: {KEYS_DESCRIPTION} {BACKGROUND_KEYS}"
+
+def describe_keys() -> str:
+    modifier = "ctrl" if ON_WINDOWS or ON_LINUX else "cmd"
+    desktop = f'On the desktop: Such as ["{modifier}", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}.'
+    if ON_WINDOWS:
+        desktop += (
+            " cmd is the Windows key. A letter, digit or unshifted punctuation mark names its key on a US keyboard, "
+            "whatever the keyboard layout."
+        )
+    elif ON_LINUX:
+        desktop += " cmd is the Super key."
+    return f"{desktop} {BACKGROUND_KEYS}"
+
+
+KEYS_DESCRIPTION = describe_keys()

@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from threading import Event, Lock
 from typing import Generic, Protocol, TypeVar
@@ -40,13 +40,18 @@ def validate_key_names(names: Sequence[str]) -> tuple[str, ...]:
     return names
 
 
-def resolve_pynput_key(name: str, keyboard, codes: dict[str, int]):
+class KeyCodes(Protocol[K]):
+    def from_vk(self, code: int) -> K: ...
+    def from_char(self, character: str) -> K: ...
+
+
+def resolve_pynput_key(name: str, names: Mapping[str, K], factory: KeyCodes[K], codes: Mapping[str, int]) -> K:
     if len(name) == 1 and name.lower() in codes:
-        return keyboard.KeyCode.from_vk(codes[name.lower()])
-    if name in keyboard.Key.__members__:
-        return keyboard.Key[name]
+        return factory.from_vk(codes[name.lower()])
+    if name in names:
+        return names[name]
     if len(name) == 1:
-        return keyboard.KeyCode.from_char(name)
+        return factory.from_char(name)
     raise ValueError(f"unknown key {name!r}; use a pynput Key name or one character")
 
 
@@ -67,7 +72,9 @@ class HeldKeys(Generic[K]):
         try:
             for key in keys:
                 with self.lock:
-                    if stopped.is_set() or generation != self.generation:
+                    if generation != self.generation:
+                        stopped.set()
+                    if stopped.is_set():
                         break
                 self.sender.press(key)
                 with self.lock:

@@ -319,3 +319,20 @@ def test_refuse_malformed_web_address_before_launch(address):
 
 def test_all_advertised_page_keys_have_a_playwright_mapping():
     assert set(PAGE_KEYS) == set(CHROME_KEY_NAMES)
+
+
+def test_normal_shutdown_is_not_a_browser_failure(site):
+    with ChromeAdapter(site, (1512, 982)).open_page() as page:
+        browser = page.browser
+    assert browser.failure is None
+
+
+def test_move_to_same_position_after_navigation_reaches_new_document(site):
+    with ChromeAdapter(site, (1512, 982)).open_page() as page:
+        stopped = threading.Event()
+        point = ScreenPoint(400, 200)
+        page.move(point, stopped)
+        page.open_url(site + 'next', stopped)
+        page.browser.run(page.page.evaluate("() => {document.onmousemove = () => document.title = 'moved'}"))
+        page.move(point, stopped)
+        assert page.browser.title() == 'moved'

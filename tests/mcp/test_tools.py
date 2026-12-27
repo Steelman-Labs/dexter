@@ -34,6 +34,7 @@ from mcp import ClientSession, StdioServerParameters
 from tests.adapters.chrome.test_chrome import Site
 from tests.client.fake_helpers import wait_until
 from tests.interfaces.protocol_fakes import FakeSessionServer
+from tests.mcp.conftest import play_act
 from vla_client.screen import CaptureRestart, ScreenPoint
 from vla_client.session import ActionFailed, EndRule, Phase, Refused, SessionState
 from vla_protocol import Rect
@@ -51,8 +52,10 @@ SKILL = Path(__file__).parents[2] / "plugins" / "dexter" / "skills" / "plan-with
 
 
 def call(tools: SessionTools, name: str, arguments: dict | None = None):
-    request = ActArgs if name == "act" else NoArgs
-    return anyio.run(tools.call, request.model_validate(arguments or {}))
+    if name == "close":
+        NoArgs.model_validate(arguments or {})
+        return anyio.run(tools.close_session)
+    return anyio.run(play_act, tools, ActArgs.model_validate(arguments or {}))
 
 
 def act(tools: SessionTools, **arguments):
@@ -560,12 +563,6 @@ def test_a_wait_spec_passes_still_s_to_the_action_and_shows_it():
         WaitSpec(**spec, still_s=0)
     with pytest.raises(ValueError, match="still_s"):
         WaitSpec(**spec, still_s=11).action(Pixels(None), DISPLAY)
-
-
-def test_refuse_background_url_after_opening(tools, thin_factory):
-    ready_session(tools, thin_factory)
-    with pytest.raises(Refused, match="first act"):
-        act(tools, background_url="https://example.org")
 
 
 def test_navigation_never_runs_on_the_desktop(tools, thin_factory):

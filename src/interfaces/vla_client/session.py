@@ -54,8 +54,8 @@ from vla_client.screen import (
     CaptureLost,
     CaptureRestart,
     CursorExecutor,
-    InputSurface,
     FrameSource,
+    InputSurface,
     MouseButton,
     MouseCommand,
     MouseIntent,
@@ -192,6 +192,8 @@ class Refused(Exception): ...
 
 
 class Session(Protocol):
+    def require_live(self, what: str) -> None: ...
+
     def open(self) -> None: ...
 
     def open_failure(self) -> Exception | None: ...

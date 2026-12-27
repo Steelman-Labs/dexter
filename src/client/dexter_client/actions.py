@@ -37,8 +37,8 @@ __all__ = [
     "Controls",
     "Drag",
     "Key",
-    "OpenUrl",
     "Move",
+    "OpenUrl",
     "Pointer",
     "Scroll",
     "Step",
@@ -162,6 +162,7 @@ class OpenUrl(Action):
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
         if not stopped.is_set():
+            controls.session.require_live(self.tool)
             require_navigation(controls.surface).open_url(self.url, stopped)
 
 

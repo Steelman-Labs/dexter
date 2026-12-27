@@ -8,7 +8,7 @@ import httpx
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from dexter_client import CloseResult, KeyRefused, Permission, PermissionMissing, ServerAddress
+from dexter_client import CloseResult, DexterSession, KeyRefused, Permission, PermissionMissing, ServerAddress
 from dexter_mcp.adapters import System, mac_prompt, mac_refusal
 from dexter_mcp.config import (
     HAVE_KEY_CHOICE,
@@ -889,3 +889,24 @@ def test_close_during_open_waits_and_closes_the_new_session(rig, tmp_path):
             assert not app.tools.held()
 
     anyio.run(run)
+
+
+def test_first_act_releases_opening_lock_before_waiting_for_news(rig, tmp_path, monkeypatch):
+    built = own_server(rig, tmp_path)
+    observed = []
+    original = DexterSession.report
+
+    def report(session, wait_s):
+        observed.append(built.app.opening.locked())
+        return original(session, wait_s)
+
+    monkeypatch.setattr(DexterSession, 'report', report)
+    built.call(None, ('act', {'wait_s': 0}))
+    assert observed == [False]
+
+
+def test_refuse_background_url_after_opening(rig, tmp_path):
+    built = own_server(rig, tmp_path)
+    _, result = built.call(None, ("act", {"wait_s": 0}), ("act", {"background_url": "https://example.org"}))
+    assert result.isError
+    assert "first act" in text_of(result.content)

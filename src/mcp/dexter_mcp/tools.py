@@ -323,13 +323,6 @@ class SessionTools:
         error = None if session is None else session.ended_error()
         return None if error is None else ended_shown(error, session.state())
 
-    async def call(self, request: ActArgs | NoArgs) -> list[types.ContentBlock]:
-        if isinstance(request, NoArgs):
-            return await self.close_session()
-        await self.refuse_ended()
-        await anyio.to_thread.run_sync(self.holder.touch)
-        return await self.act(request)
-
     async def refuse_ended(self) -> None:
         session = self.holder.current()
         if session is None:
@@ -347,18 +340,21 @@ class SessionTools:
             f"the session ended ({ended_shown(error, session.state())}). Call close, then act to start a new session{news}"
         )
 
-    async def act(self, args: ActArgs) -> list[types.ContentBlock]:
+    async def prepare(self, args: ActArgs) -> tuple[Run, bool]:
+        await self.refuse_ended()
+        await anyio.to_thread.run_sync(self.holder.touch)
         log.info(
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
-        if self.held() and args.background_url is not None:
-            raise Refused("Only the first act accepts background_url. Close the session before switching pages with background_url.")
         if not self.held() and args.actions:
             raise Refused(OPENING_TAKES_NO_ACTIONS)
         session, opened = await anyio.to_thread.run_sync(self.holder.ensure)
         if opened or self.run is None or self.run.session is not session:
             self.run = await anyio.to_thread.run_sync(Run, session)
-        run = self.run
+        return self.run, opened
+
+    async def act(self, args: ActArgs, run: Run, *, opened: bool) -> list[types.ContentBlock]:
+        session = run.session
         main_display = run.main_display()
         pixels = Pixels(run.frame)
         actions = [spec.action(pixels, main_display) for spec in args.actions]
