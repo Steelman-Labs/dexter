@@ -39,6 +39,7 @@ testpaths = [
     "tests/interfaces",
     "tests/client",
     "tests/adapters",
+    "tests/server",
     "tests/setup",
     "tests/mcp",
 ]

@@ -38,6 +38,7 @@ class MessageType(str, Enum):
     OBS = "obs"
     OBS_ACK = "obs_ack"
     ACTIONS = "actions"
+    CANCELLED = "cancelled"
     KEEPALIVE = "keepalive"
 
 
@@ -305,12 +306,14 @@ class InstructionMessage:
     session_id: str
     text: str
     frame_id: int
+    epoch: int = 0
 
     def to_map(self) -> dict:
         return {
             "session_id": validate_session_id(self.session_id),
             "text": self.text,
             "frame_id": self.frame_id,
+            "epoch": self.epoch,
         }
 
     @classmethod
@@ -318,10 +321,34 @@ class InstructionMessage:
         text = read_str(raw, "text")
         if not text.strip():
             raise ValueError("the instruction is blank")
+        epoch = read_int(raw, "epoch") if "epoch" in raw else 0
         return cls(
             validate_session_id(read_str(raw, "session_id")),
             text,
             read_int(raw, "frame_id"),
+            epoch,
+        )
+
+
+@dataclass(frozen=True)
+class CancelledMessage:
+    session_id: str
+    frame_id: int
+    epoch: int
+
+    def to_map(self) -> dict:
+        return {
+            "session_id": validate_session_id(self.session_id),
+            "frame_id": self.frame_id,
+            "epoch": self.epoch,
+        }
+
+    @classmethod
+    def from_map(cls, raw: dict) -> "CancelledMessage":
+        return cls(
+            validate_session_id(read_str(raw, "session_id")),
+            read_int(raw, "frame_id"),
+            read_int(raw, "epoch"),
         )
 
 
@@ -429,6 +456,7 @@ Decodable = (
     | ObsMessage
     | ObsAckMessage
     | ActionsMessage
+    | CancelledMessage
 )
 
 Message = Decodable | SessionMessage | SignalMessage
@@ -444,6 +472,7 @@ MESSAGE_TYPES: dict[type[Decodable], MessageType] = {
     ObsMessage: MessageType.OBS,
     ObsAckMessage: MessageType.OBS_ACK,
     ActionsMessage: MessageType.ACTIONS,
+    CancelledMessage: MessageType.CANCELLED,
 }
 DECODERS = {message_type: cls.from_map for cls, message_type in MESSAGE_TYPES.items()}
 

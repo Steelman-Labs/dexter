@@ -1013,10 +1013,10 @@ class Connection:
             kind, session_id = late[0]
             raise TimeoutError(f"no {kind.value} for session {session_id} within {SESSION_S:g} s")
 
-    def send_instruction(self, text: str, frame_id: int) -> None:
+    def send_instruction(self, text: str, frame_id: int, epoch: int = 0) -> None:
         if self.session_id is None:
             raise RuntimeError("no session is in play")
-        self.send(InstructionMessage(self.session_id, text, frame_id))
+        self.send(InstructionMessage(self.session_id, text, frame_id, epoch))
 
     def send_obs(
         self,

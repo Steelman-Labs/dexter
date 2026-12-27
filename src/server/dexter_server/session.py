@@ -74,6 +74,7 @@ class ModelCall:
     session_id: str
     frame_id: int
     fire: Fire
+    epoch: int = 0
 
 
 def is_still_hold(newest: list[float] | None, state: list[float]) -> bool:
@@ -89,6 +90,7 @@ class ConnectionState:
         self.task = task
         self.session_id: str | None = None
         self.request_pending = False
+        self.epoch = 0
         self.history = ObservationHistory[JpegFrame](
             obs_history_native_offsets(
                 config.n_history_cursor_states,
@@ -141,6 +143,10 @@ class ConnectionState:
         self.require_session(session_id)
         self.history.switch_task(task, frame_id)
 
+    def bump_epoch(self, epoch: int) -> None:
+        if epoch > self.epoch:
+            self.epoch = epoch
+
     def take_call(self) -> ModelCall | None:
         if self.session_id is None or not self.request_pending:
             return None
@@ -156,7 +162,7 @@ class ConnectionState:
             instruction_start=self.history.instruction_start(frame_id),
             task=self.history.task_in_force(self.task, frame_id),
         )
-        return ModelCall(self.session_id, frame_id, fire)
+        return ModelCall(self.session_id, frame_id, fire, self.epoch)
 
 
 def count_frames_kept(config: ServerConfig) -> int:
@@ -413,6 +419,7 @@ class Connection:
 
     def instruct(self, message: thin.InstructionMessage) -> None:
         self.state.require_session(message.session_id)
+        self.state.bump_epoch(message.epoch)
         prompt = self.prompt(message.text)
         if self.task_set:
             self.state.switch_task(message.session_id, prompt, message.frame_id)
@@ -456,7 +463,18 @@ class Connection:
             elapsed_ms = (time.perf_counter() - started) * 1000
             self.round_trips_ms.append(elapsed_ms)
             if not self.closing:
-                await self.send_actions(call, result, elapsed_ms)
+                if call.epoch != self.state.epoch:
+                    log.info(
+                        "call on frame %d cancelled, epoch moved %d -> %d",
+                        call.frame_id,
+                        call.epoch,
+                        self.state.epoch,
+                    )
+                    await self.send(
+                        thin.CancelledMessage(call.session_id, call.frame_id, self.state.epoch)
+                    )
+                else:
+                    await self.send_actions(call, result, elapsed_ms)
         return True
 
     async def forward(self, fire: Fire) -> FireResult:
