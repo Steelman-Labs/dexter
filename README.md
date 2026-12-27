@@ -8,7 +8,7 @@ Positioning: the **low-level VLA execution tier** of Fusion's hybrid computer-us
 2. large planner (decide) — fusion-mlx VL planner
 3. VLA policy (execute) — **this repo** (Dexter-1 policy serving low-level mouse actions at high control frequency)
 
-Planned divergence from upstream (tracked as issues):
+Planned divergence from upstream (tracked in [issues](https://github.com/dahai80/fusion-vla/issues)): pointing mode ([#2](../../issues/2), upstream request [Steelman-Labs/dexter#72](https://github.com/Steelman-Labs/dexter/issues/72)) and epoch cancellation in the decode loop ([#1](../../issues/1)):
 
 - **Pointing mode**: decouple the fovea pathway from episode pointer state so a stateless client can query grounding directly (also answers Steelman-Labs/dexter#71: a local benchmark harness for pointer/grounding eval).
 - **Epoch cancellation in the decode loop**: cooperative abort of in-flight action-chunk inference when the controlling agent's epoch fence advances (hard abort / steer), so stale actions never reach the OS after a takeover event.
