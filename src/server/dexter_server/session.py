@@ -171,15 +171,32 @@ def count_frames_kept(config: ServerConfig) -> int:
 
 
 def build_probe(config: ServerConfig, task: str, frame: JpegFrame) -> Fire:
+    return build_pointing(config, task, frame, pointer=(0.0, 0.0))
+
+
+def build_pointing(
+    config: ServerConfig, task: str, frame: JpegFrame, pointer: tuple[float, float]
+) -> Fire:
     state = ConnectionState(config, task)
     state.begin(PROBE_SESSION)
     state.observe(
-        Observation(PROBE_SESSION, frame, [0.0] * config.action_dim, 0, 0.0, True)
+        Observation(
+            PROBE_SESSION,
+            frame,
+            [pointer[0], pointer[1], *([0.0] * (config.action_dim - 2))],
+            0,
+            0.0,
+            True,
+        )
     )
     call = state.take_call()
     if call is None:
-        raise RuntimeError("the probe made no call")
+        raise RuntimeError("the pointing request made no call")
     return call.fire
+
+
+DEFAULT_POINTER = (0.5, 0.5)
+POINTING_PASSES = 2
 
 
 def fit_view(display: Rect, wanted: Rect, served: ServedGrids) -> Rect:
@@ -348,6 +365,8 @@ class Connection:
                 await self.observe_frame(message)
             case thin.InstructionMessage() as message:
                 self.instruct(message)
+            case thin.PointingRequestMessage() as message:
+                await self.point_at(message)
             case message:
                 raise Refused(f"unexpected message {type(message).__name__}")
 
@@ -426,6 +445,27 @@ class Connection:
         else:
             self.state.task = prompt
             self.task_set = True
+
+    async def point_at(self, message: thin.PointingRequestMessage) -> None:
+        try:
+            capture = self.require_capture("a pointing request")
+            frame = JpegFrame.read(message.jpeg)
+            if frame.hw != (capture.h, capture.w):
+                raise Refused(
+                    f"the pointing frame is {frame.hw[1]}x{frame.hw[0]}, the capture is {capture.w}x{capture.h}"
+                )
+            prompt = self.prompt(message.text)
+        except Refused as error:
+            await self.send(thin.PointingRefusedMessage(message.frame_id, str(error)))
+            return
+        pointer = DEFAULT_POINTER
+        started = time.perf_counter()
+        async with self.model_lock:
+            for _ in range(POINTING_PASSES):
+                fire = build_pointing(self.runner.checkpoint, prompt, frame, pointer)
+                pointer = (await self.forward(fire)).pointer_xy
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        await self.send(thin.PointingReplyMessage(message.frame_id, pointer, elapsed_ms))
 
     async def observe_frame(self, message: thin.ObsMessage) -> None:
         self.state.require_session(message.session_id)

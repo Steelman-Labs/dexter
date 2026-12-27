@@ -40,6 +40,9 @@ class MessageType(str, Enum):
     ACTIONS = "actions"
     CANCELLED = "cancelled"
     KEEPALIVE = "keepalive"
+    POINTING_REQUEST = "pointing_request"
+    POINTING_REPLY = "pointing_reply"
+    POINTING_REFUSED = "pointing_refused"
 
 
 SESSION_TYPES = frozenset(
@@ -445,6 +448,57 @@ class ActionsMessage:
         return message
 
 
+@dataclass(frozen=True)
+class PointingRequestMessage:
+    frame_id: int
+    jpeg: bytes
+    text: str
+
+    def to_map(self) -> dict:
+        return {"frame_id": self.frame_id, "frame": self.jpeg, "text": self.text}
+
+    @classmethod
+    def from_map(cls, raw: dict) -> "PointingRequestMessage":
+        jpeg = raw.get("frame")
+        if not isinstance(jpeg, bytes):
+            raise ValueError("a pointing request carries JPEG frame bytes")
+        text = read_str(raw, "text")
+        if not text.strip():
+            raise ValueError("the pointing request is blank")
+        return cls(read_int(raw, "frame_id"), jpeg, text)
+
+
+@dataclass(frozen=True)
+class PointingReplyMessage:
+    frame_id: int
+    point: tuple[float, float]
+    inference_ms: float
+
+    def to_map(self) -> dict:
+        return {"frame_id": self.frame_id, "point": list(self.point), "inference_ms": self.inference_ms}
+
+    @classmethod
+    def from_map(cls, raw: dict) -> "PointingReplyMessage":
+        values = read_field(raw, "point", list)
+        if len(values) != 2:
+            raise ValueError(f"point must hold 2 values, got {len(values)}")
+        x, y = (read_float({"v": value}, "v") for value in values)
+        return cls(read_int(raw, "frame_id"), (x, y), read_float(raw, "inference_ms"))
+
+
+@dataclass(frozen=True)
+class PointingRefusedMessage:
+    frame_id: int
+    reason: str
+
+    def to_map(self) -> dict:
+        return {"frame_id": self.frame_id, "reason": self.reason}
+
+    @classmethod
+    def from_map(cls, raw: dict) -> "PointingRefusedMessage":
+        return cls(read_int(raw, "frame_id"), read_str(raw, "reason"))
+
+
 Decodable = (
     ConfigMessage
     | ServerConfigMessage
@@ -456,6 +510,9 @@ Decodable = (
     | ObsMessage
     | ObsAckMessage
     | ActionsMessage
+    | PointingRequestMessage
+    | PointingReplyMessage
+    | PointingRefusedMessage
     | CancelledMessage
 )
 
@@ -472,6 +529,9 @@ MESSAGE_TYPES: dict[type[Decodable], MessageType] = {
     ObsMessage: MessageType.OBS,
     ObsAckMessage: MessageType.OBS_ACK,
     ActionsMessage: MessageType.ACTIONS,
+    PointingRequestMessage: MessageType.POINTING_REQUEST,
+    PointingReplyMessage: MessageType.POINTING_REPLY,
+    PointingRefusedMessage: MessageType.POINTING_REFUSED,
     CancelledMessage: MessageType.CANCELLED,
 }
 DECODERS = {message_type: cls.from_map for cls, message_type in MESSAGE_TYPES.items()}
