@@ -309,7 +309,7 @@ def finished_batch_change(run: Run, actions: list[Action], remove: list[str]) ->
 
 
 class SessionTools:
-    def __init__(self, holder: SessionHolder, on_closed: Callable[[CloseResult], None], *, background: bool = False) -> None:
+    def __init__(self, holder: SessionHolder, on_closed: Callable[[CloseResult], None], *, background: bool) -> None:
         self.background = background
         self.holder = holder
         self.on_closed = on_closed

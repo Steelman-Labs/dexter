@@ -75,4 +75,4 @@ def closed_counts() -> list[int]:
 
 @pytest.fixture
 def tools(holder, closed_counts) -> SessionTools:
-    return SessionTools(holder, lambda result: closed_counts.append(result.pointers_played))
+    return SessionTools(holder, lambda result: closed_counts.append(result.pointers_played), background=False)

@@ -147,6 +147,9 @@ EMPTY_KEY = "The key is empty."
 CANCELLED = "Setup was cancelled. Nothing was saved."
 
 DEFAULT_WAIT_S = 10.0
+BACKGROUND_KEYS = (
+    f'Background keys are printable ASCII characters or {", ".join(CHROME_KEY_NAMES)}.'
+)
 INSTRUCTIONS = f"""Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
 model moves the real mouse for pointer actions, and you can also click, drag, move and scroll by pixel yourself.
 
@@ -155,8 +158,7 @@ This mode uses one hidden Chrome page with an empty profile. Input goes only to 
 Use an open_url action with id and url to navigate in the same tab. New tabs end the session. Close before changing modes.
 A native dropdown can hide its options in a background frame. Focus it with the pointer. Use separate key actions
 for the first letter or arrow keys, then Enter. Verify the selected value in the next frame.
-Background keys are printable ASCII characters or {", ".join(CHROME_KEY_NAMES)}.
-Use ctrl for shortcuts on Linux and Windows.
+{BACKGROUND_KEYS}
 Without background_url, actions use the real desktop.
 
 The first act opens the session. Send it with no actions, because it refuses them: no frame came yet. It returns at
@@ -210,8 +212,9 @@ recording the screen. When the capture cannot come back, the session fails with 
 Call close, then act to start a new session. If the text says Screen Recording is off, ask the user to switch it on
 first.
 
-In background mode, type and key go to the page. Only on the real desktop do they go to the app in front. Check the app name in the menu bar of the last frame before them. A click on the
-target window gives it focus first.
+In background mode, type and key go to the page.
+On the real desktop, type and key go to the app in front. Check the app name in the menu bar of the last frame before them.
+A click on the target window gives it focus first.
 
 Call close when done. A session that ends, for example at the server's idle time, stays until you call close. Then the
 next act opens a new session. Only on the real desktop: when the user moves the mouse for a second while a batch plays, the session ends and
@@ -319,3 +322,5 @@ elif ON_LINUX:
         f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
         "cmd is the Super key."
     )
+
+KEYS_DESCRIPTION = f"On the desktop: {KEYS_DESCRIPTION} {BACKGROUND_KEYS}"

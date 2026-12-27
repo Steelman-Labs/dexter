@@ -11,7 +11,7 @@ from dexter_client.mouse import ButtonChange, PointerInput
 from vla_client.screen import ScreenPoint, WindowInfo
 from vla_protocol.config import SCROLL_PX_PER_NOTCH
 
-KEY_NAMES = {
+CHROME_KEY_NAMES = {
     "enter": "Enter",
     "esc": "Escape",
     "tab": "Tab",
@@ -33,9 +33,9 @@ KEY_NAMES = {
 def key_name(name):
     if len(name) == 1 and name.isascii() and name.isprintable():
         return name
-    if name not in KEY_NAMES:
+    if name not in CHROME_KEY_NAMES:
         raise ValueError(f"unknown Chrome key {name!r}")
-    return KEY_NAMES[name]
+    return CHROME_KEY_NAMES[name]
 
 
 class ChromeDesktop(PointerInput):

@@ -299,3 +299,27 @@ def test_a_corrupt_stream_update_fails_instead_of_freezing(site):
         browser = adapter.capture()
         with pytest.raises(CaptureLost, match="frame"):
             browser.run(browser.frame({"data": "not base64!", "sessionId": 0}))
+
+
+def test_failed_capture_after_navigation_never_serves_the_old_page(site, monkeypatch):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        browser = adapter.capture()
+        original = browser.cdp.send
+
+        async def send(method, params=None):
+            if method == "Page.captureScreenshot":
+                raise browser_module.Error("context lost")
+            return await original(method, params)
+
+        monkeypatch.setattr(browser.cdp, "send", send)
+        with pytest.raises(CaptureLost, match="context lost"):
+            browser.open_url(site + "next", threading.Event())
+        with pytest.raises(CaptureLost, match="context lost"):
+            browser.newest(adapter.display)
+
+
+@pytest.mark.parametrize("address", ["http://example.org:99999/", "https://example.org/\n"])
+def test_refuse_malformed_web_address_before_launch(address):
+    with pytest.raises(ValueError, match="Port out of range|control characters"):
+        ChromeAdapter(address, (1512, 982))

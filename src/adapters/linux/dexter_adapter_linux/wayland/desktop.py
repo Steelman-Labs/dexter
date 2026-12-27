@@ -100,4 +100,6 @@ class WaylandDesktop(PointerInput):
 
     def send_button(self, change: ButtonChange) -> None:
         state = config.BUTTON_PRESSED if change.down else config.BUTTON_RELEASED
-        self.link.notify("NotifyPointerButton", "iu", (config.BUTTON_CODES[change.button], state), releasing=change.releasing)
+        self.link.notify(
+            "NotifyPointerButton", "iu", (config.BUTTON_CODES[change.button], state), releasing=change.releasing
+        )

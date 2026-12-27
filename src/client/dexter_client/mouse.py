@@ -34,12 +34,12 @@ def require_click_count(count: int) -> None:
 class ClickRun:
     button: ButtonName
     point: ScreenPoint
-    started: float
+    pressed_at: float
     count: int
 
     def continues(self, button: ButtonName, point: ScreenPoint, now: float) -> bool:
         distance = max(abs(point.x - self.point.x), abs(point.y - self.point.y))
-        return button == self.button and distance <= DOUBLE_CLICK_PX and now - self.started <= DOUBLE_CLICK_S
+        return button == self.button and distance <= DOUBLE_CLICK_PX and now - self.pressed_at <= DOUBLE_CLICK_S
 
 
 @dataclass(frozen=True)

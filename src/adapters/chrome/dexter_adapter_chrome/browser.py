@@ -16,8 +16,16 @@ from vla_protocol import Rect
 
 
 def require_web_url(url: str) -> str:
+    if not url.isprintable() or url != url.strip():
+        raise ValueError("Web addresses cannot contain control characters or surrounding whitespace")
     parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None or "\\" in url:
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.port == 0
+        or parts.username is not None
+        or "\\" in url
+    ):
         raise ValueError("Use an HTTP or HTTPS address without credentials")
     return url
 
@@ -88,7 +96,9 @@ class Browser:
 
     async def launch(self):
         driver = await self.resources.enter_async_context(async_playwright())
-        browser = await driver.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        browser = await driver.chromium.launch(
+            channel="chrome", headless=True, chromium_sandbox=True, timeout=(START_TIMEOUT_S - STOP_WITHIN_S) * 1000
+        )
         self.resources.push_async_callback(browser.close)
         context = await browser.new_context(
             viewport={"width": self.display.w, "height": self.display.h}, accept_downloads=False
@@ -129,7 +139,11 @@ class Browser:
             if not navigation.done():
                 navigation.cancel()
         if not stopped.is_set():
-            await self.refresh()
+            try:
+                await self.refresh()
+            except (Error, KeyError, ValueError, TypeError) as error:
+                self.fail(f"Hidden Chrome could not capture the new page: {error}")
+                raise CaptureLost(self.failure) from error
 
     async def refresh(self):
         if self.jpeg is not None:

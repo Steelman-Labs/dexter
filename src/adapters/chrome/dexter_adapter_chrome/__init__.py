@@ -3,11 +3,9 @@ from contextlib import contextmanager
 from threading import Lock
 
 from dexter_adapter_chrome.browser import Browser, require_web_url
-from dexter_adapter_chrome.desktop import KEY_NAMES, ChromeDesktop, OpenUrl
+from dexter_adapter_chrome.desktop import CHROME_KEY_NAMES, ChromeDesktop, OpenUrl
 from dexter_client import SessionError
 from vla_protocol import Platform, Rect
-
-CHROME_KEY_NAMES = tuple(KEY_NAMES)
 
 __all__ = ["CHROME_KEY_NAMES", "ChromeAdapter", "OpenUrl", "require_web_url"]
 
