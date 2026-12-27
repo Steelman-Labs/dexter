@@ -1,5 +1,7 @@
 # fusion-vla
 
+English | [简体中文](README_CN.md)
+
 Fork of [Steelman-Labs/dexter](https://github.com/Steelman-Labs/dexter) (Apache 2.0), independently evolved by the [Fusion ecosystem](https://github.com/dahai80) under the name **fusion-vla**.
 
 Positioning: the **low-level VLA execution tier** of Fusion's hybrid computer-use stack —
