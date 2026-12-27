@@ -151,6 +151,8 @@ model moves the real mouse for pointer actions, and you can also click, drag, mo
 For a web page that needs no login, set background_url to its HTTP or HTTPS address on the first act.
 This mode uses one hidden Chrome page with an empty profile. Input goes only to that page. The user can keep working.
 Use an open_url action with id and url to navigate in the same tab. New tabs end the session. Close before changing modes.
+A native dropdown can hide its options in a background frame. Focus it with the pointer. Use separate key actions
+for the first letter or arrow keys, then Enter. Verify the selected value in the next frame.
 Without background_url, actions use the real desktop.
 
 The first act opens the session. Send it with no actions, because it refuses them: no frame came yet. It returns at

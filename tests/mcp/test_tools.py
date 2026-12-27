@@ -605,3 +605,8 @@ def test_stopped_navigation_never_claims_the_page_opened():
     step = Step("go", OpenUrl("https://example.org/", id="go"))
     stopped = StepResult(step, StepStatus.STOPPED, None, None, 0)
     assert result_line(stopped, None, held=False) == "stopped"
+
+
+def test_background_instructions_explain_hidden_select_options():
+    assert "native dropdown" in INSTRUCTIONS
+    assert "arrow keys" in INSTRUCTIONS

@@ -5,7 +5,7 @@ from contextlib import AsyncExitStack, contextmanager
 from threading import Event, Thread
 from urllib.parse import urlsplit
 
-from PIL import Image, ImageDraw
+from PIL import Image
 from playwright.async_api import Error, async_playwright
 
 from dexter_client.config import WAIT_POLL_S
@@ -137,12 +137,9 @@ class Browser:
             raise CaptureLost("Chrome has not sent a frame")
         if rect.x < 0 or rect.y < 0 or rect.x + rect.w > self.display.w or rect.y + rect.h > self.display.h:
             raise ValueError("View outside the Chrome page")
+        if rect == self.display:
+            return self.jpeg
         image = Image.open(io.BytesIO(self.jpeg)).crop((rect.x, rect.y, rect.x + rect.w, rect.y + rect.h))
-        cursor = self.cursor
-        x, y = cursor.x - rect.x, cursor.y - rect.y
-        ImageDraw.Draw(image).polygon(
-            [(x, y), (x, y + 17), (x + 5, y + 12), (x + 12, y + 12)], fill="black", outline="white"
-        )
         output = io.BytesIO()
         image.save(output, "JPEG", quality=JPEG_QUALITY)
         return output.getvalue()

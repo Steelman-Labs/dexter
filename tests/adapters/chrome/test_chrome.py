@@ -21,7 +21,9 @@ class Site(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"""<title>Start</title><body style="height:4000px;margin:0" onscroll="document.title=scrollY">
         <button style="position:absolute;left:45%;top:45%;width:10%;height:10%" onclick="document.title='Clicked'">Center</button><input ondblclick="document.title='Double'" style="width:200px;height:60px" oninput="document.title=this.value" onclick="document.body.style.background='red'">
-        <button style="position:absolute;top:80px;left:0" onclick="window.open('/')">Popup</button>""")
+        <button style="position:absolute;top:80px;left:0" onclick="window.open('/')">Popup</button>
+        <select style="position:absolute;top:150px;left:0;width:150px;height:40px" onchange="document.title=this.value">
+        <option>Newest</option><option>Price</option><option>Rating</option></select>""")
 
 
 @pytest.fixture
@@ -160,3 +162,22 @@ def test_navigation_does_not_wait_for_web_fonts(site):
         finally:
             release.set()
             slow.shutdown()
+
+
+def test_select_by_keyboard_when_the_native_menu_is_missing_from_frames(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        desk = adapter.desktop()
+        stopped = threading.Event()
+        desk.click(ScreenPoint(30, 170), "left", 1, stopped)
+        desk.press_keys(["r"], stopped)
+        desk.press_keys(["enter"], stopped)
+        assert desk.list_windows()[0].title == "Rating"
+
+
+def test_full_frame_preserves_chrome_jpeg(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        frames = adapter.capture()
+        frames.run(frames.cdp.send("Page.stopScreencast"))
+        assert frames.newest(adapter.display) == frames.jpeg
