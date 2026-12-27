@@ -893,7 +893,7 @@ class Connection:
         try:
             self.send_until_closed()
         except TimeoutError as error:
-            self.finish(CloseInfo(None, str(error), fatal=True))
+            self.finish(CloseInfo(None, str(error)))
 
     def send_until_closed(self) -> None:
         assert self.ws is not None
@@ -1064,6 +1064,10 @@ class Connection:
         message = ObsMessage(self.session_id, jpeg, state, frame_id, t, request)
         try:
             self.delivery.offer(message, self.delivery_timeout)
+        except TimeoutError as error:
+            info = CloseInfo(None, str(error))
+            self.finish(info)
+            raise ConnectionDropped(info) from error
         except queue.Full:
             log.warning("frame %d was not sent, the send queue is full", frame_id)
             return False

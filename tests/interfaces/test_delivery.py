@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from vla_client.delivery import Delivery
+from vla_client.session import Connection, ConnectionDropped
 from vla_protocol import ObsMessage
 
 
@@ -75,3 +76,24 @@ def test_input_buffer_exhaustion_is_visible():
     delivery.offer(sample(0, down=1.0), 10)
     with pytest.raises(TimeoutError, match="mouse input"):
         delivery.offer(sample(1), 10)
+
+
+@pytest.mark.parametrize("sender", [True, False])
+def test_missing_receipt_allows_reconnect_from_either_thread(sender):
+    closed = []
+    connection = Connection("ws://localhost", None, None, lambda _, info: closed.append(info))
+    connection.begin_session("a")
+    connection.outbound.get_nowait()
+    first = sample(0)
+    connection.send_obs(b"jpeg", first.state, 0, 0.0, request=True)
+    connection.delivery.take(connection.outbound.get_nowait(), 10)
+    connection.delivery_timeout = 0
+    if sender:
+        connection.ws = Mock()
+        connection.send_loop()
+    else:
+        with pytest.raises(ConnectionDropped):
+            connection.send_obs(b"jpeg", first.state, 1, 1 / 30, request=False)
+    assert len(closed) == 1
+    assert closed[0].reconnects
+    assert "acknowledge" in closed[0].reason
