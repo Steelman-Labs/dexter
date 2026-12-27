@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: |
-          for package in dexter-interfaces dexter-client dexter-adapter-mac dexter-adapter-windows dexter-setup dexter-mcp; do
+          for package in dexter-interfaces dexter-client dexter-adapter-chrome dexter-adapter-mac dexter-adapter-windows dexter-setup dexter-mcp; do
             uv build --wheel --package "$package" --out-dir dist
           done
       - run: ls dist

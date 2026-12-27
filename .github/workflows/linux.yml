@@ -28,7 +28,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential python3-dev xvfb xauth x11-utils openbox xserver-xephyr xterm xdotool
       - run: uv sync --frozen --package dexter-adapter-linux --group dev
       - name: Test the MCP tools on Linux
-        run: uv run --no-sync pytest -q tests/mcp
+        run: uv run --no-sync pytest -q tests/mcp tests/adapters/chrome
       - name: Start Xvfb and the window manager
         run: |
           mkdir -p "$RUNNER_TEMP/runtime"

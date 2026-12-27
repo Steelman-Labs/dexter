@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 import anyio
 from pydantic import BaseModel, Field
 
+from dexter_adapter_chrome import ChromeAdapter, OpenUrl
 from dexter_client import (
     Action,
     BatchEnded,
@@ -191,6 +192,14 @@ class KeySpec(StepSpec):
         return Key(self.keys, id=self.id)
 
 
+class OpenUrlSpec(StepSpec):
+    tool: Literal["open_url"] = Field(description="Navigate the single hidden Chrome page in background mode.")
+    url: str
+
+    def action(self, pixels: Pixels, main_display: Rect) -> OpenUrl:
+        return OpenUrl(self.url, id=self.id)
+
+
 class WaitSpec(StepSpec):
     tool: Literal["wait"] = Field(description="Hold the batch for some seconds.")
     seconds: float = Field(ge=0, le=MAX_WAIT_S)
@@ -206,12 +215,16 @@ class WaitSpec(StepSpec):
 
 
 ActionSpec = Annotated[
-    PointerSpec | ClickSpec | DragSpec | MoveSpec | ScrollSpec | TypeSpec | KeySpec | WaitSpec,
+    PointerSpec | ClickSpec | DragSpec | MoveSpec | ScrollSpec | TypeSpec | KeySpec | OpenUrlSpec | WaitSpec,
     Field(discriminator="tool"),
 ]
 
 
 class ActArgs(BaseModel):
+    background_url: str | None = Field(
+        default=None,
+        description="First act only. Open this HTTP or HTTPS address in hidden Chrome instead of controlling the real desktop.",
+    )
     actions: list[ActionSpec] = Field(
         default_factory=list,
         description="Play in the order listed, from the place of the first queued id among them, or after the queue.",
@@ -335,6 +348,12 @@ class SessionTools:
         log.info(
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
+        if self.held() and args.background_url is not None:
+            raise Refused("Only the first act accepts background_url. Use open_url or close the session first.")
+        if not isinstance(self.holder.adapter, ChromeAdapter) and (
+            args.background_url is not None or any(isinstance(spec, OpenUrlSpec) for spec in args.actions)
+        ):
+            raise Refused("open_url needs a background session. Set background_url on the first act.")
         if not self.held() and args.actions:
             raise Refused(OPENING_TAKES_NO_ACTIONS)
         session, opened = await anyio.to_thread.run_sync(self.holder.ensure)

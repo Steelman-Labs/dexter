@@ -48,6 +48,10 @@ Add `--env DEXTER_API_KEY=<key>` when a key is required.
 
 For the hosted API, set `DEXTER_MODEL` to a model name that `GET /api/vla/models` lists, or leave it unset for the API default.
 
+#### Background mode
+
+To keep using your desktop while Dexter works on a web page, install Google Chrome. Start with `act` and `{"background_url":"https://example.org/"}`. Dexter returns a frame of one hidden page. Use the usual actions there. To navigate, call `act` with `{"actions":[{"id":"next","tool":"open_url","url":"https://example.org/next"}]}`. Use pages that need no login. Chrome starts with an empty profile. New tabs end the session. File pickers and downloads are not supported. Call `close` to discard the profile. Omit `background_url` on the next session to use the real desktop.
+
 #### What the launchers need
 
 - macOS: the launcher installs the plugin with `uv` from this repository. Grant Screen Recording and Accessibility when macOS asks.

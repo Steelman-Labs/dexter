@@ -1,6 +1,7 @@
 import base64
 from collections.abc import Mapping
 
+from dexter_adapter_chrome import OpenUrl
 from dexter_client import (
     Action,
     CaptureRestarted,
@@ -112,6 +113,7 @@ SHOWN = {
     ),
     Move: lambda action: f"move to screen point ({action.to.x}, {action.to.y})",
     Wait: shown_wait,
+    OpenUrl: lambda action: f"open_url url={action.url!r}",
 }
 
 
@@ -142,6 +144,8 @@ def done_line(action: Action, value: object, frame: Frame | None) -> str:
         return "dragged"
     if isinstance(action, Move):
         return "moved"
+    if isinstance(action, OpenUrl):
+        return "opened page"
     if isinstance(action, Wait):
         return f"waited {action.seconds:g} s"
     raise TypeError(f"no text for the action {action!r}")

@@ -32,6 +32,7 @@ LOCAL_SERVER_NOTICES = {
 }
 LOGGER_NAMES = (
     "dexter_client",
+    "dexter_adapter_chrome",
     "dexter_adapter_mac",
     "dexter_adapter_windows",
     "dexter_adapter_linux",
@@ -146,6 +147,11 @@ CANCELLED = "Setup was cancelled. Nothing was saved."
 DEFAULT_WAIT_S = 10.0
 INSTRUCTIONS = """Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
 model moves the real mouse for pointer actions, and you can also click, drag, move and scroll by pixel yourself.
+
+For a web page that needs no login, set background_url to its HTTP or HTTPS address on the first act.
+This mode uses one hidden Chrome page with an empty profile. Input goes only to that page. The user can keep working.
+Use an open_url action with id and url to navigate in the same tab. New tabs end the session. Close before changing modes.
+Without background_url, actions use the real desktop.
 
 The first act opens the session. Send it with no actions, because it refuses them: no frame came yet. It returns at
 the first news, or after wait_s, with the displays, the visible windows with their numbers and a frame. Plan the first

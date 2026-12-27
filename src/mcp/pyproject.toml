@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
     "dexter-client",
+    "dexter-adapter-chrome",
     "dexter-setup",
     "dexter-adapter-mac; sys_platform == 'darwin'",
     "dexter-adapter-windows; sys_platform == 'win32'",
@@ -21,6 +22,7 @@ dependencies = [
 dexter-mcp = "dexter_mcp.__main__:main"
 
 [tool.uv.sources]
+dexter-adapter-chrome = { workspace = true }
 dexter-client = { workspace = true }
 dexter-setup = { workspace = true }
 dexter-adapter-mac = { workspace = true }

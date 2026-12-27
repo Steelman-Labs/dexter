@@ -12,6 +12,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.context import RequestContext
 
+from dexter_adapter_chrome import ChromeAdapter
 from dexter_client import (
     CloseResult,
     Permission,
@@ -107,13 +108,12 @@ class App:
         self.hosted = False
         self.local: LocalRuntime | None = None
         self.local_notice: str | None = None
-        self.adapter = None
+        self.opening = anyio.Lock()
         self.holder: SessionHolder | None = None
         self.tools: SessionTools | None = None
         self.ask: Ask | None = None
         self.counted: CloseResult | None = None
         self.setup_lock = anyio.Lock()
-        self.local_start_lock = anyio.Lock()
         if configuration.address is not None:
             self.configure(configuration.address, runs_here=configuration.runs_here)
 
@@ -128,14 +128,14 @@ class App:
         self.holder = None
         self.tools = None
 
-    def session_tools(self) -> SessionTools:
-        if self.tools is None:
-            if self.adapter is None:
-                self.adapter = self.system.adapter()
-            self.holder = SessionHolder(
-                self.adapter, self.configuration.address, prompt=self.prompt_user, takeover_s=self.takeover_s
-            )
-            self.tools = SessionTools(self.holder, self.count_closed)
+    def session_tools(self, background_url: str | None) -> SessionTools:
+        if self.tools is not None and self.tools.held():
+            return self.tools
+        adapter = self.system.adapter() if background_url is None else ChromeAdapter(background_url, (1512, 982))
+        self.holder = SessionHolder(
+            adapter, self.configuration.address, prompt=self.prompt_user, takeover_s=self.takeover_s
+        )
+        self.tools = SessionTools(self.holder, self.count_closed)
         return self.tools
 
     def prompt_user(self, permission: Permission) -> bool:
@@ -190,12 +190,19 @@ class App:
                 return [text_block("no session was open")]
             async with self.setup_lock:
                 done = None if self.configured() else await self.set_up(ask)
-        tools = self.session_tools()
+        if self.opening.locked() and self.local is not None:
+            raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
+        if self.tools is not None and self.tools.held():
+            return await self.call_session(self.tools, name, arguments, ask, done)
+        async with self.opening:
+            if name == "close" and (self.tools is None or not self.tools.held()):
+                return [text_block("no session was open")]
+            tools = self.session_tools(arguments.get("background_url") if name == "act" else None)
+            return await self.call_session(tools, name, arguments, ask, done)
+
+    async def call_session(self, tools: SessionTools, name: str, arguments: dict, ask: Ask | None, done: str | None):
         if name == "act" and self.local is not None and not tools.held():
-            if self.local_start_lock.locked():
-                raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
-            async with self.local_start_lock:
-                start = await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
+            start = await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
             self.local_notice = LOCAL_SERVER_NOTICES.get(start, self.local_notice)
         self.ask = ask
         deliberate_close = name == "close" and tools.held() and tools.ended_text() is None
