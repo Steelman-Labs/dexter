@@ -50,6 +50,7 @@ from vla_client.config import (
     WARMUP_S,
     WATCH_S,
 )
+from vla_client.delivery import Delivery, Pending
 from vla_client.screen import (
     CaptureLost,
     CaptureRestart,
@@ -789,7 +790,8 @@ class Connection:
         self.config: ServerConfigMessage | None = None
         self.replies: queue.Queue[Message] = queue.Queue()
         self.actions: queue.Queue[ActionsMessage] = queue.Queue()
-        self.outbound: queue.Queue[bytes] = queue.Queue(maxsize=OBS_QUEUE_MAX)
+        self.outbound: queue.Queue[bytes | Pending] = queue.Queue(maxsize=OBS_QUEUE_MAX)
+        self.delivery = Delivery(self.outbound, OBS_QUEUE_MAX)
         self.session_id: str | None = None
         self.closed: CloseInfo | None = None
         self.close_lock = threading.Lock()
@@ -879,6 +881,15 @@ class Connection:
                 data = self.outbound.get(timeout=POLL_S)
             except queue.Empty:
                 continue
+            if isinstance(data, Pending):
+                observation = self.delivery.take(data)
+                if observation is None:
+                    continue
+                try:
+                    data = encode(observation)
+                except (ValueError, TypeError, OverflowError, ProtocolError) as error:
+                    self.finish(CloseInfo(None, f"cannot encode observation: {error}", fatal=True))
+                    return
             try:
                 self.ws.send(data)
             except websockets.exceptions.ConnectionClosed as error:
@@ -890,7 +901,8 @@ class Connection:
         if isinstance(message, ActionsMessage):
             self.route_actions(message)
         elif isinstance(message, ObsAckMessage):
-            return
+            assert self.config is not None
+            self.delivery.acknowledge(message.session_id, message.frame_id, self.config.control_hz)
         elif isinstance(message, SessionMessage):
             self.route_session_reply(message)
         else:
@@ -921,6 +933,7 @@ class Connection:
             if self.closed is not None:
                 return
             self.closed = info
+            self.delivery.reset(None)
         if self.ws is not None:
             self.ws.close()
         if not self.stopping.is_set():
@@ -976,6 +989,7 @@ class Connection:
         self.require_session_replies()
         self.actions = queue.Queue()
         self.session_id = session_id
+        self.delivery.reset(session_id)
         self.await_reply(MessageType.SESSION_READY, session_id)
         self.send(SessionMessage(MessageType.SESSION_BEGIN, session_id))
 
@@ -983,6 +997,7 @@ class Connection:
         if self.session_id is None:
             raise RuntimeError("no session is in play")
         session_id, self.session_id = self.session_id, None
+        self.delivery.reset(None)
         self.ending_session_ids.add(session_id)
         self.await_reply(MessageType.SESSION_ENDED, session_id)
         self.send(SessionMessage(MessageType.SESSION_END, session_id))
@@ -1030,10 +1045,12 @@ class Connection:
         self.require_open()
         if self.session_id is None:
             raise RuntimeError("no session is in play")
-        data = encode(ObsMessage(self.session_id, jpeg, state, frame_id, t, request))
+        message = ObsMessage(self.session_id, jpeg, state, frame_id, t, request)
         try:
-            self.outbound.put_nowait(data)
+            self.delivery.offer(message, ANSWER_TIMEOUT_S)
         except queue.Full:
+            if state[2:4] != self.delivery.buttons or state[4]:
+                raise RuntimeError("send queue full during mouse input") from None
             log.warning("frame %d was not sent, the send queue is full", frame_id)
             return False
         return True
