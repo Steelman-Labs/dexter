@@ -196,6 +196,7 @@ and no remove keeps the hold. The next act with actions or remove lets the batch
 the failed action again by its id to retry or rewrite it, or remove it to skip it. A new action you add then plays after
 the failed one.
 
+On the real desktop only:
 macOS can end the screen capture when another app stops its own screen recording. The news then says "screen capture
 restarted", and the session goes on. A pointer action that played then fails with "screen capture restarted" and holds
 the batch: send it again by its id. If it fails that way on every try, tell the user that another app keeps
@@ -203,11 +204,11 @@ recording the screen. When the capture cannot come back, the session fails with 
 Call close, then act to start a new session. If the text says Screen Recording is off, ask the user to switch it on
 first.
 
-type and key go to the app in front. Check the app name in the menu bar of the last frame before them. A click on the
+In background mode, type and key go to the page. Only on the real desktop do they go to the app in front. Check the app name in the menu bar of the last frame before them. A click on the
 target window gives it focus first.
 
 Call close when done. A session that ends, for example at the server's idle time, stays until you call close. Then the
-next act opens a new session. When the user moves the mouse for a second while a batch plays, the session ends and
+next act opens a new session. Only on the real desktop: when the user moves the mouse for a second while a batch plays, the session ends and
 the news says the user took control. Ask the user before you close it and act again.
 
 The first call opens setup forms when none is set up. They ask where the model runs. A user who picks the hosted API

@@ -28,6 +28,7 @@ class Browser:
         self.failure: str | None = None
         self.loop = asyncio.new_event_loop()
         self.resources = AsyncExitStack()
+        self.closing = False
 
     @contextmanager
     def running(self, url):
@@ -37,6 +38,7 @@ class Browser:
             self.run(self.launch(url))
             yield self
         finally:
+            self.closing = True
             try:
                 asyncio.run_coroutine_threadsafe(self.resources.aclose(), self.loop).result()
             finally:
@@ -94,8 +96,11 @@ class Browser:
 
     async def frame(self, event):
         self.jpeg = base64.b64decode(event["data"])
-        if not self.page.is_closed():
+        try:
             await self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
+        except Error as error:
+            if not self.closing:
+                self.fail(f"Hidden Chrome stopped sending frames: {error}")
 
     def start(self, display):
         if display != self.display:

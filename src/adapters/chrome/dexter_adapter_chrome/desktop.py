@@ -1,10 +1,12 @@
+import time
 from dataclasses import dataclass
 from typing import ClassVar
 
 from dexter_adapter_chrome.browser import Browser, require_web_url
 from dexter_client.actions import Action
 from dexter_client.mouse import drag_path
-from vla_client.screen import MouseCommand, WindowInfo
+from vla_client.config import DOUBLE_CLICK_PX, DOUBLE_CLICK_S
+from vla_client.screen import MouseCommand, ScreenPoint, WindowInfo
 from vla_protocol.config import SCROLL_PX_PER_NOTCH
 
 KEY_NAMES = {
@@ -34,11 +36,24 @@ def key_name(name):
     return KEY_NAMES[name]
 
 
+@dataclass(frozen=True)
+class Press:
+    button: str
+    at: ScreenPoint
+    started: float
+    count: int
+
+    def continues(self, button, at, now):
+        distance = max(abs(at.x - self.at.x), abs(at.y - self.at.y))
+        return self.button == button and distance <= DOUBLE_CLICK_PX and now - self.started <= DOUBLE_CLICK_S
+
+
 class ChromeDesktop:
     def __init__(self, browser: Browser):
         self.browser = browser
         self.page = browser.page
-        self.held = set()
+        self.held: dict[str, int] = {}
+        self.previous: Press | None = None
 
     def display_rects(self):
         return (self.browser.display,)
@@ -52,6 +67,14 @@ class ChromeDesktop:
     def apply(self, command: MouseCommand):
         self.browser.run(self.send(command))
 
+    async def press(self, button, point):
+        now = time.monotonic()
+        last = self.previous
+        count = last.count + 1 if last and last.continues(button, point, now) else 1
+        await self.page.mouse.down(button=button, click_count=count)
+        self.held[button] = count
+        self.previous = Press(button, point, now, count)
+
     async def send(self, command):
         point = command.position
         mouse = self.page.mouse
@@ -60,11 +83,10 @@ class ChromeDesktop:
             self.browser.cursor = point
         for button, down in [("left", command.left_down), ("right", command.right_down)]:
             if down and button not in self.held:
-                await mouse.down(button=button)
-                self.held.add(button)
+                await self.press(button, point)
             elif not down and button in self.held:
-                await mouse.up(button=button)
-                self.held.remove(button)
+                await mouse.up(button=button, click_count=self.held[button])
+                del self.held[button]
         if command.scroll_ticks:
             await mouse.wheel(0, -command.scroll_ticks * SCROLL_PX_PER_NOTCH)
 
@@ -76,6 +98,7 @@ class ChromeDesktop:
         if not stopped.is_set():
             self.browser.run(self.page.mouse.click(at.x, at.y, button=button, click_count=count))
             self.browser.cursor = at
+            self.previous = None
 
     def drag(self, start, end, stopped):
         try:

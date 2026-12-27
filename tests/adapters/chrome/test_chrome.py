@@ -20,7 +20,7 @@ class Site(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html")
         self.end_headers()
         self.wfile.write(b"""<title>Start</title><body style="height:4000px;margin:0" onscroll="document.title=scrollY">
-        <button style="position:absolute;left:45%;top:45%;width:10%;height:10%" onclick="document.title='Clicked'">Center</button><input style="width:200px;height:60px" oninput="document.title=this.value" onclick="document.body.style.background='red'">
+        <button style="position:absolute;left:45%;top:45%;width:10%;height:10%" onclick="document.title='Clicked'">Center</button><input ondblclick="document.title='Double'" style="width:200px;height:60px" oninput="document.title=this.value" onclick="document.body.style.background='red'">
         <button style="position:absolute;top:80px;left:0" onclick="window.open('/')">Popup</button>""")
 
 
@@ -89,3 +89,12 @@ def test_popup_ends_session(site):
         desk = adapter.desktop()
         with pytest.raises(CaptureLost, match="new tab"):
             desk.click(ScreenPoint(20, 90), "left", 1, threading.Event())
+
+
+def test_model_double_click(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        desk = adapter.desktop()
+        for down in (True, False, True, False):
+            desk.apply(MouseCommand(ScreenPoint(30, 30), down, False, 0))
+        assert desk.list_windows()[0].title == 'Double'

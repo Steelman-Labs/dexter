@@ -114,7 +114,9 @@ if [ "$linux" -eq 1 ]; then
     version_tag="$DEXTER_VERSION-py3-none-any.whl"
     add_override dexter-interfaces "dexter_interfaces-$version_tag"
     add_override dexter-client "dexter_client-$version_tag"
-    add_override dexter-adapter-chrome "dexter_adapter_chrome-$version_tag"
+    if [ "$DEXTER_VERSION" != "0.1.5" ]; then
+        add_override dexter-adapter-chrome "dexter_adapter_chrome-$version_tag"
+    fi
     add_override dexter-adapter-mac "dexter_adapter_mac-$version_tag"
     add_override dexter-adapter-windows "dexter_adapter_windows-$version_tag"
     add_override dexter-adapter-linux "dexter_adapter_linux-$DEXTER_VERSION-py3-none-${LINUX_GLIBC_TAG}_$(uname -m).whl"
