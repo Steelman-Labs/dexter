@@ -72,10 +72,10 @@ class HeldKeys(Generic[K]):
         try:
             for key in keys:
                 with self.lock:
-                    if generation != self.generation:
-                        stopped.set()
                     if stopped.is_set():
                         break
+                    if generation != self.generation:
+                        raise RuntimeError("Shortcut interrupted by input cleanup")
                 self.sender.press(key)
                 with self.lock:
                     self.held.append(key)

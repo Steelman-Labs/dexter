@@ -81,8 +81,9 @@ def test_release_does_not_wait_for_a_blocked_press():
             assert released.wait(2)
         finally:
             resume.set()
-        playing.result()
+        with pytest.raises(RuntimeError, match="Shortcut interrupted"):
+            playing.result()
         clearing.result()
     assert keyboard.events == [("down", "ctrl"), ("up", "ctrl"), ("down", "a"), ("up", "a")]
     assert not chord.held
-    assert keyboard.stop.is_set()
+    assert not keyboard.stop.is_set()

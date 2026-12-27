@@ -22,12 +22,12 @@ class Browser:
         self.display = display
         self.jpeg: bytes | None = None
         self.failure: str | None = None
-        self.loop = asyncio.new_event_loop()
         self.resources = AsyncExitStack()
         self.closing = False
 
     @contextmanager
     def running(self):
+        self.loop = asyncio.new_event_loop()
         worker = Thread(target=self.loop.run_forever, daemon=True)
         worker.start()
         try:
@@ -65,6 +65,8 @@ class Browser:
             return future.result(timeout=timeout_s)
         except TimeoutError as error:
             future.cancel()
+            if self.closing:
+                raise CaptureLost("Hidden Chrome shutdown timed out") from error
             self.fail("Hidden Chrome timed out")
             raise CaptureLost(self.failure) from error
 

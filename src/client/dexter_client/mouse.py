@@ -3,6 +3,7 @@ from abc import ABC, abstractmethod
 from contextlib import ExitStack
 from dataclasses import dataclass
 from threading import Event, Lock
+from typing import get_args
 
 from dexter_client.config import MAX_CLICK_COUNT
 from vla_client.config import DOUBLE_CLICK_PX, DOUBLE_CLICK_S
@@ -24,8 +25,9 @@ def drag_path(start: ScreenPoint, end: ScreenPoint) -> list[ScreenPoint]:
 
 
 def require_button(button: str) -> None:
-    if button not in ("left", "right"):
-        raise ValueError("button must be one of left, right")
+    buttons = get_args(ButtonName)
+    if button not in buttons:
+        raise ValueError(f"button must be one of {', '.join(buttons)}")
 
 
 def require_click_count(count: int) -> None:

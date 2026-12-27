@@ -336,3 +336,11 @@ def test_move_to_same_position_after_navigation_reaches_new_document(site):
         page.browser.run(page.page.evaluate("() => {document.onmousemove = () => document.title = 'moved'}"))
         page.move(point, stopped)
         assert page.browser.title() == 'moved'
+
+
+def test_shutdown_timeout_keeps_a_useful_error(site):
+    with ChromeAdapter(site, (1512, 982)).open_page() as page:
+        browser = page.browser
+        browser.closing = True
+        with pytest.raises(CaptureLost, match='shutdown timed out'):
+            browser.wait_for(asyncio.sleep(1), 0.02)

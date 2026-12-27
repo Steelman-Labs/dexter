@@ -12,7 +12,6 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.context import RequestContext
 
-from dexter_adapter_chrome import ChromeAdapter
 from dexter_client import (
     CloseResult,
     Permission,
@@ -134,7 +133,7 @@ class App:
 
     def session_tools(self, background_url: str | None) -> SessionTools:
         if self.session_held():
-            if background_url is not None:
+            if background_url is not None and self.tools.ended_text() is None:
                 raise Refused("Only the first act accepts background_url. Use open_url to navigate.")
             return self.tools
         if background_url is None:
@@ -142,7 +141,7 @@ class App:
                 self.desktop_adapter = self.system.adapter()
             adapter = self.desktop_adapter
         else:
-            adapter = ChromeAdapter(background_url, BACKGROUND_VIEWPORT)
+            adapter = self.system.page_adapter(background_url, BACKGROUND_VIEWPORT)
         self.holder = SessionHolder(
             adapter, self.configuration.address, prompt=self.prompt_user, takeover_s=self.takeover_s
         )
