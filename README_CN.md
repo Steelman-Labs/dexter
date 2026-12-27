@@ -160,6 +160,22 @@ uv run dexter-server serve --host 127.0.0.1 --port 8765 --device mlx --settings 
 服务端拒绝缺少键或含未知键的文件，并在启动时记录它使用的数值。
 
 
+## 微调
+
+上游剥离了训练入口（`RuntimeError("this build does not train")`，见 [Steelman-Labs/dexter#74](https://github.com/Steelman-Labs/dexter/issues/74)）。本仓库在 `dexter_train` 包（`src/server/dexter_train/`）中恢复了监督训练路径，复用服务端的批处理流水线（RowPreparer / PyTorchBackend / `loadable_checkpoint`），产出的 checkpoint 与上游布局逐字节兼容，可用同一个 `dexter-server` 服务。
+
+损失：指针 MSE（归一化光标目标）、手势类别交叉熵（步骤解码器的确定性逆映射）、任务状态交叉熵。无扩散——Dexter-1 通过 step expert 确定性解码。
+
+1. 转换数据为 episodes。每个 episode 是 JSONL 一行：`task`、`status`（0 进行中 / 1 完成 / 2 不可能）、`source_wh`、`frames`（2+ 个 JPEG 路径）、`states`（光标历史行，长度为 `n_history_cursor_states`）、`actions`（n x 5 行 `[x, y, left, right, scroll_v]`，wire 空间）、`times`（每条 state 一行）、`held`。包内附带 ScreenSpot 指点数据集转换器：
+```
+dexter-train-screenspot --data /path/to/screenspot-parquets --out /tmp/episodes
+```
+2. 训练：
+```
+dexter-train --episodes /tmp/episodes --base /path/to/Dexter-1-0.8B --out /tmp/tuned --steps 300 --device mps --lr 1e-5 --log-every 25
+```
+输出目录是完整模型目录（复制 base 文件，`pretrained_model/` 替换为微调权重）——通过 HF 缓存或模型加载器指向它即可用 `dexter-server serve` 服务。Apple Silicon MPS 上 batch size 1 约每秒 3 步。
+
 ## 在自己的 harness 中使用 Dexter
 
 跳过 MCP，用 `dexter-client` 包在自己的 agent 循环里驱动 Dexter：你的规划器读截图、决定步骤，Dexter 在真实屏幕上执行。

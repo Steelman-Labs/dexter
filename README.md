@@ -149,6 +149,22 @@ uv run dexter-server serve --host 127.0.0.1 --port 8765 --device mlx --settings 
 
 The server refuses a file with a missing or unknown key and logs the numbers it serves at start.
 
+## Fine-tuning
+
+Upstream ships the training entry points stripped (`RuntimeError("this build does not train")`, tracked in [Steelman-Labs/dexter#74](https://github.com/Steelman-Labs/dexter/issues/74)). This fork restores a supervised training path in the `dexter_train` package (`src/server/dexter_train/`), reusing the serving batch pipeline (RowPreparer / PyTorchBackend / `loadable_checkpoint`) so a trained checkpoint is byte-identical in layout to the upstream one and serves through the same `dexter-server`.
+
+Losses: pointer MSE on the normalized cursor target, cross-entropy on the gesture class (deterministic inverse of the step decoder), cross-entropy on the task status. No diffusion — Dexter-1 decodes deterministically via the step expert.
+
+1. Convert data to episodes. Each episode is one JSONL row: `task`, `status` (0 in-progress / 1 complete / 2 impossible), `source_wh`, `frames` (2+ JPEG paths), `states` (cursor history rows, `n_history_cursor_states` long), `actions` (n x 5 rows `[x, y, left, right, scroll_v]` in wire space), `times` (one per state row), `held`. A converter for the ScreenSpot pointing dataset ships with the package:
+```
+dexter-train-screenspot --data /path/to/screenspot-parquets --out /tmp/episodes
+```
+2. Train:
+```
+dexter-train --episodes /tmp/episodes --base /path/to/Dexter-1-0.8B --out /tmp/tuned --steps 300 --device mps --lr 1e-5 --log-every 25
+```
+The output directory is a full model directory (base files copied, `pretrained_model/` replaced by the tuned weights) — point `dexter-server serve` at it via the HF cache or your model loader. MPS on Apple Silicon runs about 3 steps/second at batch size 1.
+
 ## Using Dexter in your own harness
 
 Skip the MCP and drive Dexter from your own agent loop with the `dexter-client` package. Your planner reads a screenshot and decides the steps. Dexter plays them on the real screen.
