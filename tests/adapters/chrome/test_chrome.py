@@ -1,0 +1,91 @@
+import io
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from PIL import Image
+
+from dexter_adapter_chrome import ChromeAdapter, OpenUrl
+from dexter_client import BatchStatus, ScreenPoint, ServerAddress, connect
+from tests.client.fake_helpers import wait_until
+from tests.interfaces.protocol_fakes import FakeSessionServer, release_after_first_image
+from vla_client.screen import CaptureLost, MouseCommand
+from vla_protocol import Rect
+from vla_protocol.config import SCROLL_PX_PER_NOTCH
+
+
+class Site(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"""<title>Start</title><body style="height:4000px;margin:0" onscroll="document.title=scrollY">
+        <button style="position:absolute;left:45%;top:45%;width:10%;height:10%" onclick="document.title='Clicked'">Center</button><input style="width:200px;height:60px" oninput="document.title=this.value" onclick="document.body.style.background='red'">
+        <button style="position:absolute;top:80px;left:0" onclick="window.open('/')">Popup</button>""")
+
+
+@pytest.fixture
+def site():
+    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/"
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def test_chrome(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions() as access:
+        assert not access.missing()
+        desk = adapter.desktop()
+        frames = adapter.capture()
+        frames.start(desk.display_rects()[0])
+        stopped = threading.Event()
+        desk.click(ScreenPoint(30, 30), "left", 1, stopped)
+
+        def red():
+            image = Image.open(io.BytesIO(frames.newest(Rect(300, 300, 100, 100))))
+            assert image.size == (100, 100)
+            return image.getpixel((0, 0))[1] < 10
+
+        assert wait_until(red)
+        desk.type_text("test", stopped)
+        desk.press_keys(["backspace"], stopped)
+        assert desk.list_windows()[0].title == "tes"
+        desk.apply(MouseCommand(ScreenPoint(400, 400), False, False, -1))
+        assert wait_until(lambda: desk.list_windows()[0].title == str(SCROLL_PX_PER_NOTCH))
+        frames.stop()
+
+
+@pytest.mark.parametrize(
+    "bad", ["file:///etc/hosts", "javascript:alert(1)", "https://user:password@example.org", "chrome://settings"]
+)
+def test_invalid_url(bad):
+    with pytest.raises(ValueError, match="HTTP"):
+        ChromeAdapter(bad, (1512, 982))
+
+
+def test_model_click_and_navigation(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with (
+        FakeSessionServer(on_message=release_after_first_image()) as model,
+        connect(adapter, ServerAddress(model.url, None)) as session,
+    ):
+        session.pointer("Click the center", 1)
+        assert session.windows()[0].title == "Clicked"
+        result = session.submit([OpenUrl(site + "next")]).wait()
+        assert result.status is BatchStatus.COMPLETE
+        assert session.windows()[0].title == "Start"
+    with pytest.raises(RuntimeError, match="permissions"):
+        adapter.desktop()
+
+
+def test_popup_ends_session(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        desk = adapter.desktop()
+        with pytest.raises(CaptureLost, match="new tab"):
+            desk.click(ScreenPoint(20, 90), "left", 1, threading.Event())

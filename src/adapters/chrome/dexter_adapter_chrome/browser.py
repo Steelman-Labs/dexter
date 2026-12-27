@@ -1,0 +1,125 @@
+import asyncio
+import base64
+import io
+from contextlib import AsyncExitStack, contextmanager
+from threading import Thread
+from urllib.parse import urlsplit
+
+from PIL import Image, ImageDraw
+from playwright.async_api import Error, async_playwright
+
+from vla_client.config import JPEG_QUALITY, REQUEST_TIMEOUT_S
+from vla_client.screen import CaptureLost, ScreenPoint
+from vla_protocol import Rect
+
+
+def require_web_url(url: str) -> str:
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None or "\\" in url:
+        raise ValueError("Use an HTTP or HTTPS address without credentials")
+    return url
+
+
+class Browser:
+    def __init__(self, display: Rect):
+        self.display = display
+        self.cursor = ScreenPoint(display.w // 2, display.h // 2)
+        self.jpeg: bytes | None = None
+        self.failure: str | None = None
+        self.loop = asyncio.new_event_loop()
+        self.resources = AsyncExitStack()
+
+    @contextmanager
+    def running(self, url):
+        worker = Thread(target=self.loop.run_forever, daemon=True)
+        worker.start()
+        try:
+            self.run(self.launch(url))
+            yield self
+        finally:
+            try:
+                asyncio.run_coroutine_threadsafe(self.resources.aclose(), self.loop).result()
+            finally:
+                self.loop.call_soon_threadsafe(self.loop.stop)
+                worker.join()
+                self.loop.close()
+
+    def run(self, operation):
+        try:
+            result = asyncio.run_coroutine_threadsafe(operation, self.loop).result()
+        except Error as error:
+            self.check()
+            raise RuntimeError(f"Hidden Chrome: {error}") from error
+        self.check()
+        return result
+
+    def fail(self, reason):
+        if self.failure is None:
+            self.failure = reason
+
+    def check(self):
+        if self.failure:
+            raise CaptureLost(self.failure)
+
+    async def launch(self, url):
+        driver = await self.resources.enter_async_context(async_playwright())
+        browser = await driver.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        self.resources.push_async_callback(browser.close)
+        context = await browser.new_context(
+            viewport={"width": self.display.w, "height": self.display.h}, accept_downloads=False
+        )
+        self.page = await context.new_page()
+        self.page.on("crash", lambda: self.fail("Hidden Chrome crashed"))
+        self.page.on("close", lambda: self.fail("Hidden Chrome closed"))
+        browser.on("disconnected", lambda: self.fail("Hidden Chrome disconnected"))
+        context.on("page", self.new_tab)
+        self.cdp = await context.new_cdp_session(self.page)
+        await self.cdp.send("Page.enable")
+        self.cdp.on("Page.windowOpen", self.new_tab)
+        self.cdp.on("Page.screencastFrame", self.frame)
+        await self.page.mouse.move(self.cursor.x, self.cursor.y)
+        await self.navigate(url)
+
+    def new_tab(self, event):
+        self.fail("A new tab opened. Background mode supports only one tab.")
+
+    async def navigate(self, url):
+        if self.jpeg is not None:
+            await self.cdp.send("Page.stopScreencast")
+        try:
+            await self.page.goto(require_web_url(url), wait_until="domcontentloaded", timeout=REQUEST_TIMEOUT_S * 1000)
+        finally:
+            self.jpeg = await self.page.screenshot(type="jpeg", quality=JPEG_QUALITY)
+            await self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": JPEG_QUALITY})
+
+    async def frame(self, event):
+        self.jpeg = base64.b64decode(event["data"])
+        if not self.page.is_closed():
+            await self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
+
+    def start(self, display):
+        if display != self.display:
+            raise ValueError("Chrome has one display")
+        self.check()
+
+    def newest(self, rect):
+        self.check()
+        if self.jpeg is None:
+            raise CaptureLost("Chrome has not sent a frame")
+        if rect.x < 0 or rect.y < 0 or rect.x + rect.w > self.display.w or rect.y + rect.h > self.display.h:
+            raise ValueError("View outside the Chrome page")
+        image = Image.open(io.BytesIO(self.jpeg)).crop((rect.x, rect.y, rect.x + rect.w, rect.y + rect.h))
+        cursor = self.cursor
+        x, y = cursor.x - rect.x, cursor.y - rect.y
+        ImageDraw.Draw(image).polygon(
+            [(x, y), (x, y + 17), (x + 5, y + 12), (x + 12, y + 12)], fill="black", outline="white"
+        )
+        output = io.BytesIO()
+        image.save(output, "JPEG", quality=JPEG_QUALITY)
+        return output.getvalue()
+
+    def stop(self):
+        pass
+
+    def restarts(self):
+        return ()

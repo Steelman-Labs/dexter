@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dexter-adapter-chrome"
+version = "0.1.5"
+description = "Drive a hidden Chrome page with Dexter-1"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+    "dexter-client",
+    "dexter-interfaces",
+    "playwright>=1.50,<2",
+]
+
+[tool.uv.sources]
+dexter-client = { workspace = true }
+dexter-interfaces = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["dexter_adapter_chrome"]
