@@ -1,3 +1,23 @@
+# fusion-vla
+
+Fork of [Steelman-Labs/dexter](https://github.com/Steelman-Labs/dexter) (Apache 2.0), independently evolved by the [Fusion ecosystem](https://github.com/dahai80) under the name **fusion-vla**.
+
+Positioning: the **low-level VLA execution tier** of Fusion's hybrid computer-use stack —
+
+1. grounding VLM (locate) — fusion-osagent dual-track perception
+2. large planner (decide) — fusion-mlx VL planner
+3. VLA policy (execute) — **this repo** (Dexter-1 policy serving low-level mouse actions at high control frequency)
+
+Planned divergence from upstream (tracked as issues):
+
+- **Pointing mode**: decouple the fovea pathway from episode pointer state so a stateless client can query grounding directly (also answers Steelman-Labs/dexter#71: a local benchmark harness for pointer/grounding eval).
+- **Epoch cancellation in the decode loop**: cooperative abort of in-flight action-chunk inference when the controlling agent's epoch fence advances (hard abort / steer), so stale actions never reach the OS after a takeover event.
+- **Ops integration**: supervisor worker entry, registered port, proctitle; `fusion-trainer` + osagent `trajectory_dataset.py` close the weight-evolution loop (recorded trajectories fine-tune this policy).
+
+Weights stay upstream ([SteelmanLabs/Dexter-1-0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B)); this fork evolves code only. Upstream remote is preserved — rebase-friendly.
+
+---
+
 # Dexter-1
 
 Dexter-1 is a 0.8B vision-language-action model for computer use.
