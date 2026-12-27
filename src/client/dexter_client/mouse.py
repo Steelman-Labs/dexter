@@ -82,27 +82,27 @@ class PointerInput(ABC):
         if down == (button in self.held_buttons):
             return
         if not down:
-            self._release(button, releasing=False)
+            self.release_button(button, releasing=False)
             return
         now = time.monotonic()
         point = self.commanded_point()
         last = self.previous
         count = last.count + 1 if last and last.continues(button, point, now) else 1
-        self._press(button, count)
+        self.press_button(button, count)
         self.previous = ClickRun(button, point, now, count)
 
-    def _press(self, button: ButtonName, count: int) -> None:
+    def press_button(self, button: ButtonName, count: int) -> None:
         self.send_button(ButtonChange(button, True, count, False))
         self.held_buttons[button] = count
 
-    def _release(self, button: ButtonName, *, releasing: bool) -> None:
+    def release_button(self, button: ButtonName, *, releasing: bool) -> None:
         self.send_button(ButtonChange(button, False, self.held_buttons[button], releasing))
         del self.held_buttons[button]
 
     def release_buttons(self) -> None:
         with ExitStack() as cleanup:
-            for button in reversed(self.held_buttons):
-                cleanup.callback(self._release, button, releasing=True)
+            for button in self.held_buttons:
+                cleanup.callback(self.release_button, button, releasing=True)
 
     def move(self, to: ScreenPoint, stopped: Event) -> None:
         if not stopped.is_set():
@@ -115,18 +115,26 @@ class PointerInput(ABC):
     def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
         require_click_count(count)
         if not stopped.is_set():
+            self.require_free_button(button)
             self.previous = None
             self.send_clicks(at, button, count, stopped)
 
     @abstractmethod
     def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None: ...
 
+    def require_free_button(self, button: ButtonName) -> None:
+        if button in self.held_buttons:
+            raise ValueError(f"{button} button is already held")
+
     def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: Event) -> None:
+        if stopped.is_set():
+            return
+        self.require_free_button("left")
         self.move(start, stopped)
         if stopped.is_set():
             return
         self.previous = None
-        self._press("left", 1)
+        self.press_button("left", 1)
         try:
             if stopped.wait(self.drag_hold_s):
                 return
@@ -137,7 +145,7 @@ class PointerInput(ABC):
                 if stopped.wait(self.drag_step_s):
                     return
         finally:
-            self._release("left", releasing=True)
+            self.release_button("left", releasing=True)
 
     @abstractmethod
     def send_motion(self, point: ScreenPoint) -> None: ...

@@ -53,11 +53,11 @@ class WaylandDesktop(PointerInput):
         for index in range(count):
             if stopped.is_set():
                 return
-            self._press(button, index + 1)
+            self.press_button(button, index + 1)
             try:
                 stopped.wait(config.CLICK_HOLD_S)
             finally:
-                self._release(button, releasing=True)
+                self.release_button(button, releasing=True)
             if index + 1 < count:
                 stopped.wait(config.CLICK_GAP_S)
 

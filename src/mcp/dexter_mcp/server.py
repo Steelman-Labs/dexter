@@ -47,6 +47,7 @@ from dexter_mcp.tools import (
     SESSION_TOOL_NAMES,
     SETUP_TOOL,
     TOOL_DEFINITIONS,
+    ActArgs,
     SessionTools,
 )
 from dexter_mcp.waitlist import JoinWaitlist, Usage, join_waitlist, offer_waitlist
@@ -198,10 +199,11 @@ class App:
         async with self.opening:
             if name == "close" and (self.tools is None or not self.tools.held()):
                 return [text_block("no session was open")]
-            tools = self.session_tools(arguments.get("background_url") if name == "act" else None)
+            arguments = ActArgs.model_validate(arguments) if name == "act" else arguments
+            tools = self.session_tools(arguments.background_url if isinstance(arguments, ActArgs) else None)
             return await self.call_session(tools, name, arguments, ask, done)
 
-    async def call_session(self, tools: SessionTools, name: str, arguments: dict, ask: Ask | None, done: str | None):
+    async def call_session(self, tools: SessionTools, name: str, arguments: dict | ActArgs, ask: Ask | None, done: str | None):
         if name == "act" and self.local is not None and not tools.held():
             start = await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
             self.local_notice = LOCAL_SERVER_NOTICES.get(start, self.local_notice)

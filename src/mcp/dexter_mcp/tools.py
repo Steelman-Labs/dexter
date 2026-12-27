@@ -320,7 +320,7 @@ class SessionTools:
         error = None if session is None else session.ended_error()
         return None if error is None else ended_shown(error, session.state())
 
-    async def call(self, name: str, arguments: dict) -> list[types.ContentBlock]:
+    async def call(self, name: str, arguments: dict | ActArgs) -> list[types.ContentBlock]:
         if name == "close":
             return await self.close_session(arguments)
         await self.refuse_ended()
@@ -344,16 +344,14 @@ class SessionTools:
             f"the session ended ({ended_shown(error, session.state())}). Call close, then act to start a new session{news}"
         )
 
-    async def act(self, arguments: dict) -> list[types.ContentBlock]:
-        args = ActArgs.model_validate(arguments)
+    async def act(self, arguments: dict | ActArgs) -> list[types.ContentBlock]:
+        args = arguments if isinstance(arguments, ActArgs) else ActArgs.model_validate(arguments)
         log.info(
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
         if self.held() and args.background_url is not None:
             raise Refused("Only the first act accepts background_url. Close the session before switching pages with background_url.")
-        if not self.background and (
-            args.background_url is not None or any(isinstance(spec, OpenUrlSpec) for spec in args.actions)
-        ):
+        if not self.background and any(isinstance(spec, OpenUrlSpec) for spec in args.actions):
             raise Refused("open_url needs a background session. Set background_url on the first act.")
         if not self.held() and args.actions:
             raise Refused(OPENING_TAKES_NO_ACTIONS)

@@ -228,3 +228,50 @@ def test_unresponsive_page_fails_the_stream(site, monkeypatch):
             browser.run(asyncio.sleep(0.5))
         with pytest.raises(CaptureLost, match="timed out"):
             browser.check()
+
+
+def test_navigation_captures_the_new_page_even_without_a_stream_update(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        browser = adapter.capture()
+        browser.run(browser.page.evaluate("document.body.style.background = 'red'"))
+
+        def green_channel():
+            return Image.open(io.BytesIO(browser.newest(adapter.display))).getpixel((400, 400))[1]
+
+        assert wait_until(lambda: green_channel() < 10)
+        browser.cdp.remove_listener("Page.screencastFrame", browser.frame)
+        browser.open_url(site + "next", threading.Event())
+        assert green_channel() > 245
+
+
+def test_a_navigation_timeout_does_not_disable_an_open_browser(site, monkeypatch):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        browser = adapter.capture()
+
+        async def late(*args, **kwargs):
+            await asyncio.sleep(browser_module.REQUEST_TIMEOUT_S)
+            raise browser_module.Error("navigation deadline")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(browser_module, "REQUEST_TIMEOUT_S", 0.05)
+            patch.setattr(browser.page, "goto", late)
+            with pytest.raises(RuntimeError, match="navigation deadline"):
+                browser.open_url(site, threading.Event())
+        assert adapter.desktop().list_windows()[0].title == "Start"
+
+
+def test_a_failed_click_still_records_the_successful_move(site, monkeypatch):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        desk = adapter.desktop()
+
+        async def failed(*args, **kwargs):
+            raise browser_module.Error("click failed")
+
+        monkeypatch.setattr(desk.page.mouse, "click", failed)
+        point = ScreenPoint(30, 30)
+        with pytest.raises(RuntimeError, match="click failed"):
+            desk.click(point, "left", 1, threading.Event())
+        assert desk.position() == point

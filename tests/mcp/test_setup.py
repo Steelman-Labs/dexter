@@ -859,3 +859,10 @@ def test_close_is_available_while_the_first_local_act_waits_for_news(rig, tmp_pa
         assert "session closed" in text_of(reply)
 
     anyio.run(run)
+
+
+def test_invalid_background_url_refused_before_adapter_creation(rig, tmp_path):
+    built = own_server(rig, tmp_path)
+    (result,) = built.call(None, ("act", {"background_url": 5}))
+    assert result.isError
+    assert "valid string" in text_of(result.content)

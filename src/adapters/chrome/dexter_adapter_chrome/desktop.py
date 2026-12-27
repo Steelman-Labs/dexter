@@ -44,6 +44,7 @@ class ChromeDesktop(PointerInput):
         self.browser = browser
         self.page = browser.page
         self.chord = HeldKeys[str](self)
+        self.cursor = browser.center
 
     def display_rects(self):
         return (self.browser.display,)
@@ -52,12 +53,12 @@ class ChromeDesktop(PointerInput):
         return (WindowInfo(1, "Chrome", self.browser.run(self.page.title()), self.browser.display),)
 
     def position(self):
-        return self.browser.cursor
+        return self.cursor
 
     def send_motion(self, point: ScreenPoint) -> None:
         if point != self.position():
             self.browser.run(self.page.mouse.move(point.x, point.y))
-            self.browser.cursor = point
+            self.cursor = point
 
     def send_button(self, change: ButtonChange) -> None:
         send = self.page.mouse.down if change.down else self.page.mouse.up
@@ -67,8 +68,8 @@ class ChromeDesktop(PointerInput):
         self.browser.run(self.page.mouse.wheel(0, -ticks * SCROLL_PX_PER_NOTCH))
 
     def send_clicks(self, at, button, count, stopped):
+        self.move(at, stopped)
         self.browser.run(self.page.mouse.click(at.x, at.y, button=button, click_count=count))
-        self.browser.cursor = at
 
     def release_all(self):
         if self.browser.failure:
@@ -118,4 +119,4 @@ class OpenUrl(Action):
             raise ValueError("open_url needs a background session")
         browser = controls.desktop.browser
         if not stopped.is_set():
-            browser.run(browser.navigate(self.url, stopped))
+            browser.open_url(self.url, stopped)

@@ -147,7 +147,7 @@ def test_apply_tracks_button_edges_and_release_all_lifts_them(rig):
     desktop.apply(MouseCommand(ScreenPoint(141, 90), True, True, 0))
     desktop.release_all()
     buttons = [event for event in summary(bus) if event[0] == "button"]
-    assert buttons == [("button", 272, 1), ("button", 273, 1), ("button", 272, 0), ("button", 273, 0)]
+    assert buttons == [("button", 272, 1), ("button", 273, 1), ("button", 273, 0), ("button", 272, 0)]
 
 
 def test_typing_sends_a_keysym_press_and_release_per_character(rig):

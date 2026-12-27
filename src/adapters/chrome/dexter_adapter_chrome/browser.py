@@ -1,15 +1,16 @@
 import asyncio
 import base64
 import io
+import sys
 from contextlib import AsyncExitStack, contextmanager
 from threading import Event, Thread
 from urllib.parse import urlsplit
 
 from PIL import Image
-from playwright.async_api import Error, async_playwright
+from playwright.async_api import CDPSession, Error, Page, async_playwright
 
 from dexter_client.config import STOP_WITHIN_S, WAIT_POLL_S
-from vla_client.config import JPEG_QUALITY, REQUEST_TIMEOUT_S
+from vla_client.config import JPEG_QUALITY, REQUEST_TIMEOUT_S, START_TIMEOUT_S
 from vla_client.screen import CaptureLost, ScreenPoint
 from vla_protocol import Rect
 
@@ -22,9 +23,12 @@ def require_web_url(url: str) -> str:
 
 
 class Browser:
+    page: Page
+    cdp: CDPSession
+
     def __init__(self, display: Rect):
         self.display = display
-        self.cursor = ScreenPoint(display.w // 2, display.h // 2)
+        self.center = ScreenPoint(display.w // 2, display.h // 2)
         self.jpeg: bytes | None = None
         self.failure: str | None = None
         self.loop = asyncio.new_event_loop()
@@ -36,23 +40,29 @@ class Browser:
         worker = Thread(target=self.loop.run_forever, daemon=True)
         worker.start()
         try:
-            self.run(self.launch(url))
+            self.run(self.launch(), START_TIMEOUT_S)
+            self.open_url(url, Event())
             yield self
         finally:
             self.closing = True
+            original = sys.exception()
             try:
                 self.wait_for(self.resources.aclose(), STOP_WITHIN_S)
+            except Exception as error:
+                if original is None:
+                    raise
+                original.add_note(f"Chrome shutdown also failed: {error}")
             finally:
                 self.loop.call_soon_threadsafe(self.loop.stop)
                 worker.join()
                 self.loop.close()
 
-    def run(self, operation):
+    def run(self, operation, timeout_s=None):
         if self.failure:
             operation.close()
             self.check()
         try:
-            result = self.wait_for(operation, REQUEST_TIMEOUT_S)
+            result = self.wait_for(operation, REQUEST_TIMEOUT_S if timeout_s is None else timeout_s)
         except Error as error:
             self.check()
             raise RuntimeError(f"Hidden Chrome: {error}") from error
@@ -76,7 +86,7 @@ class Browser:
         if self.failure:
             raise CaptureLost(self.failure)
 
-    async def launch(self, url):
+    async def launch(self):
         driver = await self.resources.enter_async_context(async_playwright())
         browser = await driver.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         self.resources.push_async_callback(browser.close)
@@ -92,9 +102,10 @@ class Browser:
         await self.cdp.send("Page.enable")
         self.cdp.on("Page.windowOpen", self.new_tab)
         self.cdp.on("Page.screencastFrame", self.frame)
-        await self.page.mouse.move(self.cursor.x, self.cursor.y)
-        self.painted = asyncio.Event()
-        await self.navigate(url, Event())
+        await self.page.mouse.move(self.center.x, self.center.y)
+
+    def open_url(self, url: str, stopped: Event) -> None:
+        self.run(self.navigate(url, stopped), REQUEST_TIMEOUT_S + START_TIMEOUT_S)
 
     def new_tab(self, event):
         self.fail("A new tab opened. Background mode supports only one tab.")
@@ -118,21 +129,21 @@ class Browser:
             if not navigation.done():
                 navigation.cancel()
         if not stopped.is_set():
-            await self.refresh(stopped)
+            await self.refresh()
 
-    async def refresh(self, stopped):
+    async def refresh(self):
         if self.jpeg is not None:
             await self.cdp.send("Page.stopScreencast")
-        self.painted.clear()
-        await self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": JPEG_QUALITY})
-        async with asyncio.timeout(REQUEST_TIMEOUT_S):
-            while not self.painted.is_set() and not stopped.is_set():
-                self.check()
-                await asyncio.sleep(WAIT_POLL_S)
+        await self.page.evaluate(
+            "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))"
+        )
+        params = {"format": "jpeg", "quality": JPEG_QUALITY}
+        snapshot = await self.cdp.send("Page.captureScreenshot", params)
+        self.jpeg = base64.b64decode(snapshot["data"])
+        await self.cdp.send("Page.startScreencast", params)
 
     async def frame(self, event):
         self.jpeg = base64.b64decode(event["data"])
-        self.painted.set()
         try:
             await self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
         except Error as error:

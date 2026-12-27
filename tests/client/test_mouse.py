@@ -1,5 +1,7 @@
 from threading import Event
 
+import pytest
+
 from dexter_client.mouse import DRAG_STEPS, ButtonChange, ClickRun, PointerInput, drag_path
 from vla_client.config import DOUBLE_CLICK_PX, DOUBLE_CLICK_S
 from vla_client.screen import MouseCommand, ScreenPoint
@@ -68,3 +70,19 @@ def test_drag_breaks_a_run_of_model_clicks():
     pointer.drag(point, point, Event())
     pointer.apply(MouseCommand(point, True, False, 0))
     assert pointer.events[-1] == ButtonChange("left", True, 1, False)
+
+
+def test_cleanup_releases_the_most_recent_press_first():
+    pointer = RecordingPointer()
+    pointer.apply(MouseCommand(ScreenPoint(10, 10), True, True, 0))
+    pointer.release_buttons()
+    assert pointer.events[-2:] == [ButtonChange("right", False, 1, True), ButtonChange("left", False, 1, True)]
+
+
+def test_drag_cannot_press_left_again_while_held():
+    pointer = RecordingPointer()
+    point = ScreenPoint(10, 10)
+    pointer.apply(MouseCommand(point, True, False, 0))
+    with pytest.raises(ValueError, match="held"):
+        pointer.drag(point, point, Event())
+    assert pointer.events == [point, ButtonChange("left", True, 1, False)]

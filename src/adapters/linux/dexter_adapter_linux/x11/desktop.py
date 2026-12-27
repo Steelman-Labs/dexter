@@ -240,16 +240,16 @@ class X11Desktop(PointerInput):
             raise ValueError(f"unknown button {name!r}; use left or right")
         return BUTTONS[name]
 
-    def press_button(self, number: int) -> None:
+    def send_button_down(self, number: int) -> None:
         self.send(X.ButtonPress, number)
 
-    def release_button(self, number: int) -> None:
+    def send_button_up(self, number: int) -> None:
         self.send(X.ButtonRelease, number)
 
     def tap_button(self, number: int) -> None:
         with self.lock:
-            self.press_button(number)
-            self.release_button(number)
+            self.send_button_down(number)
+            self.send_button_up(number)
 
     def scroll(self, ticks: int) -> None:
         number = SCROLL_UP_BUTTON if ticks > 0 else SCROLL_DOWN_BUTTON
@@ -258,6 +258,6 @@ class X11Desktop(PointerInput):
 
     def send_button(self, change: ButtonChange) -> None:
         if change.down:
-            self.press_button(BUTTONS[change.button])
+            self.send_button_down(BUTTONS[change.button])
         else:
-            self.release_button(BUTTONS[change.button])
+            self.send_button_up(BUTTONS[change.button])

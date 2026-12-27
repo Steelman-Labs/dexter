@@ -168,8 +168,8 @@ class MacDesktop(PointerInput):
         for index in range(1, count + 1):
             if stopped.is_set():
                 return
-            self._press(button, index)
-            self._release(button, releasing=True)
+            self.press_button(button, index)
+            self.release_button(button, releasing=True)
 
     def send_button(self, change: ButtonChange) -> None:
         down_event, up_event, number = BUTTON_EVENTS[change.button]
