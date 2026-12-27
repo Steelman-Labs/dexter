@@ -1,9 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event
 
 import pytest
 
-from dexter_client import BatchStatus, OpenUrl, SessionError, open_session
+from dexter_client import BatchStatus, Cancelled, OpenUrl, SessionError, SessionHolder, open_session
 from dexter_client.actions import Controls
 from dexter_client.adapter import PageAdapter
 from dexter_client.page import PageInput
@@ -69,3 +70,23 @@ def test_ended_session_cannot_navigate():
         with pytest.raises(Refused, match='open_url'):
             OpenUrl('https://example.org/next').run(Controls(thin, surface), Event())
         assert page.history == [page.start_url]
+
+
+def test_close_cancels_the_first_page_load(local_address, thin_factory):
+    started = Event()
+
+    class Pending(MemoryPage):
+        def open_url(self, url, stopped):
+            started.set()
+            assert stopped.wait(3)
+
+    page = Pending('https://example.org/', (800, 600))
+    holder = SessionHolder(page, local_address)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        opening = pool.submit(holder.ensure)
+        assert started.wait(1)
+        assert holder.close() is None
+        with pytest.raises(Cancelled):
+            opening.result()
+    assert not page.lock.locked()
+    assert not thin_factory.made

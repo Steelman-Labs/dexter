@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from threading import Event, Lock
 from typing import Protocol, runtime_checkable
 
-from dexter_client.errors import ScreenBusy, SessionError
+from dexter_client.errors import Cancelled, ScreenBusy, SessionError
 from dexter_client.navigation import require_web_url
 from dexter_client.page import PageInput
 from dexter_client.permissions import Permissions
@@ -81,12 +81,18 @@ class PageAdapter(ABC):
     def launch(self) -> AbstractContextManager[PageInput]: ...
 
     @contextmanager
-    def open_page(self) -> Iterator[PageInput]:
+    def open_page(self, stopped: Event | None = None) -> Iterator[PageInput]:
+        if stopped is None:
+            stopped = Event()
         if not self.lock.acquire(blocking=False):
             raise SessionError("This adapter is already in use. Close its session first.")
         try:
             with self.launch() as page:
-                page.open_url(self.start_url, Event())
+                if stopped.is_set():
+                    raise Cancelled
+                page.open_url(self.start_url, stopped)
+                if stopped.is_set():
+                    raise Cancelled
                 yield page
         finally:
             self.lock.release()

@@ -147,15 +147,17 @@ EMPTY_KEY = "The key is empty."
 CANCELLED = "Setup was cancelled. Nothing was saved."
 
 DEFAULT_WAIT_S = 10.0
+PAGE_MODIFIER = "cmd" if sys.platform == "darwin" else "ctrl"
 BACKGROUND_KEYS = (
-    f'Background keys are printable ASCII characters or {", ".join(PAGE_KEYS)}.'
+    f'Background keys are printable ASCII characters or {", ".join(PAGE_KEYS)}. '
+    f'Use {PAGE_MODIFIER} for page shortcuts.'
 )
 INSTRUCTIONS = f"""Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
 model moves the real mouse for pointer actions, and you can also click, drag, move and scroll by pixel yourself.
 
 For a web page that needs no login, set background_url to its HTTP or HTTPS address on the first act.
 This mode uses one hidden Chrome page with an empty profile. Input goes only to that page. The user can keep working.
-In background mode, type inserts text without key events. Use key actions when a page needs key events.
+In background mode, type inserts text without key events except for Enter and Tab. Use key actions for shortcuts.
 Use an open_url action with id and url to navigate in the same tab. New tabs end the session. Close before changing modes.
 A native dropdown can hide its options in a background frame. Focus it with the pointer. Use separate key actions
 for the first letter or arrow keys, then Enter. Verify the selected value in the next frame.

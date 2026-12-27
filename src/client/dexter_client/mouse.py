@@ -105,15 +105,22 @@ class PointerInput(ABC):
     def press_button(self, button: ButtonName, count: int) -> None:
         with self.button_lock:
             self.require_free_button(button)
-            self.send_button(ButtonChange(button, True, count, False))
             self.held_buttons[button] = count
+            try:
+                self.send_button(ButtonChange(button, True, count, False))
+            except BaseException:
+                self._send_release(button, count, releasing=True)
+                raise
 
     def release_button(self, button: ButtonName, *, releasing: bool) -> None:
         with self.button_lock:
             count = self.held_buttons.get(button)
             if count is not None:
-                self.send_button(ButtonChange(button, False, count, releasing))
-                del self.held_buttons[button]
+                self._send_release(button, count, releasing=releasing)
+
+    def _send_release(self, button: ButtonName, count: int, *, releasing: bool) -> None:
+        self.send_button(ButtonChange(button, False, count, releasing))
+        del self.held_buttons[button]
 
     def release_buttons(self) -> None:
         with self.button_lock:

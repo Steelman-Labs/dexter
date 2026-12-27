@@ -376,3 +376,19 @@ def test_stop_after_page_commits_does_not_wait_for_remaining_body(site):
         finally:
             release.set()
             server.shutdown()
+
+
+def test_redirect_during_paint_captures_the_destination(site, monkeypatch):
+    with ChromeAdapter(site, (1512, 982)).open_page() as page:
+        browser = page.browser
+        original = browser.page.evaluate
+
+        async def redirect_on_paint(expression):
+            monkeypatch.setattr(browser.page, 'evaluate', original)
+            return await original("() => {location.replace('/destination'); return new Promise(() => {})}")
+
+        monkeypatch.setattr(browser.page, 'evaluate', redirect_on_paint)
+        page.open_url(site + 'redirect', threading.Event())
+        assert browser.page.url == site + 'destination'
+        assert browser.title() == 'Start'
+        assert browser.newest(browser.display)

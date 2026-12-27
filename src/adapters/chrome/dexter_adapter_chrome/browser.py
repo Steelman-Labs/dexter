@@ -128,13 +128,25 @@ class Browser:
     async def refresh(self):
         if self.jpeg is not None:
             await self.cdp.send("Page.stopScreencast")
-        await self.page.evaluate(
-            "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))"
-        )
+        await self.wait_for_paint()
         params = {"format": "jpeg", "quality": JPEG_QUALITY}
         snapshot = await self.cdp.send("Page.captureScreenshot", params)
         self.jpeg = base64.b64decode(snapshot["data"])
         await self.cdp.send("Page.startScreencast", params)
+
+    async def wait_for_paint(self):
+        deadline = self.loop.time() + START_TIMEOUT_S
+        while True:
+            try:
+                await self.page.evaluate(
+                    "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))"
+                )
+                return
+            except Error as error:
+                remaining = deadline - self.loop.time()
+                if "Execution context was destroyed" not in str(error) or remaining <= 0:
+                    raise
+                await self.page.wait_for_load_state("domcontentloaded", timeout=remaining * 1000)
 
     async def frame(self, event):
         try:

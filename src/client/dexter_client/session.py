@@ -166,9 +166,10 @@ class DexterSession:
         self.last_user_mouse = 0.0
 
     def start(
-        self, address: ServerAddress | None, prompt: Callable[[Permission], bool] | None, link_loss: LinkLoss
+        self, address: ServerAddress | None, prompt: Callable[[Permission], bool] | None, link_loss: LinkLoss,
+        stopped: threading.Event | None = None,
     ) -> None:
-        frames = self.open_surface(prompt)
+        frames = self.open_surface(prompt, stopped)
         self.require_not_ending()
         hosted = address is not None and address.hosted
         api = KeyWatchingApi(address.url, address.key, self.note_refusal) if hosted else None
@@ -178,10 +179,12 @@ class DexterSession:
         self.require_not_ending()
         self.player = Player(Controls(self.thin, self.surface), self.error_for, self.end_by, trace_dir=self.trace_dir)
 
-    def open_surface(self, prompt: Callable[[Permission], bool] | None) -> FrameSource:
+    def open_surface(
+        self, prompt: Callable[[Permission], bool] | None, stopped: threading.Event | None
+    ) -> FrameSource:
         access = ExitStack()
         if isinstance(self.adapter, PageAdapter):
-            page = access.enter_context(self.adapter.open_page())
+            page = access.enter_context(self.adapter.open_page(stopped))
             self.resources.add("page", access.close)
             self.bind_surface(page)
             return page.browser
@@ -462,13 +465,14 @@ def open_session(
     takeover_s: float = DEFAULT_TAKEOVER_S,
     link_loss: LinkLoss = LinkLoss.END_SESSION,
     trace_dir: Path | None = None,
+    stopped: threading.Event | None = None,
 ) -> DexterSession:
     if address is None and link_loss is LinkLoss.END_SESSION:
         raise ValueError("a session with no server ends at once, so it needs LinkLoss.KEEP_LOCAL")
     session = DexterSession(adapter, takeover_s, trace_dir)
     try:
         with session.teardown_lock:
-            session.start(address, prompt, link_loss)
+            session.start(address, prompt, link_loss, stopped)
     except BaseException:
         session.tear_down()
         raise
@@ -542,6 +546,7 @@ class SessionHolder:
         self.takeover_s = takeover_s
         self.lifecycle = threading.RLock()
         self.session: DexterSession | None = None
+        self.opening_stop: threading.Event | None = None
 
     def current(self) -> DexterSession | None:
         with self.lifecycle:
@@ -550,9 +555,13 @@ class SessionHolder:
     def ensure(self) -> tuple[DexterSession, bool]:
         with self.lifecycle:
             if self.session is None:
-                self.session = open_session(
-                    self.adapter, self.address, prompt=self.prompt, takeover_s=self.takeover_s
-                )
+                self.opening_stop = threading.Event()
+                try:
+                    self.session = open_session(
+                        self.adapter, self.address, prompt=self.prompt, takeover_s=self.takeover_s, stopped=self.opening_stop
+                    )
+                finally:
+                    self.opening_stop = None
                 return self.session, True
             error = self.session.ended_error()
             if error is not None:
@@ -564,7 +573,13 @@ class SessionHolder:
         if session is not None:
             session.keepalive()
 
+    def cancel_opening(self) -> None:
+        stopped = self.opening_stop
+        if stopped is not None:
+            stopped.set()
+
     def close(self) -> CloseResult | None:
+        self.cancel_opening()
         with self.lifecycle:
             session, self.session = self.session, None
             return None if session is None else session.close()

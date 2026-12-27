@@ -117,3 +117,19 @@ def test_cancel_during_click_hold_always_lifts_and_prevents_second_click():
     PointerInput.send_clicks(pointer, ScreenPoint(1, 2), 'left', 2, stopped)
     assert waits == [pointer.click_hold_s]
     assert pointer.events[1:] == [ButtonChange('left', True, 1, False), ButtonChange('left', False, 1, True)]
+
+
+def test_uncertain_button_down_attempts_release_before_returning():
+    class LostReply(RecordingPointer):
+        def send_button(self, change):
+            super().send_button(change)
+            if change.down:
+                raise OSError('button acknowledgement lost')
+
+    pointer = LostReply()
+    with pytest.raises(OSError, match='acknowledgement'):
+        pointer.apply(MouseCommand(ScreenPoint(10, 10), True, False, 0))
+    assert pointer.events[1:] == [ButtonChange('left', True, 1, False), ButtonChange('left', False, 1, True)]
+    pointer.release_buttons()
+    assert not pointer.held_buttons
+    assert len(pointer.events) == 3

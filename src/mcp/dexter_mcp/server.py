@@ -205,7 +205,7 @@ class App:
             return await self.close_tool(ask)
         request = ActArgs.model_validate(arguments)
         try:
-            if self.opening.locked() and self.local is not None and not self.session_held():
+            if self.opening.locked() and self.local is not None and not await anyio.to_thread.run_sync(self.session_held):
                 raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
             async with self.opening:
                 tools = self.session_tools(request.background_url)
@@ -225,7 +225,9 @@ class App:
         return self.tools is not None and self.tools.held()
 
     async def close_tool(self, ask: Ask | None) -> list[types.ContentBlock]:
-        if self.session_held():
+        if self.holder is not None:
+            self.holder.cancel_opening()
+        if await anyio.to_thread.run_sync(self.session_held):
             tools = self.tools
         else:
             async with self.opening:
