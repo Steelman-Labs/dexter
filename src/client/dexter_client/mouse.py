@@ -2,7 +2,7 @@ import time
 from abc import ABC, abstractmethod
 from contextlib import ExitStack
 from dataclasses import dataclass
-from threading import Event
+from threading import Event, Lock
 
 from dexter_client.config import MAX_CLICK_COUNT
 from vla_client.config import DOUBLE_CLICK_PX, DOUBLE_CLICK_S
@@ -54,6 +54,7 @@ class PointerInput(ABC):
     def __init__(self, *, drag_hold_s: float, drag_step_s: float) -> None:
         self.drag_hold_s = drag_hold_s
         self.drag_step_s = drag_step_s
+        self.button_lock = Lock()
         self.held_buttons: dict[ButtonName, int] = {}
         self.previous: ClickRun | None = None
         self.last_commanded_point: ScreenPoint | None = None
@@ -92,17 +93,28 @@ class PointerInput(ABC):
         self.previous = ClickRun(button, point, now, count)
 
     def press_button(self, button: ButtonName, count: int) -> None:
-        self.send_button(ButtonChange(button, True, count, False))
-        self.held_buttons[button] = count
+        with self.button_lock:
+            self.require_free_button(button)
+            self.send_button(ButtonChange(button, True, count, False))
+            self.held_buttons[button] = count
 
     def release_button(self, button: ButtonName, *, releasing: bool) -> None:
-        self.send_button(ButtonChange(button, False, self.held_buttons[button], releasing))
-        del self.held_buttons[button]
+        with self.button_lock:
+            count = self.held_buttons.get(button)
+            if count is not None:
+                self.send_button(ButtonChange(button, False, count, releasing))
+                del self.held_buttons[button]
 
     def release_buttons(self) -> None:
+        with self.button_lock:
+            buttons = tuple(self.held_buttons)
         with ExitStack() as cleanup:
-            for button in self.held_buttons:
+            for button in buttons:
                 cleanup.callback(self.release_button, button, releasing=True)
+
+    def discard_buttons(self) -> None:
+        with self.button_lock:
+            self.held_buttons.clear()
 
     def move(self, to: ScreenPoint, stopped: Event) -> None:
         if not stopped.is_set():
@@ -119,8 +131,13 @@ class PointerInput(ABC):
             self.previous = None
             self.send_clicks(at, button, count, stopped)
 
-    @abstractmethod
-    def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None: ...
+    def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
+        self.move(at, stopped)
+        for index in range(1, count + 1):
+            if stopped.is_set():
+                return
+            self.press_button(button, index)
+            self.release_button(button, releasing=True)
 
     def require_free_button(self, button: ButtonName) -> None:
         if button in self.held_buttons:
@@ -139,7 +156,7 @@ class PointerInput(ABC):
             if stopped.wait(self.drag_hold_s):
                 return
             for point in drag_path(start, end):
-                if stopped.is_set():
+                if stopped.is_set() or not self.left_down:
                     return
                 self._move_to(point)
                 if stopped.wait(self.drag_step_s):

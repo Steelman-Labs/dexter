@@ -270,8 +270,32 @@ def test_a_failed_click_still_records_the_successful_move(site, monkeypatch):
         async def failed(*args, **kwargs):
             raise browser_module.Error("click failed")
 
-        monkeypatch.setattr(desk.page.mouse, "click", failed)
+        monkeypatch.setattr(desk.page.mouse, "down", failed)
         point = ScreenPoint(30, 30)
         with pytest.raises(RuntimeError, match="click failed"):
             desk.click(point, "left", 1, threading.Event())
         assert desk.position() == point
+
+
+def test_stop_after_moving_prevents_the_click(site, monkeypatch):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        desk = adapter.desktop()
+        stopped = threading.Event()
+        move = desk.send_motion
+
+        def stop_after_move(point):
+            move(point)
+            stopped.set()
+
+        monkeypatch.setattr(desk, "send_motion", stop_after_move)
+        desk.click(ScreenPoint(756, 491), "left", 1, stopped)
+        assert desk.list_windows()[0].title == "Start"
+
+
+def test_a_corrupt_stream_update_fails_instead_of_freezing(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        browser = adapter.capture()
+        with pytest.raises(CaptureLost, match="frame"):
+            browser.run(browser.frame({"data": "not base64!", "sessionId": 0}))

@@ -17,7 +17,6 @@ START_TIMEOUT_S = 5.0
 STOP_JOIN_S = 5.0
 
 
-
 def lock_directory() -> Path:
     local_app_data = os.environ.get(LOCAL_APP_DATA_VARIABLE)
     if not local_app_data:

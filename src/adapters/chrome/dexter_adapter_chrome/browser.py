@@ -143,10 +143,10 @@ class Browser:
         await self.cdp.send("Page.startScreencast", params)
 
     async def frame(self, event):
-        self.jpeg = base64.b64decode(event["data"])
         try:
+            self.jpeg = base64.b64decode(event["data"], validate=True)
             await self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
-        except Error as error:
+        except (Error, KeyError, ValueError, TypeError) as error:
             if not self.closing:
                 self.fail(f"Hidden Chrome stopped sending frames: {error}")
 

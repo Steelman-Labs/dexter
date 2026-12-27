@@ -15,7 +15,7 @@ from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
 from dexter_client.keyboard import HeldKeys, resolve_chord
 from dexter_client.mouse import ButtonChange, PointerInput
 from vla_client.config import NORMAL_WINDOW_LAYER
-from vla_client.screen import ButtonName, ScreenPoint, WindowInfo, sizeable
+from vla_client.screen import ScreenPoint, WindowInfo, sizeable
 from vla_protocol import Rect
 from vla_protocol.config import SCROLL_PX_PER_NOTCH
 
@@ -162,14 +162,6 @@ class MacDesktop(PointerInput):
     def position(self) -> ScreenPoint:
         location = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
         return ScreenPoint(int(location.x), int(location.y))
-
-    def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: threading.Event) -> None:
-        self.move(at, stopped)
-        for index in range(1, count + 1):
-            if stopped.is_set():
-                return
-            self.press_button(button, index)
-            self.release_button(button, releasing=True)
 
     def send_button(self, change: ButtonChange) -> None:
         down_event, up_event, number = BUTTON_EVENTS[change.button]

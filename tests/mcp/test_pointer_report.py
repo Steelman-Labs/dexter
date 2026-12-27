@@ -3,7 +3,7 @@ import anyio
 from dexter_client import Frame, PointerFailed, Report, StepEnded, StepResult, StepStatus
 from dexter_client.actions import Pointer, Step
 from dexter_mcp.render import build_content
-from dexter_mcp.tools import Pixels, PointerSpec, SessionTools
+from dexter_mcp.tools import ActArgs, Pixels, PointerSpec, SessionTools
 from tests.client.fake_helpers import wait_until
 from tests.client.fake_thin import jpeg_of
 from vla_client.screen import MouseButton, ScreenPoint
@@ -71,16 +71,16 @@ def test_a_hover_spec_makes_a_pointer_that_needs_no_input():
 
 
 def test_an_impossible_pointer_holds_the_batch_through_the_tool(tools: SessionTools, thin_factory):
-    anyio.run(tools.call, "act", {"wait_s": 0})
+    anyio.run(tools.call, ActArgs(wait_s=0))
     thin = thin_factory.made[0]
     thin.ready()
     thin.ends_with = PointerHow.IMPOSSIBLE
     thin.end_presses = ()
     actions = [{"id": "s1", "tool": "pointer", "instruction": "Click Save"}, {"id": "s2", "tool": "type", "text": "later"}]
-    texts = [text_of(anyio.run(tools.call, "act", {"wait_s": 0, "actions": actions}))]
+    texts = [text_of(anyio.run(tools.call, ActArgs(wait_s=0, actions=actions)))]
 
     def held() -> bool:
-        texts.append(text_of(anyio.run(tools.call, "act", {"wait_s": 0})))
+        texts.append(text_of(anyio.run(tools.call, ActArgs(wait_s=0))))
         return "held: s1" in texts[-1]
 
     assert wait_until(held)

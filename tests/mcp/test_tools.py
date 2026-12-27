@@ -20,7 +20,16 @@ from dexter_client import Ended, KeyRefused, Report, StepResult, StepStatus, Tak
 from dexter_client.actions import Click, Step
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
 from dexter_mcp.render import build_content, result_line, shown_action
-from dexter_mcp.tools import TOOL_DEFINITIONS, KeyRefusedError, Pixels, PointerSpec, SessionTools, WaitSpec
+from dexter_mcp.tools import (
+    TOOL_DEFINITIONS,
+    ActArgs,
+    KeyRefusedError,
+    NoArgs,
+    Pixels,
+    PointerSpec,
+    SessionTools,
+    WaitSpec,
+)
 from dexter_setup.settings import Settings
 from mcp import ClientSession, StdioServerParameters
 from tests.adapters.chrome.test_chrome import Site
@@ -43,7 +52,8 @@ SKILL = Path(__file__).parents[2] / "plugins" / "dexter" / "skills" / "plan-with
 
 
 def call(tools: SessionTools, name: str, arguments: dict | None = None):
-    return anyio.run(tools.call, name, arguments or {})
+    request = ActArgs if name == "act" else NoArgs
+    return anyio.run(tools.call, request.model_validate(arguments or {}))
 
 
 def act(tools: SessionTools, **arguments):

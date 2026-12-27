@@ -86,3 +86,17 @@ def test_drag_cannot_press_left_again_while_held():
     with pytest.raises(ValueError, match="held"):
         pointer.drag(point, point, Event())
     assert pointer.events == [point, ButtonChange("left", True, 1, False)]
+
+
+def test_drag_cleanup_and_session_close_release_each_press_only_once():
+    pointer = RecordingPointer()
+
+    class CloseDuringHold(Event):
+        def wait(self, timeout=None):
+            pointer.release_buttons()
+            self.set()
+            return True
+
+    start = ScreenPoint(10, 10)
+    pointer.drag(start, ScreenPoint(200, 100), CloseDuringHold())
+    assert pointer.events == [start, ButtonChange("left", True, 1, False), ButtonChange("left", False, 1, True)]

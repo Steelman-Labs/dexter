@@ -3,9 +3,9 @@ from collections.abc import Callable
 from typing import Annotated, Literal
 
 import anyio
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
-from dexter_adapter_chrome import OpenUrl
+from dexter_adapter_chrome import OpenUrl, require_web_url
 from dexter_client import (
     Action,
     BatchEnded,
@@ -192,9 +192,12 @@ class KeySpec(StepSpec):
         return Key(self.keys, id=self.id)
 
 
+WebAddress = Annotated[str, AfterValidator(require_web_url)]
+
+
 class OpenUrlSpec(StepSpec):
     tool: Literal["open_url"] = Field(description="Navigate the single hidden Chrome page in background mode.")
-    url: str
+    url: WebAddress
 
     def action(self, pixels: Pixels, main_display: Rect) -> OpenUrl:
         return OpenUrl(self.url, id=self.id)
@@ -221,7 +224,7 @@ ActionSpec = Annotated[
 
 
 class ActArgs(BaseModel):
-    background_url: str | None = Field(
+    background_url: WebAddress | None = Field(
         default=None,
         description="First act only. Open this HTTP or HTTPS address in hidden Chrome instead of controlling the real desktop.",
     )
@@ -320,12 +323,12 @@ class SessionTools:
         error = None if session is None else session.ended_error()
         return None if error is None else ended_shown(error, session.state())
 
-    async def call(self, name: str, arguments: dict | ActArgs) -> list[types.ContentBlock]:
-        if name == "close":
-            return await self.close_session(arguments)
+    async def call(self, request: ActArgs | NoArgs) -> list[types.ContentBlock]:
+        if isinstance(request, NoArgs):
+            return await self.close_session()
         await self.refuse_ended()
         await anyio.to_thread.run_sync(self.holder.touch)
-        return await self.act(arguments)
+        return await self.act(request)
 
     async def refuse_ended(self) -> None:
         session = self.holder.current()
@@ -344,8 +347,7 @@ class SessionTools:
             f"the session ended ({ended_shown(error, session.state())}). Call close, then act to start a new session{news}"
         )
 
-    async def act(self, arguments: dict | ActArgs) -> list[types.ContentBlock]:
-        args = arguments if isinstance(arguments, ActArgs) else ActArgs.model_validate(arguments)
+    async def act(self, args: ActArgs) -> list[types.ContentBlock]:
         log.info(
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
@@ -421,8 +423,7 @@ class SessionTools:
             log.exception("the frame failed")
             return None, f"{type(error).__name__}: {error}"
 
-    async def close_session(self, arguments: dict) -> list[types.ContentBlock]:
-        NoArgs.model_validate(arguments)
+    async def close_session(self) -> list[types.ContentBlock]:
         ended = self.ended_text()
         result = await anyio.to_thread.run_sync(self.holder.close)
         if result is None:
