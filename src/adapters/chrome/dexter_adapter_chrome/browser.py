@@ -50,7 +50,7 @@ class Browser:
         worker = Thread(target=self.loop.run_forever, daemon=True)
         worker.start()
         try:
-            self.run(self.launch(), START_TIMEOUT_S)
+            self.run(self.launch(), START_TIMEOUT_S + STOP_WITHIN_S)
             self.open_url(url, Event())
             yield self
         finally:
@@ -99,7 +99,7 @@ class Browser:
     async def launch(self):
         driver = await self.resources.enter_async_context(async_playwright())
         browser = await driver.chromium.launch(
-            channel="chrome", headless=True, chromium_sandbox=True, timeout=(START_TIMEOUT_S - STOP_WITHIN_S) * 1000
+            channel="chrome", headless=True, chromium_sandbox=True, timeout=START_TIMEOUT_S * 1000
         )
         self.resources.push_async_callback(browser.close)
         context = await browser.new_context(
