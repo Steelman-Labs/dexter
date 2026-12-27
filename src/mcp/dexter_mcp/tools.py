@@ -176,7 +176,7 @@ class ScrollSpec(StepSpec):
 
 class TypeSpec(StepSpec):
     tool: Literal["type"] = Field(
-        description="Type text into the app in front. On Linux under Wayland, only ASCII, newline and tab can be typed."
+        description="Type text into the hidden page or the foreground app. On Linux under Wayland, only ASCII, newline and tab can be typed."
     )
     text: str
 
@@ -185,7 +185,7 @@ class TypeSpec(StepSpec):
 
 
 class KeySpec(StepSpec):
-    tool: Literal["key"] = Field(description="Press keys together into the app in front.")
+    tool: Literal["key"] = Field(description="Press keys together into the hidden page or the foreground app.")
     keys: list[str] = Field(description=KEYS_DESCRIPTION)
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:

@@ -2,12 +2,13 @@ import asyncio
 import base64
 import io
 from contextlib import AsyncExitStack, contextmanager
-from threading import Thread
+from threading import Event, Thread
 from urllib.parse import urlsplit
 
 from PIL import Image, ImageDraw
 from playwright.async_api import Error, async_playwright
 
+from dexter_client.config import WAIT_POLL_S
 from vla_client.config import JPEG_QUALITY, REQUEST_TIMEOUT_S
 from vla_client.screen import CaptureLost, ScreenPoint
 from vla_protocol import Rect
@@ -47,6 +48,9 @@ class Browser:
                 self.loop.close()
 
     def run(self, operation):
+        if self.failure:
+            operation.close()
+            self.check()
         try:
             result = asyncio.run_coroutine_threadsafe(operation, self.loop).result()
         except Error as error:
@@ -80,19 +84,29 @@ class Browser:
         self.cdp.on("Page.windowOpen", self.new_tab)
         self.cdp.on("Page.screencastFrame", self.frame)
         await self.page.mouse.move(self.cursor.x, self.cursor.y)
-        await self.navigate(url)
+        await self.navigate(url, Event())
+        await self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": JPEG_QUALITY})
 
     def new_tab(self, event):
         self.fail("A new tab opened. Background mode supports only one tab.")
 
-    async def navigate(self, url):
-        if self.jpeg is not None:
-            await self.cdp.send("Page.stopScreencast")
+    async def navigate(self, url, stopped):
+        url = require_web_url(url)
+        navigation = asyncio.create_task(
+            self.page.goto(url, wait_until="domcontentloaded", timeout=REQUEST_TIMEOUT_S * 1000)
+        )
+        while not navigation.done():
+            await asyncio.wait([navigation], timeout=WAIT_POLL_S)
+            if stopped.is_set() and not navigation.done():
+                await self.cdp.send("Page.stopLoading")
+                break
         try:
-            await self.page.goto(require_web_url(url), wait_until="domcontentloaded", timeout=REQUEST_TIMEOUT_S * 1000)
-        finally:
-            self.jpeg = await self.page.screenshot(type="jpeg", quality=JPEG_QUALITY)
-            await self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": JPEG_QUALITY})
+            await navigation
+        except Error:
+            if not stopped.is_set():
+                raise
+        if not stopped.is_set():
+            self.jpeg = await self.page.screenshot(type="jpeg", quality=JPEG_QUALITY, timeout=REQUEST_TIMEOUT_S * 1000)
 
     async def frame(self, event):
         self.jpeg = base64.b64decode(event["data"])

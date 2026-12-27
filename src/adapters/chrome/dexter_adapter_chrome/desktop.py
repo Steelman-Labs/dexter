@@ -151,4 +151,4 @@ class OpenUrl(Action):
             raise ValueError("open_url needs a background session")
         browser = controls.desktop.browser
         if not stopped.is_set():
-            browser.run(browser.navigate(self.url))
+            browser.run(browser.navigate(self.url, stopped))

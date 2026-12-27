@@ -89,6 +89,10 @@ def test_popup_ends_session(site):
         desk = adapter.desktop()
         with pytest.raises(CaptureLost, match="new tab"):
             desk.click(ScreenPoint(20, 90), "left", 1, threading.Event())
+        before = desk.position()
+        with pytest.raises(CaptureLost, match="new tab"):
+            desk.move(ScreenPoint(450, 450), threading.Event())
+        assert desk.position() == before
 
 
 def test_model_double_click(site):
@@ -97,4 +101,31 @@ def test_model_double_click(site):
         desk = adapter.desktop()
         for down in (True, False, True, False):
             desk.apply(MouseCommand(ScreenPoint(30, 30), down, False, 0))
-        assert desk.list_windows()[0].title == 'Double'
+        assert desk.list_windows()[0].title == "Double"
+
+
+def test_stop_interrupts_navigation(site):
+    pending = threading.Event()
+    release = threading.Event()
+
+    class Slow(Site):
+        def do_GET(self):
+            pending.set()
+            release.wait(10)
+
+    adapter = ChromeAdapter(site, (1512, 982))
+    with (
+        ThreadingHTTPServer(("127.0.0.1", 0), Slow) as slow,
+        FakeSessionServer() as model,
+        connect(adapter, ServerAddress(model.url, None)) as session,
+    ):
+        threading.Thread(target=slow.serve_forever, daemon=True).start()
+        try:
+            batch = session.submit([OpenUrl(f"http://127.0.0.1:{slow.server_port}/")])
+            assert pending.wait(5)
+            session.stop()
+            assert wait_until(lambda: batch.progress().status is BatchStatus.STOPPED, timeout_s=2)
+            assert session.windows()[0].title == "Start"
+        finally:
+            release.set()
+            slow.shutdown()
