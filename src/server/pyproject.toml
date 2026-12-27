@@ -27,6 +27,7 @@ dependencies = [
 
 [project.scripts]
 dexter-server = "dexter_server.server:main"
+dexter-train = "dexter_train.cli:main"
 
 [dependency-groups]
 dev = [
@@ -50,7 +51,7 @@ explicit = true
 members = []
 
 [tool.hatch.build.targets.wheel]
-packages = ["dexter_mlx", "dexter_model", "dexter_server"]
+packages = ["dexter_mlx", "dexter_model", "dexter_server", "dexter_train"]
 
 [tool.pytest.ini_options]
 testpaths = ["../../tests/server"]
