@@ -202,11 +202,13 @@ class App:
         request = ActArgs.model_validate(arguments) if name == "act" else NoArgs.model_validate(arguments)
         if self.tools is not None and self.tools.held():
             return await self.call_session(self.tools, request, ask, done)
-        if isinstance(request, NoArgs):
-            return [text_block("no session was open")]
-        if self.opening.locked() and self.local is not None:
+        if isinstance(request, ActArgs) and self.opening.locked() and self.local is not None:
             raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
         async with self.opening:
+            if isinstance(request, NoArgs):
+                if self.tools is None or not self.tools.held():
+                    return [text_block("no session was open")]
+                return await self.call_session(self.tools, request, ask, done)
             tools = self.session_tools(request.background_url)
             return await self.call_session(tools, request, ask, done)
 

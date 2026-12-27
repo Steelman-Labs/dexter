@@ -29,18 +29,19 @@ class KeySender(Protocol[KIn]):
     def release(self, key: KIn) -> None: ...
 
 
-def require_key_names(names: Sequence[str]) -> None:
+def validate_key_names(names: Sequence[str]) -> tuple[str, ...]:
     if isinstance(names, str):
         raise TypeError("keys must be a list of key names, not one string")
+    names = tuple(names)
     if not names:
         raise ValueError("no keys given")
     if not all(isinstance(name, str) and name for name in names):
         raise ValueError("keys must be a non-empty list of non-empty key names")
+    return names
 
 
 def resolve_chord(names: Sequence[str], resolve: Callable[[str], K]) -> list[K]:
-    require_key_names(names)
-    return [resolve(name) for name in names]
+    return [resolve(name) for name in validate_key_names(names)]
 
 
 class HeldKeys(Generic[K]):

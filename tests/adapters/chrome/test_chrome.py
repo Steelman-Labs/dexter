@@ -319,7 +319,7 @@ def test_failed_capture_after_navigation_never_serves_the_old_page(site, monkeyp
             browser.newest(adapter.display)
 
 
-@pytest.mark.parametrize("address", ["http://example.org:99999/", "https://example.org/\n"])
+@pytest.mark.parametrize("address", ["http://exa mple.org", "http://example.org:99999/", "https://example.org/\n"])
 def test_refuse_malformed_web_address_before_launch(address):
-    with pytest.raises(ValueError, match="Port out of range|control characters"):
+    with pytest.raises(ValueError, match="Port out of range|control characters|hostname"):
         ChromeAdapter(address, (1512, 982))

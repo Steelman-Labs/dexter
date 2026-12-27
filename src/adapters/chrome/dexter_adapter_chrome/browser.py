@@ -19,6 +19,8 @@ def require_web_url(url: str) -> str:
     if not url.isprintable() or url != url.strip():
         raise ValueError("Web addresses cannot contain control characters or surrounding whitespace")
     parts = urlsplit(url)
+    if any(character.isspace() for character in parts.netloc):
+        raise ValueError("Web addresses cannot contain whitespace in the hostname")
     if (
         parts.scheme not in ("http", "https")
         or not parts.hostname

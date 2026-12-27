@@ -242,3 +242,7 @@ def test_noise_below_the_thresholds_is_not_a_change():
 def test_a_visible_change_is_a_change():
     assert screen_changed(jpeg("white"), jpeg("black"))
     assert screen_changed(jpeg("white"), jpeg("white", (30, "black")))
+
+
+def test_a_key_preserves_a_one_shot_sequence_after_validation():
+    assert Key(iter(['ctrl','a'])).keys == ('ctrl','a')

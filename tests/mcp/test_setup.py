@@ -866,3 +866,26 @@ def test_invalid_background_url_refused_before_adapter_creation(rig, tmp_path):
     (result,) = built.call(None, ("act", {"background_url": 5}))
     assert result.isError
     assert "valid string" in text_of(result.content)
+
+
+def test_close_during_open_waits_and_closes_the_new_session(rig, tmp_path):
+    async def run():
+        built = own_server(rig, tmp_path)
+        app = built.app
+        replies = []
+
+        async def close():
+            replies.append(await app.call_tool("close", {}, None))
+
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as tasks:
+                async with app.opening:
+                    tasks.start_soon(close)
+                    await anyio.wait_all_tasks_blocked()
+                    assert not replies
+                    tools = app.session_tools(None)
+                    await anyio.to_thread.run_sync(tools.holder.ensure)
+            assert "session closed" in text_of(replies[0])
+            assert not app.tools.held()
+
+    anyio.run(run)
