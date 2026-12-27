@@ -7,13 +7,13 @@ import torch
 from PIL import Image
 from torch import Tensor
 
-from dexter_model.episode import SOURCE_SCREEN_WH, jpeg_to_uint8_chw
+from dexter_model.episode import SOURCE_SCREEN_WH, format_task_prompt, jpeg_to_uint8_chw, split_baked_device
 from dexter_model.inference import (
     load_policy_and_preprocessor_for_inference,
     setup_backend,
 )
 from dexter_model.policy import POINTER_DIM
-from dexter_server.config import PRETRAINED_DIR
+from dexter_server.config import PRETRAINED_DIR, PROMPT_DEVICE
 from dexter_server.runner import loadable_checkpoint
 from dexter_train.dataset import Episode, load_episodes
 from dexter_train.labels import gesture_from_rows, pointer_target
@@ -21,6 +21,15 @@ from dexter_train.labels import gesture_from_rows, pointer_target
 log = logging.getLogger(__name__)
 
 GRAD_CLIP = 1.0
+TASK_PREFIX = "Task: "
+
+
+def episode_prompt(task: str, source_wh: tuple[int, int]) -> str:
+    baked_device, instruction = split_baked_device(task)
+    if instruction.startswith(TASK_PREFIX):
+        instruction = instruction[len(TASK_PREFIX) :]
+    device = baked_device or PROMPT_DEVICE
+    return format_task_prompt(instruction, device, source_wh[0], source_wh[1])
 
 
 def forward_heads(policy, backend, device, episodes_root, episode: Episode):
@@ -29,7 +38,7 @@ def forward_heads(policy, backend, device, episodes_root, episode: Episode):
     prepared = backend.prepare_batch(
         [frames],
         [states],
-        [episode.task],
+        [episode_prompt(episode.task, episode.source_wh)],
         obs_times_B=[list(episode.times)],
     )
     batch = {key: value.to(device) if isinstance(value, Tensor) else value for key, value in prepared.batch.items()}

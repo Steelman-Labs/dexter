@@ -5,8 +5,21 @@ import torch
 from dexter_train.cli import build_eval_parser, main_eval
 from dexter_train.dataset import EPISODES_FILE
 from dexter_train.eval import evaluate, expected_calibration, pointer_correct
+from dexter_train.trainer import episode_prompt
 
 from tests.server.test_train_loop import synthetic_episode, write_jsonl
+
+
+def test_episode_prompt_matches_serving_format():
+    assert episode_prompt("close", (960, 540)) == (
+        "Device: pc. Screen: 960x540. Task: close"
+    )
+
+
+def test_episode_prompt_keeps_baked_device():
+    assert episode_prompt("Device: mac. Task: quit", (800, 600)) == (
+        "Device: mac. Screen: 800x600. Task: quit"
+    )
 
 
 def test_pointer_correct_uses_l2_threshold():
