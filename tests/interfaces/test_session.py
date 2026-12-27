@@ -633,10 +633,13 @@ def test_blocked_socket_sends_latest_request_after_recovery(rig, monkeypatch):
             assert entered.wait(5)
             for frame in range(30):
                 r.frame(frame)
-            assert connection.delivery.replaced == 29
+            states = [(1.0, 0.0), (0.0, 0.0)] + [(0.0, 1.0)] * 15
+            for frame, (left, scroll) in enumerate(states, 30):
+                connection.send_obs(b"jpeg", (0.0, 0.0, left, 0.0, scroll), frame, frame / 30, request=False)
         finally:
             resume.set()
         r.settle()
         received = [m for m in r.conn.received if isinstance(m, ObsMessage)]
-        assert [(m.frame_id, m.request) for m in received] == [(29, True)]
-        assert wait_until(lambda: not connection.delivery.sent)
+        assert [m.frame_id for m in received] == list(range(30, 47))
+        assert [m.frame_id for m in received if m.request] == [30]
+        assert [(m.state[2], m.state[4]) for m in received] == states

@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import math
 import queue
 import re
 import socket
@@ -792,6 +793,7 @@ class Connection:
         self.actions: queue.Queue[ActionsMessage] = queue.Queue()
         self.outbound: queue.Queue[bytes | Pending] = queue.Queue(maxsize=OBS_QUEUE_MAX)
         self.delivery = Delivery(self.outbound, OBS_QUEUE_MAX)
+        self.delivery_timeout = ANSWER_TIMEOUT_S
         self.session_id: str | None = None
         self.closed: CloseInfo | None = None
         self.close_lock = threading.Lock()
@@ -813,6 +815,7 @@ class Connection:
         except BaseException:
             self.ws.close()
             raise
+        self.outbound.maxsize = max(OBS_QUEUE_MAX, math.ceil(self.config.control_hz * self.delivery_timeout))
         self.tune_socket()
         self.start_threads()
         return self.config
@@ -874,22 +877,35 @@ class Connection:
             log.exception("the receive thread failed")
             self.finish(CloseInfo(None, f"receive failed: {type(error).__name__}: {error}", fatal=True))
 
+    def prepare_send(self, data: bytes | Pending) -> bytes | None:
+        if isinstance(data, bytes):
+            return data
+        observation = self.delivery.take(data, self.delivery_timeout)
+        if observation is None:
+            return None
+        try:
+            return encode(observation)
+        except (ValueError, TypeError, OverflowError, ProtocolError) as error:
+            self.finish(CloseInfo(None, f"cannot encode observation: {error}", fatal=True))
+            return None
+
     def send_loop(self) -> None:
+        try:
+            self.send_until_closed()
+        except TimeoutError as error:
+            self.finish(CloseInfo(None, str(error), fatal=True))
+
+    def send_until_closed(self) -> None:
         assert self.ws is not None
         while self.closed is None:
+            self.delivery.remaining(self.delivery_timeout)
             try:
                 data = self.outbound.get(timeout=POLL_S)
             except queue.Empty:
                 continue
-            if isinstance(data, Pending):
-                observation = self.delivery.take(data)
-                if observation is None:
-                    continue
-                try:
-                    data = encode(observation)
-                except (ValueError, TypeError, OverflowError, ProtocolError) as error:
-                    self.finish(CloseInfo(None, f"cannot encode observation: {error}", fatal=True))
-                    return
+            data = self.prepare_send(data)
+            if data is None:
+                continue
             try:
                 self.ws.send(data)
             except websockets.exceptions.ConnectionClosed as error:
@@ -901,8 +917,8 @@ class Connection:
         if isinstance(message, ActionsMessage):
             self.route_actions(message)
         elif isinstance(message, ObsAckMessage):
-            assert self.config is not None
-            self.delivery.acknowledge(message.session_id, message.frame_id, self.config.control_hz)
+            if self.config is not None:
+                self.delivery.acknowledge(message.session_id, message.frame_id, self.config.control_hz)
         elif isinstance(message, SessionMessage):
             self.route_session_reply(message)
         else:
@@ -1047,10 +1063,8 @@ class Connection:
             raise RuntimeError("no session is in play")
         message = ObsMessage(self.session_id, jpeg, state, frame_id, t, request)
         try:
-            self.delivery.offer(message, ANSWER_TIMEOUT_S)
+            self.delivery.offer(message, self.delivery_timeout)
         except queue.Full:
-            if state[2:4] != self.delivery.buttons or state[4]:
-                raise RuntimeError("send queue full during mouse input") from None
             log.warning("frame %d was not sent, the send queue is full", frame_id)
             return False
         return True
