@@ -232,6 +232,7 @@ OPENING_TAKES_NO_ACTIONS = (
 NO_FRAME = "click, drag, move and scroll take pixels of the last frame, and no frame came yet. Send act without them first"
 PIXEL_X = "x in pixels of the last frame."
 PIXEL_Y = "y in pixels of the last frame."
+PLAYGROUND_VIEWPORT = (1512, 982)
 KEYS_DESCRIPTION = f'Such as ["cmd", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}.'
 
 ON_WINDOWS = sys.platform == "win32"

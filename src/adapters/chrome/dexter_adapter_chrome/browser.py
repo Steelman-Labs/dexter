@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from PIL import Image
 from playwright.async_api import Error, async_playwright
 
-from dexter_client.config import WAIT_POLL_S
+from dexter_client.config import STOP_WITHIN_S, WAIT_POLL_S
 from vla_client.config import JPEG_QUALITY, REQUEST_TIMEOUT_S
 from vla_client.screen import CaptureLost, ScreenPoint
 from vla_protocol import Rect
@@ -41,7 +41,7 @@ class Browser:
         finally:
             self.closing = True
             try:
-                asyncio.run_coroutine_threadsafe(self.resources.aclose(), self.loop).result()
+                self.wait_for(self.resources.aclose(), STOP_WITHIN_S)
             finally:
                 self.loop.call_soon_threadsafe(self.loop.stop)
                 worker.join()
@@ -52,12 +52,21 @@ class Browser:
             operation.close()
             self.check()
         try:
-            result = asyncio.run_coroutine_threadsafe(operation, self.loop).result()
+            result = self.wait_for(operation, REQUEST_TIMEOUT_S)
         except Error as error:
             self.check()
             raise RuntimeError(f"Hidden Chrome: {error}") from error
         self.check()
         return result
+
+    def wait_for(self, operation, timeout_s):
+        future = asyncio.run_coroutine_threadsafe(operation, self.loop)
+        try:
+            return future.result(timeout=timeout_s)
+        except TimeoutError as error:
+            future.cancel()
+            self.fail("Hidden Chrome timed out")
+            raise CaptureLost(self.failure) from error
 
     def fail(self, reason):
         if self.failure is None:
@@ -95,16 +104,19 @@ class Browser:
         navigation = asyncio.create_task(
             self.page.goto(url, wait_until="domcontentloaded", timeout=REQUEST_TIMEOUT_S * 1000)
         )
-        while not navigation.done():
-            await asyncio.wait([navigation], timeout=WAIT_POLL_S)
-            if stopped.is_set() and not navigation.done():
-                await self.cdp.send("Page.stopLoading")
-                break
         try:
+            while not navigation.done():
+                await asyncio.wait([navigation], timeout=WAIT_POLL_S)
+                if stopped.is_set() and not navigation.done():
+                    await self.cdp.send("Page.stopLoading")
+                    break
             await navigation
         except Error:
             if not stopped.is_set():
                 raise
+        finally:
+            if not navigation.done():
+                navigation.cancel()
         if not stopped.is_set():
             await self.refresh(stopped)
 
@@ -117,6 +129,7 @@ class Browser:
             while not self.painted.is_set() and not stopped.is_set():
                 self.check()
                 await asyncio.sleep(WAIT_POLL_S)
+
     async def frame(self, event):
         self.jpeg = base64.b64decode(event["data"])
         self.painted.set()

@@ -50,7 +50,7 @@ For the hosted API, set `DEXTER_MODEL` to a model name that `GET /api/vla/models
 
 #### Background mode
 
-Background mode requires Google Chrome and the source version of `dexter-mcp`. The released plugin does not include it. Run `uv run dexter-mcp` from this checkout as your client’s server command. Start with `act` and `{"background_url":"https://example.org/"}`. Dexter returns a frame of one hidden page. Use the usual actions there. To navigate, call `act` with `{"actions":[{"id":"next","tool":"open_url","url":"https://example.org/next"}]}`. Use pages that need no login. Chrome starts with an empty profile. If a dropdown hides its options, focus it and use the arrow keys, then Enter. New tabs end the session. File pickers and downloads are not supported. Call `close` to discard the profile. Omit `background_url` on the next session to use the real desktop.
+Background mode requires Google Chrome and the source version of `dexter-mcp`. The released plugin does not include it. Run `uv run dexter-mcp` from this checkout as your client’s server command. Start with `act` and `{"background_url":"https://example.org/"}`. Dexter returns a frame of one hidden page. Use the usual actions there. To navigate, call `act` with `{"actions":[{"id":"next","tool":"open_url","url":"https://example.org/next"}]}`. Use pages that need no login. Chrome starts with an empty profile. It can reach local services. Only navigate to trusted addresses, since the model receives page images. If a dropdown hides its options, focus it and use the arrow keys, then Enter. New tabs end the session. File pickers and downloads are not supported. Call `close` to discard the profile. Omit `background_url` on the next session to use the real desktop.
 
 #### What the launchers need
 

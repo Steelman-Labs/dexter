@@ -1,3 +1,4 @@
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from threading import Event
@@ -70,15 +71,25 @@ class ChromeDesktop(PointerInput):
         self.browser.cursor = at
 
     def release_all(self):
-        if not self.browser.failure:
-            try:
-                self.release_buttons()
-            finally:
-                self.chord.release_all()
+        if self.browser.failure:
+            self.held_buttons.clear()
+            self.chord.discard()
+            return
+        try:
+            self.release_buttons()
+        finally:
+            self.chord.release_all()
 
     def type_text(self, text, stopped):
-        if not stopped.is_set():
-            self.browser.run(self.page.keyboard.insert_text(text))
+        for part in re.split(r"(\r\n|[\r\n\t])", text):
+            if stopped.is_set():
+                return
+            if part == "\t":
+                self.press_keys(["tab"], stopped)
+            elif part in {"\r", "\n", "\r\n"}:
+                self.press_keys(["enter"], stopped)
+            elif part:
+                self.browser.run(self.page.keyboard.insert_text(part))
 
     def require_keys(self, keys: Sequence[str]) -> None:
         resolve_chord(keys, key_name)

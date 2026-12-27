@@ -31,6 +31,7 @@ from dexter_mcp.config import (
     LOCAL_SERVER_NOTICES,
     LOG_RETENTION_S,
     NO_FORMS,
+    PLAYGROUND_VIEWPORT,
     SERVER_NAME,
     SETUP_FROM_ENVIRONMENT,
     SWITCHED_FORM,
@@ -131,11 +132,11 @@ class App:
     def session_tools(self, background_url: str | None) -> SessionTools:
         if self.tools is not None and self.tools.held():
             return self.tools
-        adapter = self.system.adapter() if background_url is None else ChromeAdapter(background_url, (1512, 982))
+        adapter = self.system.adapter() if background_url is None else ChromeAdapter(background_url, PLAYGROUND_VIEWPORT)
         self.holder = SessionHolder(
             adapter, self.configuration.address, prompt=self.prompt_user, takeover_s=self.takeover_s
         )
-        self.tools = SessionTools(self.holder, self.count_closed)
+        self.tools = SessionTools(self.holder, self.count_closed, background=background_url is not None)
         return self.tools
 
     def prompt_user(self, permission: Permission) -> bool:
@@ -190,10 +191,10 @@ class App:
                 return [text_block("no session was open")]
             async with self.setup_lock:
                 done = None if self.configured() else await self.set_up(ask)
-        if self.opening.locked() and self.local is not None:
-            raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
         if self.tools is not None and self.tools.held():
             return await self.call_session(self.tools, name, arguments, ask, done)
+        if self.opening.locked() and self.local is not None:
+            raise Refused(f"Dexter-1 is already starting on this computer. Wait before retrying {name}.")
         async with self.opening:
             if name == "close" and (self.tools is None or not self.tools.held()):
                 return [text_block("no session was open")]

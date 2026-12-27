@@ -10,7 +10,7 @@ from vla_client.screen import ButtonName, MouseCommand, ScreenPoint
 
 DRAG_STEPS = 20
 
-__all__ = ["DRAG_STEPS", "ButtonName", "drag_path", "PointerInput", "ButtonChange", "require_click_count"]
+__all__ = ["DRAG_STEPS", "ButtonName", "drag_path", "PointerInput", "ButtonChange", "ClickRun", "require_click_count"]
 
 
 def drag_path(start: ScreenPoint, end: ScreenPoint) -> list[ScreenPoint]:
@@ -125,6 +125,7 @@ class PointerInput(ABC):
         self.move(start, stopped)
         if stopped.is_set():
             return
+        self.previous = None
         self._press("left", 1)
         try:
             if stopped.wait(self.drag_hold_s):

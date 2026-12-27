@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 import anyio
 from pydantic import BaseModel, Field
 
-from dexter_adapter_chrome import ChromeAdapter, OpenUrl
+from dexter_adapter_chrome import OpenUrl
 from dexter_client import (
     Action,
     BatchEnded,
@@ -306,7 +306,8 @@ def finished_batch_change(run: Run, actions: list[Action], remove: list[str]) ->
 
 
 class SessionTools:
-    def __init__(self, holder: SessionHolder, on_closed: Callable[[CloseResult], None]) -> None:
+    def __init__(self, holder: SessionHolder, on_closed: Callable[[CloseResult], None], *, background: bool = False) -> None:
+        self.background = background
         self.holder = holder
         self.on_closed = on_closed
         self.run: Run | None = None
@@ -349,8 +350,8 @@ class SessionTools:
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
         if self.held() and args.background_url is not None:
-            raise Refused("Only the first act accepts background_url. Use open_url or close the session first.")
-        if not isinstance(self.holder.adapter, ChromeAdapter) and (
+            raise Refused("Only the first act accepts background_url. Close the session before switching pages with background_url.")
+        if not self.background and (
             args.background_url is not None or any(isinstance(spec, OpenUrlSpec) for spec in args.actions)
         ):
             raise Refused("open_url needs a background session. Set background_url on the first act.")

@@ -4,7 +4,7 @@ from threading import Lock
 
 from dexter_adapter_chrome.browser import Browser, require_web_url
 from dexter_adapter_chrome.desktop import ChromeDesktop, OpenUrl
-from dexter_client import ScreenBusy
+from dexter_client import SessionError
 from vla_protocol import Platform, Rect
 
 __all__ = ["ChromeAdapter", "OpenUrl"]
@@ -16,7 +16,7 @@ class SessionLock:
 
     def acquire(self):
         if not self.lock.acquire(blocking=False):
-            raise ScreenBusy(None)
+            raise SessionError("This Chrome adapter is already in use. Close its session first.")
 
     def release(self):
         self.lock.release()
@@ -35,10 +35,16 @@ class NoMouseWatch:
         pass
 
 
-class ChromeAdapter:
-    name = {"darwin": Platform.MACOS, "linux": Platform.LINUX, "win32": Platform.WINDOWS}[sys.platform]
+def host_platform() -> Platform:
+    platforms = {"darwin": Platform.MACOS, "linux": Platform.LINUX, "win32": Platform.WINDOWS}
+    if sys.platform not in platforms:
+        raise RuntimeError(f"Unsupported Chrome platform: {sys.platform}")
+    return platforms[sys.platform]
 
+
+class ChromeAdapter:
     def __init__(self, start_url: str, size: tuple[int, int]):
+        self.name = host_platform()
         self.start_url = require_web_url(start_url)
         self.display = Rect(0, 0, *size)
         self.lock = SessionLock()

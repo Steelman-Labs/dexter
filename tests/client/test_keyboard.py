@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import pytest
@@ -51,3 +52,36 @@ def test_cancellation_between_presses_skips_the_remaining_keys():
 
 def test_platform_key_extensions_are_not_filtered_by_the_examples():
     assert resolve_chord(["extra"], {"extra": 42}.__getitem__) == [42]
+
+
+def test_release_does_not_wait_for_a_blocked_press():
+    entered = Event()
+    resume = Event()
+    released = Event()
+
+    class BlockedKeyboard(RecordingKeyboard):
+        def press(self, key):
+            if key == "a":
+                entered.set()
+                assert resume.wait(5)
+            super().press(key)
+
+        def release(self, key):
+            super().release(key)
+            if key == "ctrl":
+                released.set()
+
+    keyboard = BlockedKeyboard()
+    chord = HeldKeys(keyboard)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        playing = pool.submit(chord.play, ["ctrl", "a", "b"], keyboard.stop)
+        try:
+            assert entered.wait(2)
+            clearing = pool.submit(chord.release_all)
+            assert released.wait(2)
+        finally:
+            resume.set()
+        playing.result()
+        clearing.result()
+    assert keyboard.events == [("down", "ctrl"), ("up", "ctrl"), ("down", "a"), ("up", "a")]
+    assert not chord.held

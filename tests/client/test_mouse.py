@@ -1,3 +1,5 @@
+from threading import Event
+
 from dexter_client.mouse import DRAG_STEPS, ButtonChange, ClickRun, PointerInput, drag_path
 from vla_client.config import DOUBLE_CLICK_PX, DOUBLE_CLICK_S
 from vla_client.screen import MouseCommand, ScreenPoint
@@ -56,3 +58,13 @@ def test_double_click_includes_the_time_and_distance_boundaries():
     assert not run.continues("right", edge, DOUBLE_CLICK_S)
     assert not run.continues("left", ScreenPoint(DOUBLE_CLICK_PX + 1, 0), DOUBLE_CLICK_S)
     assert not run.continues("left", edge, DOUBLE_CLICK_S + 1)
+
+
+def test_drag_breaks_a_run_of_model_clicks():
+    pointer = RecordingPointer()
+    point = ScreenPoint(10, 10)
+    pointer.apply(MouseCommand(point, True, False, 0))
+    pointer.apply(MouseCommand(point, False, False, 0))
+    pointer.drag(point, point, Event())
+    pointer.apply(MouseCommand(point, True, False, 0))
+    assert pointer.events[-1] == ButtonChange("left", True, 1, False)

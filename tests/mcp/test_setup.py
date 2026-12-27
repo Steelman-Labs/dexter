@@ -840,3 +840,22 @@ def test_setup_still_shows_the_form_and_the_remote_choices_when_uv_is_unset(rig,
     (result,) = built.call(user, ("setup", {}))
     assert text_of(result.content) == f"Dexter-1 is set up with your own server at {DEFAULT_OWN_URL}."
     assert "Local inference is not ready" in user.messages[0]
+
+
+def test_close_is_available_while_the_first_local_act_waits_for_news(rig, tmp_path):
+    async def run():
+        built = Built(
+            rig,
+            tmp_path,
+            Servers({}),
+            HostedApi(),
+            address=ServerAddress(DEFAULT_OWN_URL, None),
+            local=FakeLocalServer(ServerStart.STARTED),
+            runs_here=True,
+        )
+        await built.app.call_tool("act", {"wait_s": 0}, None)
+        async with built.app.opening:
+            reply = await built.app.call_tool("close", {}, None)
+        assert "session closed" in text_of(reply)
+
+    anyio.run(run)

@@ -1,3 +1,4 @@
+import asyncio
 import io
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -6,6 +7,7 @@ import pytest
 from PIL import Image
 
 from dexter_adapter_chrome import ChromeAdapter, OpenUrl
+from dexter_adapter_chrome import browser as browser_module
 from dexter_client import BatchStatus, ScreenPoint, ServerAddress, connect
 from tests.client.fake_helpers import wait_until
 from tests.interfaces.protocol_fakes import FakeSessionServer, release_after_first_image
@@ -201,3 +203,28 @@ def test_chrome_rejects_an_empty_chord_before_input(site):
             desk.require_keys([])
         with pytest.raises(ValueError, match="no keys"):
             desk.press_keys([], threading.Event())
+
+
+def test_typing_a_newline_submits_the_focused_form(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        browser = adapter.capture()
+        browser.run(
+            browser.page.set_content(
+                """<form onsubmit="document.title=this.q.value;return false"><input name=q></form>"""
+            )
+        )
+        browser.run(browser.page.focus("input"))
+        adapter.desktop().type_text("café\r\n", threading.Event())
+        assert adapter.desktop().list_windows()[0].title == "café"
+
+
+def test_unresponsive_page_fails_the_stream(site, monkeypatch):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        browser = adapter.capture()
+        monkeypatch.setattr(browser_module, "REQUEST_TIMEOUT_S", 0.05)
+        with pytest.raises(CaptureLost, match="timed out"):
+            browser.run(asyncio.sleep(0.5))
+        with pytest.raises(CaptureLost, match="timed out"):
+            browser.check()
