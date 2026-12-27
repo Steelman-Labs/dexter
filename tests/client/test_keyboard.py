@@ -24,12 +24,12 @@ class RecordingKeyboard:
             raise OSError("release failed")
 
 
-def test_a_chord_releases_only_successful_presses_in_reverse_order():
+def test_a_chord_releases_attempted_presses_in_reverse_order():
     keyboard = RecordingKeyboard()
     keys = HeldKeys(keyboard)
     with pytest.raises(OSError, match="press failed"):
         keys.play(["ctrl", "shift", "broken"], keyboard.stop)
-    assert keyboard.events == [("down", "ctrl"), ("down", "shift"), ("up", "shift"), ("up", "ctrl")]
+    assert keyboard.events == [("down", "ctrl"), ("down", "shift"), ("up", "broken"), ("up", "shift"), ("up", "ctrl")]
     assert not keys.held
 
 
@@ -87,3 +87,18 @@ def test_release_does_not_wait_for_a_blocked_press():
     assert keyboard.events == [("down", "ctrl"), ("up", "ctrl"), ("down", "a"), ("up", "a")]
     assert not chord.held
     assert not keyboard.stop.is_set()
+
+
+def test_failed_acknowledgement_after_key_down_releases_the_key():
+    class LostReply(RecordingKeyboard):
+        def press(self, key):
+            super().press(key)
+            if key == 'a':
+                raise OSError('lost acknowledgement')
+
+    keyboard = LostReply()
+    keys = HeldKeys(keyboard)
+    with pytest.raises(OSError, match='lost acknowledgement'):
+        keys.play(['ctrl', 'a'], keyboard.stop)
+    assert keyboard.events == [('down', 'ctrl'), ('down', 'a'), ('up', 'a'), ('up', 'ctrl')]
+    assert not keys.held

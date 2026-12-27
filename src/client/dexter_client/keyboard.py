@@ -76,9 +76,11 @@ class HeldKeys(Generic[K]):
                         break
                     if generation != self.generation:
                         raise RuntimeError("Shortcut interrupted by input cleanup")
-                self.sender.press(key)
-                with self.lock:
-                    self.held.append(key)
+                try:
+                    self.sender.press(key)
+                finally:
+                    with self.lock:
+                        self.held.append(key)
         finally:
             self.release_all()
 

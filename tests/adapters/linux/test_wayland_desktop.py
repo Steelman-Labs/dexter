@@ -225,7 +225,7 @@ def test_a_failure_halfway_through_a_shortcut_releases_the_pressed_keys(rig):
     link.notify = flaky
     with pytest.raises(OSError, match="bus gone"):
         desktop.press_keys(["ctrl", "a"], Event())
-    assert summary(bus) == [("key", 0xFFE3, 1), ("key", 0xFFE3, 0)]
+    assert summary(bus) == [("key", 0xFFE3, 1), ("key", ord("a"), 0), ("key", 0xFFE3, 0)]
     assert desktop.chord.held == []
 
 

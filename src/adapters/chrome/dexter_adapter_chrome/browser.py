@@ -2,7 +2,7 @@ import asyncio
 import base64
 import io
 import sys
-from contextlib import AsyncExitStack, contextmanager
+from contextlib import AsyncExitStack, contextmanager, suppress
 from threading import Event, Thread
 
 from PIL import Image
@@ -110,25 +110,20 @@ class Browser:
         navigation = asyncio.create_task(
             self.page.goto(url, wait_until="domcontentloaded", timeout=REQUEST_TIMEOUT_S * 1000)
         )
-        try:
-            while not navigation.done():
-                await asyncio.wait([navigation], timeout=WAIT_POLL_S)
-                if stopped.is_set() and not navigation.done():
-                    await self.cdp.send("Page.stopLoading")
-                    break
+        while not navigation.done():
+            await asyncio.wait([navigation], timeout=WAIT_POLL_S)
+            if stopped.is_set() and navigation.cancel():
+                with suppress(asyncio.CancelledError):
+                    await navigation
+                await self.cdp.send("Page.stopLoading")
+                break
+        else:
             await navigation
-        except Error:
-            if not stopped.is_set():
-                raise
-        finally:
-            if not navigation.done():
-                navigation.cancel()
-        if not stopped.is_set():
-            try:
-                await self.refresh()
-            except (Error, KeyError, ValueError, TypeError) as error:
-                self.fail(f"Hidden Chrome could not capture the new page: {error}")
-                raise CaptureLost(self.failure) from error
+        try:
+            await self.refresh()
+        except (Error, KeyError, ValueError, TypeError) as error:
+            self.fail(f"Hidden Chrome could not capture the new page: {error}")
+            raise CaptureLost(self.failure) from error
 
     async def refresh(self):
         if self.jpeg is not None:

@@ -1,6 +1,7 @@
 import asyncio
 import io
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -344,3 +345,34 @@ def test_shutdown_timeout_keeps_a_useful_error(site):
         browser.closing = True
         with pytest.raises(CaptureLost, match='shutdown timed out'):
             browser.wait_for(asyncio.sleep(1), 0.02)
+
+
+def test_stop_after_page_commits_does_not_wait_for_remaining_body(site):
+    release = threading.Event()
+
+    class Partial(Site):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b'<title>Partial</title><body>partial')
+            self.wfile.flush()
+            release.wait(15)
+
+    with (
+        ThreadingHTTPServer(('127.0.0.1', 0), Partial) as server,
+        ChromeAdapter(site, (1512, 982)).open_page() as page,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        stopped = threading.Event()
+        try:
+            task = pool.submit(page.open_url, f'http://127.0.0.1:{server.server_port}/', stopped)
+            assert wait_until(lambda: page.browser.title() == 'Partial')
+            stopped.set()
+            task.result(timeout=2)
+            page.open_url(site, threading.Event())
+            assert page.browser.title() == 'Start'
+        finally:
+            release.set()
+            server.shutdown()
