@@ -73,3 +73,34 @@ def test_evaluate_rejects_missing_episodes_file(tiny_model, tmp_path):
     (empty / EPISODES_FILE).write_text("")
     with pytest.raises(ValueError, match="no episodes"):
         evaluate(tiny_model, empty, device="cpu")
+
+
+def test_evaluate_resumes_from_progress_without_loading_model(tmp_path):
+    root = tmp_path / "episodes"
+    root.mkdir()
+    episodes = [synthetic_episode(root, number) for number in range(2)]
+    write_jsonl(root, episodes)
+    progress = tmp_path / "progress.jsonl"
+    done = []
+    for index in range(2):
+        done.append(
+            {
+                "index": index,
+                "pointer": True,
+                "gesture": True,
+                "status": True,
+                "status_probs": [0.1, 0.2, 0.7],
+                "status_label": 1,
+            }
+        )
+    progress.write_text("\n".join(json.dumps(row) for row in done) + "\n")
+    metrics = evaluate(
+        tmp_path / "no-such-checkpoint",
+        root,
+        device="cpu",
+        progress_path=progress,
+    )
+    assert metrics["pointer"]["correct"] == 2
+    assert metrics["gesture"]["correct"] == 2
+    assert metrics["status"]["correct"] == 2
+    assert metrics["status"]["total"] == 2

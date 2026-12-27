@@ -1,3 +1,4 @@
+import json
 import logging
 from pathlib import Path
 
@@ -65,20 +66,66 @@ class Evaluator:
         }
 
 
+def _load_progress(progress_path: Path, episode_count: int) -> dict[int, dict]:
+    done: dict[int, dict] = {}
+    if not progress_path.is_file():
+        return done
+    for line in progress_path.read_text().splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        index = int(row["index"])
+        if 0 <= index < episode_count:
+            done[index] = row
+    log.info("resuming: %d episode results loaded from %s", len(done), progress_path)
+    return done
+
+
+def _append_progress(progress_path: Path, index: int, result: dict) -> None:
+    row = {
+        "index": index,
+        "pointer": bool(result["pointer"]),
+        "gesture": bool(result["gesture"]),
+        "status": bool(result["status"]),
+        "status_probs": [float(value) for value in result["status_probs"]],
+        "status_label": int(result["status_label"]),
+    }
+    with progress_path.open("a") as handle:
+        handle.write(json.dumps(row) + "\n")
+
+
 def evaluate(
     checkpoint_dir: Path,
     episodes_root: Path,
     device: str = "cpu",
     pointer_threshold: float = POINTER_THRESHOLD,
+    progress_path: Path | None = None,
 ) -> dict:
     root = Path(episodes_root)
     episodes = load_episodes(root)
-    evaluator = Evaluator(checkpoint_dir, device)
+    done = {}
+    if progress_path is not None:
+        done = _load_progress(Path(progress_path), len(episodes))
+    evaluator = None
     correct = {name: 0 for name in METRIC_NAMES}
     status_probs_rows = []
     status_labels = []
-    for episode in episodes:
-        result = evaluator.episode_result(root, episode)
+    for index, episode in enumerate(episodes):
+        if index in done:
+            row = done[index]
+            result = {
+                "pointer": row["pointer"],
+                "gesture": row["gesture"],
+                "status": row["status"],
+                "status_probs": torch.tensor(row["status_probs"]),
+                "status_label": row["status_label"],
+            }
+        else:
+            if evaluator is None:
+                evaluator = Evaluator(checkpoint_dir, device)
+            result = evaluator.episode_result(root, episode)
+            if progress_path is not None:
+                _append_progress(Path(progress_path), index, result)
         for name in METRIC_NAMES:
             correct[name] += int(result[name])
         status_probs_rows.append(result["status_probs"])

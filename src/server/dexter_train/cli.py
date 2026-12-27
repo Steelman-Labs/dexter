@@ -38,6 +38,11 @@ def build_eval_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", required=True, help="write metrics JSON to this path")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--pointer-threshold", type=float, default=POINTER_THRESHOLD)
+    parser.add_argument(
+        "--progress",
+        default=None,
+        help="per-episode progress JSONL; existing rows are resumed",
+    )
     return parser
 
 
@@ -47,6 +52,7 @@ def main_eval(args: argparse.Namespace) -> int:
         Path(args.episodes),
         device=args.device,
         pointer_threshold=args.pointer_threshold,
+        progress_path=Path(args.progress) if args.progress else None,
     )
     Path(args.out).write_text(json.dumps(metrics, indent=2) + "\n")
     log.info("metrics written to %s", args.out)
