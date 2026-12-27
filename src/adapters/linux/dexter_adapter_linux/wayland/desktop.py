@@ -6,9 +6,9 @@ from dexter_adapter_linux.wayland import config
 from dexter_adapter_linux.wayland.keysyms import keysym_for_character, keysym_for_key
 from dexter_adapter_linux.wayland.link import Link
 from dexter_client.config import DRAG_STEP_S
-from dexter_client.keyboard import HeldKeys, resolve_chord
-from dexter_client.mouse import ButtonChange, PointerInput
-from vla_client.screen import ButtonName, ScreenPoint, WindowInfo
+from dexter_client.keyboard import HeldKeys, KeyboardInput, resolve_chord
+from dexter_client.mouse import ButtonChange, DeviceInput
+from vla_client.screen import ScreenPoint, WindowInfo
 from vla_protocol import Rect
 
 TYPEABLE_NAMED = "\n\t"
@@ -27,7 +27,15 @@ def keysym_for_typed_character(character: str, index: int) -> int:
     )
 
 
-class WaylandDesktop(PointerInput):
+def resolve_keys(keys: Sequence[str]) -> list[int]:
+    return resolve_chord(keys, keysym_for_key)
+
+
+class WaylandDesktop(KeyboardInput[int], DeviceInput):
+    resolve = staticmethod(resolve_keys)
+    click_hold_s = config.CLICK_HOLD_S
+    click_gap_s = config.CLICK_GAP_S
+
     def __init__(self, link: Link) -> None:
         super().__init__(drag_hold_s=config.DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
         self.link = link
@@ -48,37 +56,12 @@ class WaylandDesktop(PointerInput):
     def scroll(self, ticks: int) -> None:
         self.link.notify("NotifyPointerAxisDiscrete", "ui", (config.AXIS_VERTICAL, -ticks))
 
-    def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
-        self.move(at, stopped)
-        for index in range(count):
-            if stopped.is_set():
-                return
-            self.press_button(button, index + 1)
-            try:
-                stopped.wait(config.CLICK_HOLD_S)
-            finally:
-                self.release_button(button, releasing=True)
-            if index + 1 < count:
-                stopped.wait(config.CLICK_GAP_S)
-
-    def release_all(self) -> None:
-        try:
-            self.release_buttons()
-        finally:
-            self.chord.release_all()
-
     def type_text(self, text: str, stopped: Event) -> None:
         keysyms = [keysym_for_typed_character(character, index) for index, character in enumerate(text)]
         for keysym in keysyms:
             if stopped.is_set():
                 return
             self.chord.play([keysym], stopped)
-
-    def require_keys(self, keys: Sequence[str]) -> None:
-        resolve_chord(keys, keysym_for_key)
-
-    def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
-        self.chord.play(resolve_chord(keys, keysym_for_key), stopped)
 
     def press(self, key: int) -> None:
         self.link.notify("NotifyKeyboardKeysym", "iu", (key, config.KEY_PRESSED))

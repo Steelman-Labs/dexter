@@ -6,7 +6,7 @@ from pynput.keyboard import Controller as KeyboardController
 
 from dexter_adapter_windows import win32
 from dexter_adapter_windows.config import INJECTED_MARKER
-from dexter_client.keyboard import HeldKeys, resolve_chord
+from dexter_client.keyboard import HeldKeys, KeyboardInput, resolve_chord, resolve_pynput_key, text_characters
 
 PynputKey = keyboard.Key | keyboard.KeyCode
 
@@ -29,18 +29,8 @@ US_KEYS = {
 KEYED_CHARACTERS = {"\n": win32.VK_RETURN, "\t": win32.VK_TAB}
 
 
-def resolve_pynput_key(name: str) -> PynputKey:
-    if name in keyboard.Key.__members__:
-        return keyboard.Key[name]
-    if len(name) == 1:
-        return keyboard.KeyCode.from_char(name)
-    raise ValueError(f"unknown key {name!r}; use a pynput Key name or one character")
-
-
 def resolve_key(name: str) -> PynputKey:
-    if len(name) == 1 and name.lower() in US_KEYS:
-        return keyboard.KeyCode.from_vk(US_KEYS[name.lower()])
-    return resolve_pynput_key(name)
+    return resolve_pynput_key(name, keyboard, US_KEYS)
 
 
 def resolve_keys(names: Sequence[str]) -> list[PynputKey]:
@@ -66,11 +56,9 @@ def character_inputs(character: str) -> list[win32.INPUT]:
     ]
 
 
-def text_characters(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+class Keyboard(KeyboardInput[PynputKey]):
+    resolve = staticmethod(resolve_keys)
 
-
-class Keyboard:
     def __init__(
         self,
         controller: KeyboardController | None = None,
@@ -90,12 +78,3 @@ class Keyboard:
                 raise OSError(
                     f"cannot type {character!r} at position {index}; the {index} characters before it were typed: {error}"
                 ) from error
-
-    def require_keys(self, keys: Sequence[str]) -> None:
-        resolve_keys(keys)
-
-    def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
-        self.chord.play(resolve_keys(keys), stopped)
-
-    def release_held(self) -> None:
-        self.chord.release_all()

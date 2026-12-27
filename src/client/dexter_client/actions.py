@@ -19,7 +19,7 @@ from dexter_client.config import (
 )
 from dexter_client.errors import PointerFailed
 from dexter_client.keyboard import validate_key_names
-from dexter_client.mouse import ButtonName, require_click_count
+from dexter_client.mouse import ButtonName, require_button, require_click_count
 from dexter_client.navigation import require_navigation, require_web_url
 from vla_client.screen import InputSurface, ScreenPoint
 from vla_client.session import EndRule, PointerEnd, PointerHow, Session, View, require_pointer_tries
@@ -46,8 +46,6 @@ __all__ = [
     "Wait",
     "screen_changed",
 ]
-
-BUTTONS = ("left", "right")
 
 
 @dataclass(frozen=True)
@@ -207,8 +205,7 @@ class Click(Action):
     def __post_init__(self) -> None:
         super().__post_init__()
         require_point("at", self.at)
-        if self.button not in BUTTONS:
-            raise ValueError(f"button must be one of {', '.join(BUTTONS)}")
+        require_button(self.button)
         require_click_count(self.count)
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:

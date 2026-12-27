@@ -1,7 +1,7 @@
 import threading
 import time
 from collections.abc import Sequence
-from contextlib import ExitStack, closing
+from contextlib import closing
 from dataclasses import dataclass
 
 from Xlib import X, error
@@ -12,8 +12,8 @@ from dexter_adapter_linux.x11.capture import monitor_rects
 from dexter_adapter_linux.x11.display import XTEST_EXTENSION, has_xtest, open_display
 from dexter_adapter_linux.x11.keys import SHIFT_KEYSYM, KeyMap, cannot_type, character_keysym, resolve_keys
 from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
-from dexter_client.keyboard import HeldKeys
-from dexter_client.mouse import ButtonChange, ButtonName, PointerInput
+from dexter_client.keyboard import HeldKeys, KeyboardInput
+from dexter_client.mouse import ButtonChange, ButtonName, DeviceInput
 from vla_client.screen import ScreenPoint, WindowInfo
 from vla_protocol import Rect
 
@@ -41,7 +41,10 @@ class Rebinding:
     last_used: float
 
 
-class X11Desktop(PointerInput):
+class X11Desktop(KeyboardInput[int], DeviceInput):
+    resolve = staticmethod(resolve_keys)
+    click_gap_s = CLICK_GAP_S
+
 
     def __init__(self) -> None:
         super().__init__(drag_hold_s=DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
@@ -68,23 +71,15 @@ class X11Desktop(PointerInput):
             pointer = self.root.query_pointer()
         return ScreenPoint(pointer.root_x, pointer.root_y)
 
-    def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: threading.Event) -> None:
-        pressed = self.button(button)
-        self.move(at, stopped)
-        for index in range(count):
-            if stopped.is_set() or (index > 0 and stopped.wait(CLICK_GAP_S)):
-                return
-            self.tap_button(pressed)
+    def send_click(self, button: ButtonName, index: int, stopped: threading.Event) -> None:
+        self.tap_button(BUTTONS[button])
 
-    def release_all(self) -> None:
-        with ExitStack() as cleanup:
-            cleanup.callback(self.restore_all)
-            cleanup.callback(self.release_chord)
-            self.release_buttons()
-
-    def release_chord(self) -> None:
-        with self.lock:
-            self.chord.release_all()
+    def release_held(self) -> None:
+        try:
+            with self.lock:
+                super().release_held()
+        finally:
+            self.restore_all()
 
     def type_text(self, text: str, stopped: threading.Event) -> None:
         for index, character in enumerate(text):
@@ -96,11 +91,8 @@ class X11Desktop(PointerInput):
             except KeyUnavailable as failure:
                 raise cannot_type(character, index) from failure
 
-    def require_keys(self, keys: Sequence[str]) -> None:
-        resolve_keys(keys)
-
     def press_keys(self, keys: Sequence[str], stopped: threading.Event) -> None:
-        keysyms = resolve_keys(keys)
+        keysyms = self.resolve(keys)
         if stopped.is_set():
             return
         try:
@@ -234,11 +226,6 @@ class X11Desktop(PointerInput):
 
     def send_motion(self, point: ScreenPoint) -> None:
         self.send(X.MotionNotify, x=point.x, y=point.y)
-
-    def button(self, name: ButtonName) -> int:
-        if name not in BUTTONS:
-            raise ValueError(f"unknown button {name!r}; use left or right")
-        return BUTTONS[name]
 
     def send_button_down(self, number: int) -> None:
         self.send(X.ButtonPress, number)

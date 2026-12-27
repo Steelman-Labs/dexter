@@ -10,7 +10,7 @@ from dexter_adapter_windows import win32
 from dexter_adapter_windows.config import INJECTED_MARKER
 from dexter_adapter_windows.keyboard import Keyboard
 from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
-from dexter_client.mouse import ButtonChange, ButtonName, PointerInput
+from dexter_client.mouse import ButtonChange, ButtonName, DeviceInput
 from vla_client.screen import CaptureLost, ScreenPoint, WindowInfo, sizeable
 from vla_protocol import Rect
 from vla_protocol.config import SCROLL_PX_PER_NOTCH
@@ -324,7 +324,7 @@ def top_level_windows() -> list[int]:
     return handles
 
 
-class WindowsDesktop(PointerInput):
+class WindowsDesktop(DeviceInput):
     def __init__(
         self,
         pointer: Pointer | None = None,
@@ -367,11 +367,8 @@ class WindowsDesktop(PointerInput):
     def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
         self.pointer.clicks(at, button, count)
 
-    def release_all(self) -> None:
-        try:
-            self.release_buttons()
-        finally:
-            self.keyboard.release_held()
+    def release_held(self) -> None:
+        self.keyboard.release_held()
 
     def type_text(self, text: str, stopped: Event) -> None:
         self.keyboard.type_text(text, stopped)

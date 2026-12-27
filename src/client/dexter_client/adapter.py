@@ -1,3 +1,4 @@
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -61,10 +62,17 @@ class DesktopAdapter(Protocol):
     def permissions(self) -> AbstractContextManager[Permissions]: ...
 
 
+def host_platform() -> Platform:
+    platforms = {"darwin": Platform.MACOS, "linux": Platform.LINUX, "win32": Platform.WINDOWS}
+    if sys.platform not in platforms:
+        raise RuntimeError(f"Unsupported page platform: {sys.platform}")
+    return platforms[sys.platform]
+
+
 class PageAdapter(ABC):
-    name: Platform
 
     def __init__(self, start_url: str, size: tuple[int, int]) -> None:
+        self.name = host_platform()
         self.start_url = require_web_url(start_url)
         self.display = Rect(0, 0, *size)
         self.lock = Lock()

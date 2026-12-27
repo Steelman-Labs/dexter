@@ -184,7 +184,8 @@ Send `screenshot` to your planner, turn its answer into actions, and repeat. A f
 - Only one session holds the screen at a time. A second one raises `ScreenBusy`.
 - A missing system permission raises `PermissionMissing` with what is missing and how to grant it.
 - Every error the client raises is a `SessionError`, so `except SessionError` catches `ScreenBusy`, `PermissionMissing`, `KeyRefused`, `UserTookControl`, `TakeoverLost` and `PointerFailed`.
-- One adapter instance serves one session at a time. `connect` drives it in order: it takes the screen lock, enters `permissions()`, then asks for `desktop()`, `capture()` and `watch_mouse()`. A custom caller that skips `permissions()` gets a `RuntimeError`.
+- One adapter instance serves one session at a time. For a desktop, `connect` acquires the screen lock, enters `permissions()`, gets `desktop()`, starts `watch_mouse()` and gets `capture()`.
+- To keep the desktop free, pass `ChromeAdapter("https://example.org/", (1512, 982))` from `dexter_adapter_chrome` to `connect` in a source checkout. Use `session.submit([OpenUrl("https://example.org/next")])` with `OpenUrl` from `dexter_client`. A desktop session rejects the whole batch or edit before it plays any action if it contains `OpenUrl`.
 
 ## Development
 

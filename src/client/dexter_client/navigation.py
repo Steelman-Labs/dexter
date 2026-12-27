@@ -12,7 +12,7 @@ class Navigator(Protocol):
 
 def require_navigation(surface: object) -> Navigator:
     if not isinstance(surface, Navigator):
-        raise Refused("open_url needs a background session. Set background_url on the first act.")
+        raise Refused("open_url needs a background session.")
     return surface
 
 

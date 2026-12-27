@@ -959,7 +959,7 @@ def test_the_production_factory_builds_a_thin_session_for_the_adapter_and_addres
     assert isinstance(thin.endpoint, FixedEndpoint)
     assert thin.endpoint.endpoint() == Address(local_address.url, None)
     assert thin.platform is fake_adapter.name
-    assert thin.desktop is desktop
+    assert thin.surface is desktop
     assert thin.frames is frames
     assert thin.package_version == importlib.metadata.version("dexter-client")
 

@@ -4,8 +4,8 @@ from collections.abc import Sequence
 from threading import Event
 from typing import Protocol
 
-from dexter_client.keyboard import NAMED_KEYS, HeldKeys, resolve_chord
-from dexter_client.mouse import PointerInput
+from dexter_client.keyboard import NAMED_KEYS, HeldKeys, KeyboardInput, resolve_chord, text_characters
+from dexter_client.mouse import DeviceInput
 from dexter_client.navigation import Navigator
 from vla_client.screen import FrameSource, ScreenPoint, WindowInfo
 from vla_protocol import Rect
@@ -25,7 +25,13 @@ def require_page_key(name: str) -> str:
     raise ValueError(f"unknown page key {name!r}")
 
 
-class PageInput(PointerInput):
+def resolve_keys(keys: Sequence[str]) -> list[str]:
+    return resolve_chord(keys, require_page_key)
+
+
+class PageInput(KeyboardInput[str], DeviceInput):
+    resolve = staticmethod(resolve_keys)
+
     def __init__(self, browser: PageSource, owner: str, display: Rect):
         super().__init__(drag_hold_s=0, drag_step_s=0)
         self.browser = browser
@@ -48,10 +54,7 @@ class PageInput(PointerInput):
             self.discard_buttons()
             self.chord.discard()
             return
-        try:
-            self.release_buttons()
-        finally:
-            self.chord.release_all()
+        super().release_all()
 
     @abstractmethod
     def insert_text(self, text: str) -> None: ...
@@ -63,21 +66,15 @@ class PageInput(PointerInput):
     def release(self, key: str) -> None: ...
 
     def type_text(self, text: str, stopped: Event) -> None:
-        for part in re.split(r"(\r\n|[\r\n\t])", text):
+        for part in re.split(r"([\n\t])", text_characters(text)):
             if stopped.is_set():
                 return
             if part == "\t":
                 self.press_keys(["tab"], stopped)
-            elif part in {"\r", "\n", "\r\n"}:
+            elif part == "\n":
                 self.press_keys(["enter"], stopped)
             elif part:
                 self.insert_text(part)
-
-    def require_keys(self, keys: Sequence[str]) -> None:
-        resolve_chord(keys, require_page_key)
-
-    def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
-        self.chord.play(resolve_chord(keys, require_page_key), stopped)
 
     def open_url(self, url: str, stopped: Event) -> None:
         self.browser.open_url(url, stopped)

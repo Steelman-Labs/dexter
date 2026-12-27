@@ -10,7 +10,7 @@ from vla_client.screen import ButtonName, MouseCommand, ScreenPoint
 
 DRAG_STEPS = 20
 
-__all__ = ["DRAG_STEPS", "ButtonName", "drag_path", "PointerInput", "ButtonChange", "ClickRun", "require_click_count"]
+__all__ = ["DRAG_STEPS", "ButtonName", "drag_path", "PointerInput", "ButtonChange", "ClickRun", "require_click_count", "require_button", "DeviceInput"]
 
 
 def drag_path(start: ScreenPoint, end: ScreenPoint) -> list[ScreenPoint]:
@@ -21,6 +21,11 @@ def drag_path(start: ScreenPoint, end: ScreenPoint) -> list[ScreenPoint]:
         )
         for step in range(1, DRAG_STEPS + 1)
     ]
+
+
+def require_button(button: str) -> None:
+    if button not in ("left", "right"):
+        raise ValueError("button must be one of left, right")
 
 
 def require_click_count(count: int) -> None:
@@ -51,6 +56,9 @@ class ButtonChange:
 
 
 class PointerInput(ABC):
+    click_hold_s = 0.0
+    click_gap_s = 0.0
+
     def __init__(self, *, drag_hold_s: float, drag_step_s: float) -> None:
         self.drag_hold_s = drag_hold_s
         self.drag_step_s = drag_step_s
@@ -125,6 +133,7 @@ class PointerInput(ABC):
         self.last_commanded_point = point
 
     def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
+        require_button(button)
         require_click_count(count)
         if not stopped.is_set():
             self.require_free_button(button)
@@ -134,9 +143,16 @@ class PointerInput(ABC):
     def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
         self.move(at, stopped)
         for index in range(1, count + 1):
-            if stopped.is_set():
+            if stopped.is_set() or (index > 1 and self.click_gap_s and stopped.wait(self.click_gap_s)):
                 return
-            self.press_button(button, index)
+            self.send_click(button, index, stopped)
+
+    def send_click(self, button: ButtonName, index: int, stopped: Event) -> None:
+        self.press_button(button, index)
+        try:
+            if self.click_hold_s:
+                stopped.wait(self.click_hold_s)
+        finally:
             self.release_button(button, releasing=True)
 
     def require_free_button(self, button: ButtonName) -> None:
@@ -172,3 +188,14 @@ class PointerInput(ABC):
 
     @abstractmethod
     def scroll(self, ticks: int) -> None: ...
+
+
+class DeviceInput(PointerInput):
+    @abstractmethod
+    def release_held(self) -> None: ...
+
+    def release_all(self) -> None:
+        try:
+            self.release_buttons()
+        finally:
+            self.release_held()

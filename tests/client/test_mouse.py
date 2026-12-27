@@ -100,3 +100,20 @@ def test_drag_cleanup_and_session_close_release_each_press_only_once():
     start = ScreenPoint(10, 10)
     pointer.drag(start, ScreenPoint(200, 100), CloseDuringHold())
     assert pointer.events == [start, ButtonChange("left", True, 1, False), ButtonChange("left", False, 1, True)]
+
+
+def test_cancel_during_click_hold_always_lifts_and_prevents_second_click():
+    pointer = RecordingPointer()
+    pointer.click_hold_s = 0.05
+    stopped = Event()
+    waits = []
+
+    def cancel(delay):
+        waits.append(delay)
+        stopped.set()
+        return True
+
+    stopped.wait = cancel
+    PointerInput.send_clicks(pointer, ScreenPoint(1, 2), 'left', 2, stopped)
+    assert waits == [pointer.click_hold_s]
+    assert pointer.events[1:] == [ButtonChange('left', True, 1, False), ButtonChange('left', False, 1, True)]

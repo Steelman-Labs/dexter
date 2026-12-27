@@ -40,6 +40,16 @@ def validate_key_names(names: Sequence[str]) -> tuple[str, ...]:
     return names
 
 
+def resolve_pynput_key(name: str, keyboard, codes: dict[str, int]):
+    if len(name) == 1 and name.lower() in codes:
+        return keyboard.KeyCode.from_vk(codes[name.lower()])
+    if name in keyboard.Key.__members__:
+        return keyboard.Key[name]
+    if len(name) == 1:
+        return keyboard.KeyCode.from_char(name)
+    raise ValueError(f"unknown key {name!r}; use a pynput Key name or one character")
+
+
 def resolve_chord(names: Sequence[str], resolve: Callable[[str], K]) -> list[K]:
     return [resolve(name) for name in validate_key_names(names)]
 
@@ -85,3 +95,21 @@ class HeldKeys(Generic[K]):
             with self.lock:
                 self.held.insert(0, key)
             raise
+
+
+class KeyboardInput(Generic[K]):
+    chord: HeldKeys[K]
+    resolve: Callable[[Sequence[str]], list[K]]
+
+    def require_keys(self, keys: Sequence[str]) -> None:
+        self.resolve(keys)
+
+    def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
+        self.chord.play(self.resolve(keys), stopped)
+
+    def release_held(self) -> None:
+        self.chord.release_all()
+
+
+def text_characters(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")

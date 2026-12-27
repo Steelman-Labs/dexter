@@ -10,7 +10,7 @@ from playwright.async_api import CDPSession, Error, Page, async_playwright
 
 from dexter_client.config import STOP_WITHIN_S, WAIT_POLL_S
 from vla_client.config import JPEG_QUALITY, REQUEST_TIMEOUT_S, START_TIMEOUT_S
-from vla_client.screen import CaptureLost, ScreenPoint
+from vla_client.screen import CaptureLost
 from vla_protocol import Rect
 
 
@@ -20,7 +20,6 @@ class Browser:
 
     def __init__(self, display: Rect):
         self.display = display
-        self.center = ScreenPoint(display.w // 2, display.h // 2)
         self.jpeg: bytes | None = None
         self.failure: str | None = None
         self.loop = asyncio.new_event_loop()
@@ -95,7 +94,6 @@ class Browser:
         await self.cdp.send("Page.enable")
         self.cdp.on("Page.windowOpen", self.new_tab)
         self.cdp.on("Page.screencastFrame", self.frame)
-        await self.page.mouse.move(self.center.x, self.center.y)
 
     def title(self) -> str:
         return self.run(self.page.title())

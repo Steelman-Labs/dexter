@@ -27,6 +27,8 @@ class ChromeInput(PageInput):
     def __init__(self, browser: Browser):
         super().__init__(browser, "Chrome", browser.display)
         self.page = browser.page
+        center = self.position()
+        self.browser.run(self.page.mouse.move(center.x, center.y))
 
     def send_motion(self, point: ScreenPoint) -> None:
         if point != self.position():

@@ -12,8 +12,8 @@ from pynput.keyboard import Controller as KeyboardController
 
 from dexter_adapter_mac.config import TYPE_KEY_GAP_S
 from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
-from dexter_client.keyboard import HeldKeys, resolve_chord
-from dexter_client.mouse import ButtonChange, PointerInput
+from dexter_client.keyboard import HeldKeys, KeyboardInput, resolve_chord, resolve_pynput_key
+from dexter_client.mouse import ButtonChange, DeviceInput
 from vla_client.config import NORMAL_WINDOW_LAYER
 from vla_client.screen import ScreenPoint, WindowInfo, sizeable
 from vla_protocol import Rect
@@ -92,13 +92,7 @@ BUTTON_EVENTS = {
 
 
 def resolve_key(name: str) -> PynputKey:
-    if len(name) == 1 and name.lower() in US_KEYS:
-        return keyboard.KeyCode.from_vk(US_KEYS[name.lower()])
-    if name in keyboard.Key.__members__:
-        return keyboard.Key[name]
-    if len(name) == 1:
-        return keyboard.KeyCode.from_char(name)
-    raise ValueError(f"unknown key {name!r}; use a pynput Key name or one character")
+    return resolve_pynput_key(name, keyboard, US_KEYS)
 
 
 def keypad_characters() -> frozenset[str]:
@@ -141,7 +135,9 @@ def window_info(window: dict) -> WindowInfo:
     )
 
 
-class MacDesktop(PointerInput):
+class MacDesktop(KeyboardInput[PynputKey], DeviceInput):
+    resolve = staticmethod(resolve_keys)
+
     def __init__(self) -> None:
         super().__init__(drag_hold_s=DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
         self.keys = KeyboardController()
@@ -210,12 +206,6 @@ class MacDesktop(PointerInput):
         Quartz.CGEventSetLocation(event, (point.x, point.y))
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
-    def release_all(self) -> None:
-        try:
-            self.release_buttons()
-        finally:
-            self.chord.release_all()
-
     def type_text(self, text: str, stopped: threading.Event) -> None:
         for index, character in enumerate(text):
             if index and stopped.wait(TYPE_KEY_GAP_S):
@@ -238,9 +228,3 @@ class MacDesktop(PointerInput):
             Quartz.CGEventSetFlags(event, 0)
             Quartz.CGEventKeyboardSetUnicodeString(event, len(character), character)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-
-    def require_keys(self, keys: Sequence[str]) -> None:
-        resolve_keys(keys)
-
-    def press_keys(self, keys: Sequence[str], stopped: threading.Event) -> None:
-        self.chord.play(resolve_keys(keys), stopped)

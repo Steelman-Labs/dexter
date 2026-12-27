@@ -5,7 +5,6 @@ import pytest
 from dexter_client import BatchStatus, OpenUrl, SessionError, open_session
 from dexter_client.adapter import PageAdapter
 from dexter_client.page import PageInput
-from vla_protocol import Platform
 
 
 class MemoryInput(PageInput):
@@ -30,7 +29,6 @@ class MemoryInput(PageInput):
 
 class MemoryPage(PageAdapter):
     failure = None
-    name = Platform.LINUX
 
     @contextmanager
     def launch(self):
