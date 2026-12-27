@@ -181,3 +181,13 @@ def test_full_frame_preserves_chrome_jpeg(site):
         frames = adapter.capture()
         frames.run(frames.cdp.send("Page.stopScreencast"))
         assert frames.newest(adapter.display) == frames.jpeg
+
+
+def test_invalid_click_count_does_not_move_the_pointer(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        desk = adapter.desktop()
+        original = desk.position()
+        with pytest.raises(ValueError, match="count"):
+            desk.click(ScreenPoint(30, 30), "left", 4, threading.Event())
+        assert desk.position() == original

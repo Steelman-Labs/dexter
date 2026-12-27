@@ -6,7 +6,9 @@ import Quartz
 from pynput.keyboard import Key, KeyCode
 
 from dexter_adapter_mac import desktop as desktop_module
-from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, TYPE_KEY_GAP_S
+from dexter_adapter_mac.config import TYPE_KEY_GAP_S
+from dexter_client import mouse
+from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
 from tests.adapters.mac.mac_events import Recorder, click_state_of, kind_of, point_of
 from vla_client.screen import ButtonName, Desktop, MouseCommand, ScreenPoint
 
@@ -89,7 +91,7 @@ def test_a_played_press_elsewhere_or_of_the_other_button_is_a_new_click(desktop,
 
 
 def test_a_played_press_after_the_double_click_time_is_a_new_click(desktop, posted, monkeypatch):
-    monkeypatch.setattr(desktop_module, "DOUBLE_CLICK_S", -1.0)
+    monkeypatch.setattr(mouse, "DOUBLE_CLICK_S", -1.0)
     press = (ScreenPoint(10, 20), True, False)
     assert play_clicks(desktop, posted, press, press) == [1, 1, 1, 1]
 
@@ -117,8 +119,8 @@ def test_cancelling_a_double_click_between_the_pairs_never_leaves_a_pair_half_do
 
 
 def test_a_drag_presses_at_the_start_moves_along_the_path_and_releases_at_the_end(desktop, posted, monkeypatch):
-    monkeypatch.setattr(desktop_module, "DRAG_HOLD_S", 0.0)
-    monkeypatch.setattr(desktop_module, "DRAG_STEP_S", 0.0)
+    monkeypatch.setattr(desktop, "drag_hold_s", 0.0)
+    monkeypatch.setattr(desktop, "drag_step_s", 0.0)
     desktop.drag(ScreenPoint(0, 0), ScreenPoint(200, 100), threading.Event())
     kinds = [kind_of(event) for event in posted.events]
     assert kinds[:2] == [Quartz.kCGEventMouseMoved, LEFT_DOWN]
@@ -131,7 +133,7 @@ def test_a_drag_presses_at_the_start_moves_along_the_path_and_releases_at_the_en
 
 
 def test_a_drag_cancelled_during_the_hold_releases_at_the_start_and_does_not_wait_it_out(desktop, posted, monkeypatch):
-    monkeypatch.setattr(desktop_module, "DRAG_HOLD_S", 30.0)
+    monkeypatch.setattr(desktop, "drag_hold_s", 30.0)
     stopped = threading.Event()
     threading.Timer(0.1, stopped.set).start()
     began = time.monotonic()
@@ -143,8 +145,8 @@ def test_a_drag_cancelled_during_the_hold_releases_at_the_start_and_does_not_wai
 
 
 def test_a_drag_cancelled_between_steps_releases_at_the_last_posted_point(desktop, posted, monkeypatch):
-    monkeypatch.setattr(desktop_module, "DRAG_HOLD_S", 0.0)
-    monkeypatch.setattr(desktop_module, "DRAG_STEP_S", 30.0)
+    monkeypatch.setattr(desktop, "drag_hold_s", 0.0)
+    monkeypatch.setattr(desktop, "drag_step_s", 30.0)
     stopped = threading.Event()
     posted.after_post = lambda number: threading.Timer(0.1, stopped.set).start() if number == 3 else None
     began = time.monotonic()
@@ -164,8 +166,8 @@ def test_a_drag_cancelled_before_it_starts_posts_nothing(desktop, posted):
 
 
 def test_a_post_that_fails_halfway_through_a_drag_still_releases_the_button(desktop, posted, monkeypatch):
-    monkeypatch.setattr(desktop_module, "DRAG_HOLD_S", 0.0)
-    monkeypatch.setattr(desktop_module, "DRAG_STEP_S", 0.0)
+    monkeypatch.setattr(desktop, "drag_hold_s", 0.0)
+    monkeypatch.setattr(desktop, "drag_step_s", 0.0)
     posted.fail_on = 4
     with pytest.raises(RuntimeError, match="post failed"):
         desktop.drag(ScreenPoint(0, 0), ScreenPoint(200, 100), threading.Event())

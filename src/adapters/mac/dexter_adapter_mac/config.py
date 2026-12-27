@@ -1,7 +1,4 @@
 CHILD_MODULE = "dexter_adapter_mac.capture"
-MAX_CLICK_COUNT = 3
-DRAG_STEP_S = 0.01
-DRAG_HOLD_S = 0.1
 TYPE_KEY_GAP_S = 0.03
 
 MOUSE_WATCH_START_S = 5.0

@@ -6,8 +6,9 @@ from threading import Event
 from dexter_adapter_linux.wayland import config
 from dexter_adapter_linux.wayland.keysyms import keysym_for_character, keysym_for_key
 from dexter_adapter_linux.wayland.link import Link
-from dexter_client.mouse import drag_path
-from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo
+from dexter_client.config import DRAG_STEP_S
+from dexter_client.mouse import ButtonChange, PointerInput
+from vla_client.screen import ButtonName, ScreenPoint, WindowInfo
 from vla_protocol import Rect
 
 TYPEABLE_NAMED = "\n\t"
@@ -26,11 +27,10 @@ def keysym_for_typed_character(character: str, index: int) -> int:
     )
 
 
-class WaylandDesktop:
+class WaylandDesktop(PointerInput):
     def __init__(self, link: Link) -> None:
+        super().__init__(drag_hold_s=config.DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
         self.link = link
-        self.left_down = False
-        self.right_down = False
         self.held_keysyms: list[int] = []
         self.held_lock = threading.Lock()
 
@@ -46,62 +46,29 @@ class WaylandDesktop:
             raise CursorUnavailable("the stream reports no cursor position")
         return ScreenPoint(round(observation.x), round(observation.y))
 
-    def apply(self, command: MouseCommand) -> None:
-        self.send_motion(command.position)
-        if command.left_down != self.left_down:
-            self.send_button("left", config.BUTTON_PRESSED if command.left_down else config.BUTTON_RELEASED)
-        if command.right_down != self.right_down:
-            self.send_button("right", config.BUTTON_PRESSED if command.right_down else config.BUTTON_RELEASED)
-        if command.scroll_ticks:
-            self.link.notify("NotifyPointerAxisDiscrete", "ui", (config.AXIS_VERTICAL, -command.scroll_ticks))
+    def scroll(self, ticks: int) -> None:
+        self.link.notify("NotifyPointerAxisDiscrete", "ui", (config.AXIS_VERTICAL, -ticks))
 
-    def move(self, to: ScreenPoint, stopped: Event) -> None:
-        if stopped.is_set():
-            return
-        self.send_motion(to)
-
-    def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
-        if not 1 <= count <= config.MAX_CLICK_COUNT:
-            raise ValueError(f"count must be between 1 and {config.MAX_CLICK_COUNT}")
+    def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
         self.move(at, stopped)
         for index in range(count):
             if stopped.is_set():
                 return
-            self.send_button(button, config.BUTTON_PRESSED)
+            self._press(button, index + 1)
             try:
                 stopped.wait(config.CLICK_HOLD_S)
             finally:
-                self.send_button(button, config.BUTTON_RELEASED, releasing=True)
+                self._release(button, releasing=True)
             if index + 1 < count:
                 stopped.wait(config.CLICK_GAP_S)
 
-    def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: Event) -> None:
-        self.move(start, stopped)
-        if stopped.is_set():
-            return
-        self.send_button("left", config.BUTTON_PRESSED)
-        try:
-            stopped.wait(config.DRAG_HOLD_S)
-            for point in drag_path(start, end):
-                if stopped.is_set():
-                    return
-                self.send_motion(point)
-                stopped.wait(config.DRAG_STEP_S)
-        finally:
-            self.send_button("left", config.BUTTON_RELEASED, releasing=True)
-
     def release_all(self) -> None:
         try:
-            if self.left_down:
-                self.send_button("left", config.BUTTON_RELEASED, releasing=True)
+            self.release_buttons()
         finally:
-            try:
-                if self.right_down:
-                    self.send_button("right", config.BUTTON_RELEASED, releasing=True)
-            finally:
-                with self.held_lock:
-                    held = list(reversed(self.held_keysyms))
-                self.release_keysyms(held)
+            with self.held_lock:
+                held = list(reversed(self.held_keysyms))
+            self.release_keysyms(held)
 
     def type_text(self, text: str, stopped: Event) -> None:
         keysyms = [keysym_for_typed_character(character, index) for index, character in enumerate(text)]
@@ -160,10 +127,6 @@ class WaylandDesktop:
             (self.link.portal.node, float(point.x - display.x), float(point.y - display.y)),
         )
 
-    def send_button(self, button: ButtonName, state: int, *, releasing: bool = False) -> None:
-        self.link.notify("NotifyPointerButton", "iu", (config.BUTTON_CODES[button], state), releasing=releasing)
-        down = state == config.BUTTON_PRESSED
-        if button == "left":
-            self.left_down = down
-        else:
-            self.right_down = down
+    def send_button(self, change: ButtonChange) -> None:
+        state = config.BUTTON_PRESSED if change.down else config.BUTTON_RELEASED
+        self.link.notify("NotifyPointerButton", "iu", (config.BUTTON_CODES[change.button], state), releasing=change.releasing)

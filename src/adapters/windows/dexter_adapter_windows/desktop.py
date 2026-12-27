@@ -7,10 +7,11 @@ from pathlib import Path
 from threading import Event
 
 from dexter_adapter_windows import win32
-from dexter_adapter_windows.config import DRAG_HOLD_S, DRAG_STEP_S, INJECTED_MARKER, MAX_CLICK_COUNT
+from dexter_adapter_windows.config import INJECTED_MARKER
 from dexter_adapter_windows.keyboard import Keyboard
-from dexter_client.mouse import ButtonName, drag_path
-from vla_client.screen import CaptureLost, MouseCommand, ScreenPoint, WindowInfo, sizeable
+from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
+from dexter_client.mouse import ButtonChange, ButtonName, PointerInput
+from vla_client.screen import CaptureLost, ScreenPoint, WindowInfo, sizeable
 from vla_protocol import Rect
 from vla_protocol.config import SCROLL_PX_PER_NOTCH
 
@@ -323,20 +324,18 @@ def top_level_windows() -> list[int]:
     return handles
 
 
-class WindowsDesktop:
+class WindowsDesktop(PointerInput):
     def __init__(
         self,
         pointer: Pointer | None = None,
         keyboard: Keyboard | None = None,
         layout: Callable[[], Layout] = read_layout,
     ) -> None:
+        super().__init__(drag_hold_s=DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
         ensure_per_monitor_dpi()
         self.layout = layout
         self.pointer = Pointer(layout) if pointer is None else pointer
         self.keyboard = Keyboard() if keyboard is None else keyboard
-        self.left_down = False
-        self.right_down = False
-        self.last_commanded_point: ScreenPoint | None = None
 
     def display_rects(self) -> tuple[Rect, ...]:
         return self.layout().displays
@@ -356,60 +355,23 @@ class WindowsDesktop:
     def position(self) -> ScreenPoint:
         return self.pointer.position()
 
-    def apply(self, command: MouseCommand) -> None:
-        self.last_commanded_point = command.position
-        self.pointer.move(command.position)
-        if command.left_down != self.left_down:
-            self.pointer.press(command.position, "left", down=command.left_down)
-            self.left_down = command.left_down
-        if command.right_down != self.right_down:
-            self.pointer.press(command.position, "right", down=command.right_down)
-            self.right_down = command.right_down
-        if command.scroll_ticks:
-            self.pointer.scroll(command.position, command.scroll_ticks)
+    def send_motion(self, point: ScreenPoint) -> None:
+        self.pointer.move(point)
 
-    def move(self, to: ScreenPoint, stopped: Event) -> None:
-        if stopped.is_set():
-            return
-        self.pointer.move(to)
+    def send_button(self, change: ButtonChange) -> None:
+        self.pointer.press(self.commanded_point(), change.button, down=change.down)
 
-    def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
-        if not 1 <= count <= MAX_CLICK_COUNT:
-            raise ValueError(f"count must be between 1 and {MAX_CLICK_COUNT}")
-        if stopped.is_set():
-            return
+    def scroll(self, ticks: int) -> None:
+        self.pointer.scroll(self.commanded_point(), ticks)
+
+    def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
         self.pointer.clicks(at, button, count)
 
-    def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: Event) -> None:
-        if stopped.is_set():
-            return
-        self.pointer.move(start)
-        self.pointer.press(start, "left", down=True)
-        last = start
-        try:
-            stopped.wait(DRAG_HOLD_S)
-            for point in drag_path(start, end):
-                if stopped.is_set():
-                    break
-                self.pointer.move(point)
-                last = point
-                stopped.wait(DRAG_STEP_S)
-        finally:
-            self.pointer.press(last, "left", down=False)
-
-    def commanded_point(self) -> ScreenPoint:
-        if self.last_commanded_point is None:
-            raise RuntimeError("a button edge or scroll needs a commanded point first")
-        return self.last_commanded_point
-
     def release_all(self) -> None:
-        if self.left_down:
-            self.pointer.press(self.commanded_point(), "left", down=False)
-            self.left_down = False
-        if self.right_down:
-            self.pointer.press(self.commanded_point(), "right", down=False)
-            self.right_down = False
-        self.keyboard.release_held()
+        try:
+            self.release_buttons()
+        finally:
+            self.keyboard.release_held()
 
     def type_text(self, text: str, stopped: Event) -> None:
         self.keyboard.type_text(text, stopped)

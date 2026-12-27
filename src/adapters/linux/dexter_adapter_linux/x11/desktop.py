@@ -11,14 +11,12 @@ from dexter_adapter_linux.x11 import windows
 from dexter_adapter_linux.x11.capture import monitor_rects
 from dexter_adapter_linux.x11.display import XTEST_EXTENSION, has_xtest, open_display
 from dexter_adapter_linux.x11.keys import SHIFT_KEYSYM, KeyMap, cannot_type, character_keysym, resolve_keys
-from dexter_client.mouse import ButtonName, drag_path
-from vla_client.screen import MouseCommand, ScreenPoint, WindowInfo
+from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
+from dexter_client.mouse import ButtonChange, ButtonName, PointerInput
+from vla_client.screen import ScreenPoint, WindowInfo
 from vla_protocol import Rect
 
-MAX_CLICK_COUNT = 3
 CLICK_GAP_S = 0.05
-DRAG_HOLD_S = 0.1
-DRAG_STEP_S = 0.01
 VANISHED_WINDOW_ERRORS = (error.BadWindow, error.BadDrawable)
 BUTTONS = {"left": 1, "right": 3}
 SCROLL_UP_BUTTON = 4
@@ -42,9 +40,10 @@ class Rebinding:
     last_used: float
 
 
-class X11Desktop:
+class X11Desktop(PointerInput):
 
     def __init__(self) -> None:
+        super().__init__(drag_hold_s=DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
         display = open_display()
         if not has_xtest(display):
             display.close()
@@ -52,7 +51,6 @@ class X11Desktop:
         self.display = display
         self.root = display.screen().root
         self.lock = threading.RLock()
-        self.pressed_buttons: set[ButtonName] = set()
         self.held_keys: list[int] = []
         self.held_keys_lock = threading.Lock()
         self.rebound: dict[int, Rebinding] = {}
@@ -70,21 +68,7 @@ class X11Desktop:
             pointer = self.root.query_pointer()
         return ScreenPoint(pointer.root_x, pointer.root_y)
 
-    def apply(self, command: MouseCommand) -> None:
-        self.go_to(command.position)
-        self.set_button("left", down=command.left_down)
-        self.set_button("right", down=command.right_down)
-        if command.scroll_ticks:
-            self.scroll(command.scroll_ticks)
-
-    def move(self, to: ScreenPoint, stopped: threading.Event) -> None:
-        if stopped.is_set():
-            return
-        self.go_to(to)
-
-    def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: threading.Event) -> None:
-        if not 1 <= count <= MAX_CLICK_COUNT:
-            raise ValueError(f"count must be between 1 and {MAX_CLICK_COUNT}, got {count}")
+    def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: threading.Event) -> None:
         pressed = self.button(button)
         self.move(at, stopped)
         for index in range(count):
@@ -92,25 +76,8 @@ class X11Desktop:
                 return
             self.tap_button(pressed)
 
-    def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: threading.Event) -> None:
-        pressed = self.button("left")
-        self.move(start, stopped)
-        if stopped.is_set():
-            return
-        self.press_button(pressed)
-        try:
-            if stopped.wait(DRAG_HOLD_S):
-                return
-            for point in drag_path(start, end):
-                self.go_to(point)
-                if stopped.wait(DRAG_STEP_S):
-                    return
-        finally:
-            self.release_button(pressed)
-
     def release_all(self) -> None:
-        for name in list(self.pressed_buttons):
-            self.set_button(name, down=False)
+        self.release_buttons()
         with self.held_keys_lock:
             held = list(self.held_keys)
         self.release_keys(held)
@@ -267,7 +234,7 @@ class X11Desktop:
         if failure is not None:
             raise RuntimeError(f"the X server refused {what}: {failure}")
 
-    def go_to(self, point: ScreenPoint) -> None:
+    def send_motion(self, point: ScreenPoint) -> None:
         self.send(X.MotionNotify, x=point.x, y=point.y)
 
     def button(self, name: ButtonName) -> int:
@@ -291,15 +258,11 @@ class X11Desktop:
         for _ in range(abs(ticks)):
             self.tap_button(number)
 
-    def set_button(self, name: ButtonName, *, down: bool) -> None:
-        if down == (name in self.pressed_buttons):
-            return
-        if down:
-            self.press_button(BUTTONS[name])
-            self.pressed_buttons.add(name)
+    def send_button(self, change: ButtonChange) -> None:
+        if change.down:
+            self.press_button(BUTTONS[change.button])
         else:
-            self.release_button(BUTTONS[name])
-            self.pressed_buttons.discard(name)
+            self.release_button(BUTTONS[change.button])
 
     def release_keys(self, keycodes: list[int]) -> None:
         with ExitStack() as releases:

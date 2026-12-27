@@ -1,8 +1,16 @@
-from vla_client.screen import ButtonName, ScreenPoint
+import time
+from abc import ABC, abstractmethod
+from contextlib import ExitStack
+from dataclasses import dataclass
+from threading import Event
+
+from dexter_client.config import MAX_CLICK_COUNT
+from vla_client.config import DOUBLE_CLICK_PX, DOUBLE_CLICK_S
+from vla_client.screen import ButtonName, MouseCommand, ScreenPoint
 
 DRAG_STEPS = 20
 
-__all__ = ["DRAG_STEPS", "ButtonName", "drag_path"]
+__all__ = ["DRAG_STEPS", "ButtonName", "drag_path", "PointerInput", "ButtonChange", "require_click_count"]
 
 
 def drag_path(start: ScreenPoint, end: ScreenPoint) -> list[ScreenPoint]:
@@ -13,3 +21,128 @@ def drag_path(start: ScreenPoint, end: ScreenPoint) -> list[ScreenPoint]:
         )
         for step in range(1, DRAG_STEPS + 1)
     ]
+
+
+def require_click_count(count: int) -> None:
+    if isinstance(count, bool) or not isinstance(count, int):
+        raise ValueError(f"count must be an integer between 1 and {MAX_CLICK_COUNT}")
+    if not 1 <= count <= MAX_CLICK_COUNT:
+        raise ValueError(f"count must be between 1 and {MAX_CLICK_COUNT}")
+
+
+@dataclass(frozen=True)
+class ClickRun:
+    button: ButtonName
+    point: ScreenPoint
+    started: float
+    count: int
+
+    def continues(self, button: ButtonName, point: ScreenPoint, now: float) -> bool:
+        distance = max(abs(point.x - self.point.x), abs(point.y - self.point.y))
+        return button == self.button and distance <= DOUBLE_CLICK_PX and now - self.started <= DOUBLE_CLICK_S
+
+
+@dataclass(frozen=True)
+class ButtonChange:
+    button: ButtonName
+    down: bool
+    count: int
+    releasing: bool
+
+
+class PointerInput(ABC):
+    def __init__(self, *, drag_hold_s: float, drag_step_s: float) -> None:
+        self.drag_hold_s = drag_hold_s
+        self.drag_step_s = drag_step_s
+        self.held_buttons: dict[ButtonName, int] = {}
+        self.previous: ClickRun | None = None
+        self.last_commanded_point: ScreenPoint | None = None
+
+    @property
+    def left_down(self) -> bool:
+        return "left" in self.held_buttons
+
+    @property
+    def right_down(self) -> bool:
+        return "right" in self.held_buttons
+
+    def commanded_point(self) -> ScreenPoint:
+        if self.last_commanded_point is None:
+            raise RuntimeError("a button edge or scroll needs a commanded point first")
+        return self.last_commanded_point
+
+    def apply(self, command: MouseCommand) -> None:
+        self._move_to(command.position)
+        self._change_button("left", down=command.left_down)
+        self._change_button("right", down=command.right_down)
+        if command.scroll_ticks:
+            self.scroll(command.scroll_ticks)
+
+    def _change_button(self, button: ButtonName, *, down: bool) -> None:
+        if down == (button in self.held_buttons):
+            return
+        if not down:
+            self._release(button, releasing=False)
+            return
+        now = time.monotonic()
+        point = self.commanded_point()
+        last = self.previous
+        count = last.count + 1 if last and last.continues(button, point, now) else 1
+        self._press(button, count)
+        self.previous = ClickRun(button, point, now, count)
+
+    def _press(self, button: ButtonName, count: int) -> None:
+        self.send_button(ButtonChange(button, True, count, False))
+        self.held_buttons[button] = count
+
+    def _release(self, button: ButtonName, *, releasing: bool) -> None:
+        self.send_button(ButtonChange(button, False, self.held_buttons[button], releasing))
+        del self.held_buttons[button]
+
+    def release_buttons(self) -> None:
+        with ExitStack() as cleanup:
+            for button in reversed(self.held_buttons):
+                cleanup.callback(self._release, button, releasing=True)
+
+    def move(self, to: ScreenPoint, stopped: Event) -> None:
+        if not stopped.is_set():
+            self._move_to(to)
+
+    def _move_to(self, point: ScreenPoint) -> None:
+        self.send_motion(point)
+        self.last_commanded_point = point
+
+    def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
+        require_click_count(count)
+        if not stopped.is_set():
+            self.previous = None
+            self.send_clicks(at, button, count, stopped)
+
+    @abstractmethod
+    def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None: ...
+
+    def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: Event) -> None:
+        self.move(start, stopped)
+        if stopped.is_set():
+            return
+        self._press("left", 1)
+        try:
+            if stopped.wait(self.drag_hold_s):
+                return
+            for point in drag_path(start, end):
+                if stopped.is_set():
+                    return
+                self._move_to(point)
+                if stopped.wait(self.drag_step_s):
+                    return
+        finally:
+            self._release("left", releasing=True)
+
+    @abstractmethod
+    def send_motion(self, point: ScreenPoint) -> None: ...
+
+    @abstractmethod
+    def send_button(self, change: ButtonChange) -> None: ...
+
+    @abstractmethod
+    def scroll(self, ticks: int) -> None: ...

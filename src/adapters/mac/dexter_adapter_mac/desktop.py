@@ -11,10 +11,11 @@ from pynput import keyboard
 from pynput._util.darwin import get_unicode_to_keycode_map
 from pynput.keyboard import Controller as KeyboardController
 
-from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, MAX_CLICK_COUNT, TYPE_KEY_GAP_S
-from dexter_client.mouse import drag_path
-from vla_client.config import DOUBLE_CLICK_PX, DOUBLE_CLICK_S, NORMAL_WINDOW_LAYER
-from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo, sizeable
+from dexter_adapter_mac.config import TYPE_KEY_GAP_S
+from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
+from dexter_client.mouse import ButtonChange, PointerInput
+from vla_client.config import NORMAL_WINDOW_LAYER
+from vla_client.screen import ButtonName, ScreenPoint, WindowInfo, sizeable
 from vla_protocol import Rect
 from vla_protocol.config import SCROLL_PX_PER_NOTCH
 
@@ -31,18 +32,6 @@ class LeftPress:
     started_s: float
     at: ScreenPoint
     drag_events: int = 0
-
-
-@dataclass(frozen=True)
-class ClickRun:
-    button: ButtonName
-    pressed_s: float
-    at: ScreenPoint
-    count: int
-
-    def continues(self, button: ButtonName, at: ScreenPoint, now_s: float) -> bool:
-        near = max(abs(at.x - self.at.x), abs(at.y - self.at.y)) <= DOUBLE_CLICK_PX
-        return button == self.button and near and now_s - self.pressed_s <= DOUBLE_CLICK_S
 
 
 SHIFT_KEYS = (keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r)
@@ -154,17 +143,14 @@ def window_info(window: dict) -> WindowInfo:
     )
 
 
-class MacDesktop:
+class MacDesktop(PointerInput):
     def __init__(self) -> None:
+        super().__init__(drag_hold_s=DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
         self.keys = KeyboardController()
         self.keypad_characters = keypad_characters()
         self.held_keys: list[PynputKey] = []
         self.held_keys_lock = threading.Lock()
-        self.left_down = False
-        self.right_down = False
         self.left_press: LeftPress | None = None
-        self.click_run: ClickRun | None = None
-        self.last_commanded_point: ScreenPoint | None = None
 
     def display_rects(self) -> tuple[Rect, ...]:
         with mss.MSS() as source:
@@ -180,71 +166,19 @@ class MacDesktop:
         location = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
         return ScreenPoint(int(location.x), int(location.y))
 
-    def apply(self, command: MouseCommand) -> None:
-        self.move_pointer(command.position)
-        if command.left_down != self.left_down:
-            self.play_button("left", down=command.left_down)
-        if command.right_down != self.right_down:
-            self.play_button("right", down=command.right_down)
-        if command.scroll_ticks:
-            self.scroll(command.scroll_ticks)
-
-    def play_button(self, button: ButtonName, *, down: bool) -> None:
-        if down:
-            self.click_run = self.next_click_run(button)
-        run = self.click_run
-        if run is None or run.button != button:
-            self.set_button(button, down=down, click_state=1)
-            return
-        self.set_button(button, down=down, click_state=run.count)
-
-    def next_click_run(self, button: ButtonName) -> ClickRun:
-        now_s = time.monotonic()
-        at = self.commanded_point()
-        run = self.click_run
-        count = run.count + 1 if run is not None and run.continues(button, at, now_s) else 1
-        return ClickRun(button, now_s, at, count)
-
-    def move(self, to: ScreenPoint, stopped: threading.Event) -> None:
-        if stopped.is_set():
-            return
-        self.move_pointer(to)
-
-    def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: threading.Event) -> None:
-        if not 1 <= count <= MAX_CLICK_COUNT:
-            raise ValueError(f"count must be between 1 and {MAX_CLICK_COUNT}")
+    def send_clicks(self, at: ScreenPoint, button: ButtonName, count: int, stopped: threading.Event) -> None:
         self.move(at, stopped)
-        for click_state in range(1, count + 1):
+        for index in range(1, count + 1):
             if stopped.is_set():
                 return
-            self.set_button(button, down=True, click_state=click_state)
-            self.set_button(button, down=False, click_state=click_state)
+            self._press(button, index)
+            self._release(button, releasing=True)
 
-    def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: threading.Event) -> None:
-        self.move(start, stopped)
-        if stopped.is_set():
-            return
-        self.set_button("left", down=True, click_state=1)
-        try:
-            if stopped.wait(DRAG_HOLD_S):
-                return
-            for point in drag_path(start, end):
-                if stopped.is_set():
-                    return
-                self.move_pointer(point)
-                if stopped.wait(DRAG_STEP_S):
-                    return
-        finally:
-            self.set_button("left", down=False, click_state=1)
-
-    def set_button(self, button: ButtonName, *, down: bool, click_state: int = 0) -> None:
-        down_event, up_event, number = BUTTON_EVENTS[button]
-        self.post_mouse(down_event if down else up_event, self.commanded_point(), number, click_state)
-        if button == "left":
-            self.trace_left_edge(down=down)
-            self.left_down = down
-        else:
-            self.right_down = down
+    def send_button(self, change: ButtonChange) -> None:
+        down_event, up_event, number = BUTTON_EVENTS[change.button]
+        self.post_mouse(down_event if change.down else up_event, self.commanded_point(), number, change.count)
+        if change.button == "left":
+            self.trace_left_edge(down=change.down)
 
     def trace_left_edge(self, *, down: bool) -> None:
         point = self.commanded_point()
@@ -265,8 +199,7 @@ class MacDesktop:
             press.drag_events,
         )
 
-    def move_pointer(self, point: ScreenPoint) -> None:
-        self.last_commanded_point = point
+    def send_motion(self, point: ScreenPoint) -> None:
         if self.left_down:
             if self.left_press is not None:
                 self.left_press.drag_events += 1
@@ -275,11 +208,6 @@ class MacDesktop:
             self.post_mouse(Quartz.kCGEventRightMouseDragged, point, Quartz.kCGMouseButtonRight)
         else:
             self.post_mouse(Quartz.kCGEventMouseMoved, point, Quartz.kCGMouseButtonLeft)
-
-    def commanded_point(self) -> ScreenPoint:
-        if self.last_commanded_point is None:
-            raise RuntimeError("a button edge or scroll needs a commanded point first")
-        return self.last_commanded_point
 
     def post_mouse(self, event_type: int, point: ScreenPoint, button: int, click_state: int = 0) -> None:
         event = Quartz.CGEventCreateMouseEvent(None, event_type, (point.x, point.y), button)
@@ -294,10 +222,7 @@ class MacDesktop:
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
     def release_all(self) -> None:
-        if self.left_down:
-            self.set_button("left", down=False)
-        if self.right_down:
-            self.set_button("right", down=False)
+        self.release_buttons()
         with self.held_keys_lock:
             held = list(self.held_keys)
         self.release_keys(held)

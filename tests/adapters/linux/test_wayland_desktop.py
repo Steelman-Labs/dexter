@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the Wayland bac
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
     config = wl("config")
-    for name in ("CLICK_HOLD_S", "CLICK_GAP_S", "DRAG_HOLD_S", "DRAG_STEP_S"):
+    for name in ("CLICK_HOLD_S", "CLICK_GAP_S", "DRAG_HOLD_S"):
         monkeypatch.setattr(config, name, 0.0)
 
 

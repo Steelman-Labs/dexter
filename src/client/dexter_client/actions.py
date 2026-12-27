@@ -18,7 +18,7 @@ from dexter_client.config import (
     WAIT_POLL_S,
 )
 from dexter_client.errors import PointerFailed
-from dexter_client.mouse import ButtonName
+from dexter_client.mouse import ButtonName, require_click_count
 from vla_client.screen import Desktop, ScreenPoint
 from vla_client.session import EndRule, PointerEnd, PointerHow, Session, View, require_pointer_tries
 from vla_client.trace import PointerTrace
@@ -197,8 +197,7 @@ class Click(Action):
         require_point("at", self.at)
         if self.button not in BUTTONS:
             raise ValueError(f"button must be one of {', '.join(BUTTONS)}")
-        if isinstance(self.count, bool) or not isinstance(self.count, int) or not 1 <= self.count <= MAX_CLICK_COUNT:
-            raise ValueError(f"count must be an integer between 1 and {MAX_CLICK_COUNT}")
+        require_click_count(self.count)
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
         controls.desktop.click(self.at, self.button, self.count, stopped)

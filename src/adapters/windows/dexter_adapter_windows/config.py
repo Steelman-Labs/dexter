@@ -16,9 +16,6 @@ WGC_FIRST_FRAME_TIMEOUT_S = 2.0
 START_TIMEOUT_S = 5.0
 STOP_JOIN_S = 5.0
 
-MAX_CLICK_COUNT = 3
-DRAG_STEP_S = 0.01
-DRAG_HOLD_S = 0.1
 
 
 def lock_directory() -> Path:
