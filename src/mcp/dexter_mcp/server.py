@@ -144,7 +144,7 @@ class App:
         self.holder = SessionHolder(
             adapter, self.configuration.address, prompt=self.prompt_user, takeover_s=self.takeover_s
         )
-        self.tools = SessionTools(self.holder, self.count_closed, background=background_url is not None)
+        self.tools = SessionTools(self.holder, self.count_closed)
         return self.tools
 
     def prompt_user(self, permission: Permission) -> bool:

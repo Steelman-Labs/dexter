@@ -15,8 +15,7 @@ import pytest
 from mcp.client.stdio import stdio_client
 from PIL import Image
 
-from dexter_adapter_chrome import OpenUrl
-from dexter_client import Ended, KeyRefused, Report, StepResult, StepStatus, TakeoverLost, UserTookControl
+from dexter_client import Ended, KeyRefused, OpenUrl, Report, StepResult, StepStatus, TakeoverLost, UserTookControl
 from dexter_client.actions import Click, Step
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
 from dexter_mcp.render import build_content, result_line, shown_action

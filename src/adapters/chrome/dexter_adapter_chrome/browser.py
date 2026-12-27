@@ -4,7 +4,6 @@ import io
 import sys
 from contextlib import AsyncExitStack, contextmanager
 from threading import Event, Thread
-from urllib.parse import urlsplit
 
 from PIL import Image
 from playwright.async_api import CDPSession, Error, Page, async_playwright
@@ -13,23 +12,6 @@ from dexter_client.config import STOP_WITHIN_S, WAIT_POLL_S
 from vla_client.config import JPEG_QUALITY, REQUEST_TIMEOUT_S, START_TIMEOUT_S
 from vla_client.screen import CaptureLost, ScreenPoint
 from vla_protocol import Rect
-
-
-def require_web_url(url: str) -> str:
-    if not url.isprintable() or url != url.strip():
-        raise ValueError("Web addresses cannot contain control characters or surrounding whitespace")
-    parts = urlsplit(url)
-    if any(character.isspace() for character in parts.netloc):
-        raise ValueError("Web addresses cannot contain whitespace in the hostname")
-    if (
-        parts.scheme not in ("http", "https")
-        or not parts.hostname
-        or parts.port == 0
-        or parts.username is not None
-        or "\\" in url
-    ):
-        raise ValueError("Use an HTTP or HTTPS address without credentials")
-    return url
 
 
 class Browser:
@@ -123,7 +105,6 @@ class Browser:
         self.fail("A new tab opened. Background mode supports only one tab.")
 
     async def navigate(self, url, stopped):
-        url = require_web_url(url)
         navigation = asyncio.create_task(
             self.page.goto(url, wait_until="domcontentloaded", timeout=REQUEST_TIMEOUT_S * 1000)
         )

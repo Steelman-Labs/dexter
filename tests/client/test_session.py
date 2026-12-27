@@ -19,6 +19,7 @@ from dexter_client import (
     KeyRefused,
     Move,
     NotReady,
+    OpenUrl,
     Permission,
     PermissionMissing,
     Pointer,
@@ -1062,3 +1063,10 @@ def test_a_server_key_refusal_reaches_the_caller_as_a_session_error(fake_adapter
         connect(fake_adapter, local_address, ready_within_s=5)
     assert isinstance(error.value, KeyRefused)
     assert error.value.status_code == 401
+
+
+def test_unsupported_navigation_rejects_the_whole_batch(opened, fake_adapter):
+
+    with pytest.raises(Refused, match='background'):
+        opened.submit([Type('must not type'), OpenUrl('https://example.org/')])
+    assert not fake_adapter.fake_desktop.events

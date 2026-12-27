@@ -1,11 +1,8 @@
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
 from threading import Event
-from typing import ClassVar
 
-from dexter_adapter_chrome.browser import Browser, require_web_url
-from dexter_client.actions import Action
+from dexter_adapter_chrome.browser import Browser
 from dexter_client.keyboard import HeldKeys, resolve_chord
 from dexter_client.mouse import ButtonChange, PointerInput
 from vla_client.screen import ScreenPoint, WindowInfo
@@ -99,19 +96,5 @@ class ChromeDesktop(PointerInput):
     def release(self, key: str) -> None:
         self.browser.run(self.page.keyboard.up(key))
 
-
-@dataclass(frozen=True)
-class OpenUrl(Action):
-    url: str
-    tool: ClassVar[str] = "open_url"
-
-    def __post_init__(self):
-        super().__post_init__()
-        require_web_url(self.url)
-
-    def run(self, controls, stopped):
-        if not isinstance(controls.desktop, ChromeDesktop):
-            raise ValueError("open_url needs a background session")
-        browser = controls.desktop.browser
-        if not stopped.is_set():
-            browser.open_url(self.url, stopped)
+    def open_url(self, url: str, stopped: Event) -> None:
+        self.browser.open_url(url, stopped)

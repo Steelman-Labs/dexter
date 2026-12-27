@@ -2,12 +2,13 @@ import sys
 from contextlib import contextmanager
 from threading import Lock
 
-from dexter_adapter_chrome.browser import Browser, require_web_url
-from dexter_adapter_chrome.desktop import CHROME_KEY_NAMES, ChromeDesktop, OpenUrl
+from dexter_adapter_chrome.browser import Browser
+from dexter_adapter_chrome.desktop import CHROME_KEY_NAMES, ChromeDesktop
 from dexter_client import SessionError
+from dexter_client.navigation import require_web_url
 from vla_protocol import Platform, Rect
 
-__all__ = ["CHROME_KEY_NAMES", "ChromeAdapter", "OpenUrl", "require_web_url"]
+__all__ = ["CHROME_KEY_NAMES", "ChromeAdapter"]
 
 
 class SessionLock:

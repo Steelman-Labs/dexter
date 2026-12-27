@@ -20,6 +20,7 @@ from dexter_client.config import (
 from dexter_client.errors import PointerFailed
 from dexter_client.keyboard import validate_key_names
 from dexter_client.mouse import ButtonName, require_click_count
+from dexter_client.navigation import require_navigation, require_web_url
 from vla_client.screen import Desktop, ScreenPoint
 from vla_client.session import EndRule, PointerEnd, PointerHow, Session, View, require_pointer_tries
 from vla_client.trace import PointerTrace
@@ -36,6 +37,7 @@ __all__ = [
     "Controls",
     "Drag",
     "Key",
+    "OpenUrl",
     "Move",
     "Pointer",
     "Scroll",
@@ -149,6 +151,20 @@ class Key(Action):
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
         controls.session.send_keys(list(self.keys), stopped)
+
+
+@dataclass(frozen=True)
+class OpenUrl(Action):
+    url: str
+    tool: ClassVar[str] = "open_url"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        require_web_url(self.url)
+
+    def run(self, controls: Controls, stopped: threading.Event) -> None:
+        if not stopped.is_set():
+            require_navigation(controls.desktop).open_url(self.url, stopped)
 
 
 @dataclass(frozen=True)

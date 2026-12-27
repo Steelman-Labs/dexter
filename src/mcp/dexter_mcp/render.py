@@ -1,7 +1,6 @@
 import base64
 from collections.abc import Mapping
 
-from dexter_adapter_chrome import OpenUrl
 from dexter_client import (
     Action,
     CaptureRestarted,
@@ -12,6 +11,7 @@ from dexter_client import (
     ImageLimits,
     Key,
     Move,
+    OpenUrl,
     PermissionMissing,
     Pointer,
     PointerFailed,

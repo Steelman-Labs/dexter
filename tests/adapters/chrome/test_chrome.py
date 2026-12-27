@@ -6,9 +6,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from PIL import Image
 
-from dexter_adapter_chrome import ChromeAdapter, OpenUrl
+from dexter_adapter_chrome import ChromeAdapter
 from dexter_adapter_chrome import browser as browser_module
-from dexter_client import BatchStatus, ScreenPoint, ServerAddress, connect
+from dexter_client import BatchStatus, OpenUrl, ScreenPoint, ServerAddress, connect
 from tests.client.fake_helpers import wait_until
 from tests.interfaces.protocol_fakes import FakeSessionServer, release_after_first_image
 from vla_client.screen import CaptureLost, MouseCommand

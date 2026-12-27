@@ -5,7 +5,6 @@ from typing import Annotated, Literal
 import anyio
 from pydantic import AfterValidator, BaseModel, Field
 
-from dexter_adapter_chrome import OpenUrl, require_web_url
 from dexter_client import (
     Action,
     BatchEnded,
@@ -19,6 +18,7 @@ from dexter_client import (
     Key,
     KeyRefused,
     Move,
+    OpenUrl,
     Pointer,
     Refusal,
     RefusalReason,
@@ -34,6 +34,7 @@ from dexter_client.actions import (
     MAX_POINTER_TIMEOUT_S,
     MAX_WAIT_S,
 )
+from dexter_client.navigation import require_web_url
 from dexter_mcp.config import (
     DEFAULT_WAIT_S,
     ID_PATTERN,
@@ -309,8 +310,7 @@ def finished_batch_change(run: Run, actions: list[Action], remove: list[str]) ->
 
 
 class SessionTools:
-    def __init__(self, holder: SessionHolder, on_closed: Callable[[CloseResult], None], *, background: bool) -> None:
-        self.background = background
+    def __init__(self, holder: SessionHolder, on_closed: Callable[[CloseResult], None]) -> None:
         self.holder = holder
         self.on_closed = on_closed
         self.run: Run | None = None
@@ -353,8 +353,6 @@ class SessionTools:
         )
         if self.held() and args.background_url is not None:
             raise Refused("Only the first act accepts background_url. Close the session before switching pages with background_url.")
-        if not self.background and any(isinstance(spec, OpenUrlSpec) for spec in args.actions):
-            raise Refused("open_url needs a background session. Set background_url on the first act.")
         if not self.held() and args.actions:
             raise Refused(OPENING_TAKES_NO_ACTIONS)
         session, opened = await anyio.to_thread.run_sync(self.holder.ensure)
