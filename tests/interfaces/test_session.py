@@ -612,3 +612,34 @@ def test_a_request_frame_the_full_send_queue_drops_is_asked_again(rig, monkeypat
         play.settle()
         sent = [message for message in play.conn.received if isinstance(message, ObsMessage)]
         assert [(message.frame_id, message.request) for message in sent] == [(1, True)]
+
+
+def test_blocked_socket_sends_latest_request_after_recovery(rig, monkeypatch):
+    with rig() as r:
+        connection = r.start().connection
+        r.settle()
+        entered = threading.Event()
+        resume = threading.Event()
+        send = connection.ws.send
+
+        def blocked(data):
+            entered.set()
+            assert resume.wait(5)
+            send(data)
+
+        monkeypatch.setattr(connection.ws, "send", blocked)
+        connection.send_keepalive()
+        try:
+            assert entered.wait(5)
+            for frame in range(30):
+                r.frame(frame)
+            states = [(1.0, 0.0), (0.0, 0.0)] + [(0.0, 1.0)] * 15
+            for frame, (left, scroll) in enumerate(states, 30):
+                connection.send_obs(b"jpeg", (0.0, 0.0, left, 0.0, scroll), frame, frame / 30, request=False)
+        finally:
+            resume.set()
+        r.settle()
+        received = [m for m in r.conn.received if isinstance(m, ObsMessage)]
+        assert [m.frame_id for m in received] == list(range(30, 47))
+        assert [m.frame_id for m in received if m.request] == [30]
+        assert [(m.state[2], m.state[4]) for m in received] == states

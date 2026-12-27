@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import math
 import queue
 import re
 import socket
@@ -50,6 +51,7 @@ from vla_client.config import (
     WARMUP_S,
     WATCH_S,
 )
+from vla_client.delivery import Delivery, Pending
 from vla_client.screen import (
     CaptureLost,
     CaptureRestart,
@@ -789,7 +791,9 @@ class Connection:
         self.config: ServerConfigMessage | None = None
         self.replies: queue.Queue[Message] = queue.Queue()
         self.actions: queue.Queue[ActionsMessage] = queue.Queue()
-        self.outbound: queue.Queue[bytes] = queue.Queue(maxsize=OBS_QUEUE_MAX)
+        self.outbound: queue.Queue[bytes | Pending] = queue.Queue(maxsize=OBS_QUEUE_MAX)
+        self.delivery = Delivery(self.outbound, OBS_QUEUE_MAX)
+        self.delivery_timeout = ANSWER_TIMEOUT_S
         self.session_id: str | None = None
         self.closed: CloseInfo | None = None
         self.close_lock = threading.Lock()
@@ -811,6 +815,7 @@ class Connection:
         except BaseException:
             self.ws.close()
             raise
+        self.outbound.maxsize = max(OBS_QUEUE_MAX, math.ceil(self.config.control_hz * self.delivery_timeout))
         self.tune_socket()
         self.start_threads()
         return self.config
@@ -872,12 +877,34 @@ class Connection:
             log.exception("the receive thread failed")
             self.finish(CloseInfo(None, f"receive failed: {type(error).__name__}: {error}", fatal=True))
 
+    def prepare_send(self, data: bytes | Pending) -> bytes | None:
+        if isinstance(data, bytes):
+            return data
+        observation = self.delivery.take(data, self.delivery_timeout)
+        if observation is None:
+            return None
+        try:
+            return encode(observation)
+        except (ValueError, TypeError, OverflowError, ProtocolError) as error:
+            self.finish(CloseInfo(None, f"cannot encode observation: {error}", fatal=True))
+            return None
+
     def send_loop(self) -> None:
+        try:
+            self.send_until_closed()
+        except TimeoutError as error:
+            self.finish(CloseInfo(None, str(error)))
+
+    def send_until_closed(self) -> None:
         assert self.ws is not None
         while self.closed is None:
+            self.delivery.remaining(self.delivery_timeout)
             try:
                 data = self.outbound.get(timeout=POLL_S)
             except queue.Empty:
+                continue
+            data = self.prepare_send(data)
+            if data is None:
                 continue
             try:
                 self.ws.send(data)
@@ -890,7 +917,8 @@ class Connection:
         if isinstance(message, ActionsMessage):
             self.route_actions(message)
         elif isinstance(message, ObsAckMessage):
-            return
+            if self.config is not None:
+                self.delivery.acknowledge(message.session_id, message.frame_id, self.config.control_hz)
         elif isinstance(message, SessionMessage):
             self.route_session_reply(message)
         else:
@@ -921,6 +949,7 @@ class Connection:
             if self.closed is not None:
                 return
             self.closed = info
+            self.delivery.reset(None)
         if self.ws is not None:
             self.ws.close()
         if not self.stopping.is_set():
@@ -976,6 +1005,7 @@ class Connection:
         self.require_session_replies()
         self.actions = queue.Queue()
         self.session_id = session_id
+        self.delivery.reset(session_id)
         self.await_reply(MessageType.SESSION_READY, session_id)
         self.send(SessionMessage(MessageType.SESSION_BEGIN, session_id))
 
@@ -983,6 +1013,7 @@ class Connection:
         if self.session_id is None:
             raise RuntimeError("no session is in play")
         session_id, self.session_id = self.session_id, None
+        self.delivery.reset(None)
         self.ending_session_ids.add(session_id)
         self.await_reply(MessageType.SESSION_ENDED, session_id)
         self.send(SessionMessage(MessageType.SESSION_END, session_id))
@@ -1030,9 +1061,13 @@ class Connection:
         self.require_open()
         if self.session_id is None:
             raise RuntimeError("no session is in play")
-        data = encode(ObsMessage(self.session_id, jpeg, state, frame_id, t, request))
+        message = ObsMessage(self.session_id, jpeg, state, frame_id, t, request)
         try:
-            self.outbound.put_nowait(data)
+            self.delivery.offer(message, self.delivery_timeout)
+        except TimeoutError as error:
+            info = CloseInfo(None, str(error))
+            self.finish(info)
+            raise ConnectionDropped(info) from error
         except queue.Full:
             log.warning("frame %d was not sent, the send queue is full", frame_id)
             return False
