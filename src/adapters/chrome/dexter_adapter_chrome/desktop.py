@@ -1,8 +1,11 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
+from threading import Event
 from typing import ClassVar
 
 from dexter_adapter_chrome.browser import Browser, require_web_url
 from dexter_client.actions import Action
+from dexter_client.keyboard import HeldKeys, resolve_chord
 from dexter_client.mouse import ButtonChange, PointerInput
 from vla_client.screen import ScreenPoint, WindowInfo
 from vla_protocol.config import SCROLL_PX_PER_NOTCH
@@ -39,6 +42,7 @@ class ChromeDesktop(PointerInput):
         super().__init__(drag_hold_s=0, drag_step_s=0)
         self.browser = browser
         self.page = browser.page
+        self.chord = HeldKeys[str](self)
 
     def display_rects(self):
         return (self.browser.display,)
@@ -67,30 +71,26 @@ class ChromeDesktop(PointerInput):
 
     def release_all(self):
         if not self.browser.failure:
-            self.release_buttons()
+            try:
+                self.release_buttons()
+            finally:
+                self.chord.release_all()
 
     def type_text(self, text, stopped):
         if not stopped.is_set():
             self.browser.run(self.page.keyboard.insert_text(text))
 
-    def require_keys(self, keys):
-        for key in keys:
-            key_name(key)
+    def require_keys(self, keys: Sequence[str]) -> None:
+        resolve_chord(keys, key_name)
 
-    def press_keys(self, keys, stopped):
-        names = [key_name(k) for k in keys]
-        if not stopped.is_set():
-            self.browser.run(self.chord(names))
+    def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
+        self.chord.play(resolve_chord(keys, key_name), stopped)
 
-    async def chord(self, names):
-        held = []
-        try:
-            for name in names:
-                await self.page.keyboard.down(name)
-                held.append(name)
-        finally:
-            for name in reversed(held):
-                await self.page.keyboard.up(name)
+    def press(self, key: str) -> None:
+        self.browser.run(self.page.keyboard.down(key))
+
+    def release(self, key: str) -> None:
+        self.browser.run(self.page.keyboard.up(key))
 
 
 @dataclass(frozen=True)

@@ -260,7 +260,7 @@ def test_press_keys_presses_in_order_and_releases_in_reverse(monkeypatch):
     desktop.press_keys(["cmd", "a"], threading.Event())
     letter = desktop_module.resolve_key("a")
     assert log == [("press", Key.cmd), ("press", letter), ("release", letter), ("release", Key.cmd)]
-    assert desktop.held_keys == []
+    assert desktop.chord.held == []
 
 
 @pytest.mark.parametrize(

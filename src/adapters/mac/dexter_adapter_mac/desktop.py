@@ -1,8 +1,7 @@
 import logging
 import threading
 import time
-from collections.abc import Iterator, Sequence
-from contextlib import ExitStack, contextmanager
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import mss
@@ -13,6 +12,7 @@ from pynput.keyboard import Controller as KeyboardController
 
 from dexter_adapter_mac.config import TYPE_KEY_GAP_S
 from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
+from dexter_client.keyboard import HeldKeys, resolve_chord
 from dexter_client.mouse import ButtonChange, PointerInput
 from vla_client.config import NORMAL_WINDOW_LAYER
 from vla_client.screen import ButtonName, ScreenPoint, WindowInfo, sizeable
@@ -107,9 +107,7 @@ def keypad_characters() -> frozenset[str]:
 
 
 def resolve_keys(names: Sequence[str]) -> list[PynputKey]:
-    if not names:
-        raise ValueError("no keys given")
-    keys = [resolve_key(name) for name in names]
+    keys = resolve_chord(names, resolve_key)
     first_capital = next((index for index, name in enumerate(names) if is_capital(name)), None)
     if first_capital is not None:
         place_shift_before(keys, first_capital)
@@ -148,8 +146,7 @@ class MacDesktop(PointerInput):
         super().__init__(drag_hold_s=DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
         self.keys = KeyboardController()
         self.keypad_characters = keypad_characters()
-        self.held_keys: list[PynputKey] = []
-        self.held_keys_lock = threading.Lock()
+        self.chord = HeldKeys(self.keys)
         self.left_press: LeftPress | None = None
 
     def display_rects(self) -> tuple[Rect, ...]:
@@ -222,10 +219,10 @@ class MacDesktop(PointerInput):
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
     def release_all(self) -> None:
-        self.release_buttons()
-        with self.held_keys_lock:
-            held = list(self.held_keys)
-        self.release_keys(held)
+        try:
+            self.release_buttons()
+        finally:
+            self.chord.release_all()
 
     def type_text(self, text: str, stopped: threading.Event) -> None:
         for index, character in enumerate(text):
@@ -254,31 +251,4 @@ class MacDesktop(PointerInput):
         resolve_keys(keys)
 
     def press_keys(self, keys: Sequence[str], stopped: threading.Event) -> None:
-        if stopped.is_set():
-            return
-        with self.pressed(keys):
-            pass
-
-    @contextmanager
-    def pressed(self, keys: Sequence[str]) -> Iterator[None]:
-        pressed: list[PynputKey] = []
-        try:
-            for key in resolve_keys(keys):
-                self.keys.press(key)
-                with self.held_keys_lock:
-                    self.held_keys.append(key)
-                pressed.append(key)
-            yield
-        finally:
-            self.release_keys(pressed)
-
-    def release_keys(self, keys: list[PynputKey]) -> None:
-        with ExitStack() as releases:
-            for key in keys:
-                releases.callback(self.release_key, key)
-
-    def release_key(self, key: PynputKey) -> None:
-        self.keys.release(key)
-        with self.held_keys_lock:
-            if key in self.held_keys:
-                self.held_keys.remove(key)
+        self.chord.play(resolve_keys(keys), stopped)

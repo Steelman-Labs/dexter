@@ -1,6 +1,4 @@
-import threading
 from collections.abc import Callable, Sequence
-from contextlib import ExitStack
 from threading import Event
 
 from pynput import keyboard
@@ -8,6 +6,7 @@ from pynput.keyboard import Controller as KeyboardController
 
 from dexter_adapter_windows import win32
 from dexter_adapter_windows.config import INJECTED_MARKER
+from dexter_client.keyboard import HeldKeys, resolve_chord
 
 PynputKey = keyboard.Key | keyboard.KeyCode
 
@@ -45,9 +44,7 @@ def resolve_key(name: str) -> PynputKey:
 
 
 def resolve_keys(names: Sequence[str]) -> list[PynputKey]:
-    if not names:
-        raise ValueError("no keys given")
-    return [resolve_key(name) for name in names]
+    return resolve_chord(names, resolve_key)
 
 
 def key_input(vk: int, scan: int, flags: int) -> win32.INPUT:
@@ -81,8 +78,7 @@ class Keyboard:
     ) -> None:
         self.keys = KeyboardController() if controller is None else controller
         self.send = send
-        self.held: list[PynputKey] = []
-        self.held_lock = threading.Lock()
+        self.chord = HeldKeys(self.keys)
 
     def type_text(self, text: str, stopped: Event) -> None:
         for index, character in enumerate(text_characters(text)):
@@ -99,30 +95,7 @@ class Keyboard:
         resolve_keys(keys)
 
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
-        pressed: list[PynputKey] = []
-        try:
-            for key in resolve_keys(keys):
-                if stopped.is_set():
-                    break
-                self.keys.press(key)
-                with self.held_lock:
-                    self.held.append(key)
-                pressed.append(key)
-        finally:
-            self.release_keys(pressed)
+        self.chord.play(resolve_keys(keys), stopped)
 
     def release_held(self) -> None:
-        with self.held_lock:
-            held = list(self.held)
-        self.release_keys(held)
-
-    def release_keys(self, keys: list[PynputKey]) -> None:
-        with ExitStack() as releases:
-            for key in keys:
-                releases.callback(self.release_key, key)
-
-    def release_key(self, key: PynputKey) -> None:
-        self.keys.release(key)
-        with self.held_lock:
-            if key in self.held:
-                self.held.remove(key)
+        self.chord.release_all()

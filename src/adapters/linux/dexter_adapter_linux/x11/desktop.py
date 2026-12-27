@@ -12,6 +12,7 @@ from dexter_adapter_linux.x11.capture import monitor_rects
 from dexter_adapter_linux.x11.display import XTEST_EXTENSION, has_xtest, open_display
 from dexter_adapter_linux.x11.keys import SHIFT_KEYSYM, KeyMap, cannot_type, character_keysym, resolve_keys
 from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
+from dexter_client.keyboard import HeldKeys
 from dexter_client.mouse import ButtonChange, ButtonName, PointerInput
 from vla_client.screen import ScreenPoint, WindowInfo
 from vla_protocol import Rect
@@ -51,8 +52,7 @@ class X11Desktop(PointerInput):
         self.display = display
         self.root = display.screen().root
         self.lock = threading.RLock()
-        self.held_keys: list[int] = []
-        self.held_keys_lock = threading.Lock()
+        self.chord = HeldKeys[int](self)
         self.rebound: dict[int, Rebinding] = {}
         self.restorer: threading.Timer | None = None
 
@@ -77,11 +77,14 @@ class X11Desktop(PointerInput):
             self.tap_button(pressed)
 
     def release_all(self) -> None:
-        self.release_buttons()
-        with self.held_keys_lock:
-            held = list(self.held_keys)
-        self.release_keys(held)
-        self.restore_all()
+        with ExitStack() as cleanup:
+            cleanup.callback(self.restore_all)
+            cleanup.callback(self.release_chord)
+            self.release_buttons()
+
+    def release_chord(self) -> None:
+        with self.lock:
+            self.chord.release_all()
 
     def type_text(self, text: str, stopped: threading.Event) -> None:
         for index, character in enumerate(text):
@@ -89,7 +92,7 @@ class X11Desktop(PointerInput):
                 return
             keysym = character_keysym(character, index)
             try:
-                self.press_keysyms([keysym])
+                self.press_keysyms([keysym], stopped)
             except KeyUnavailable as failure:
                 raise cannot_type(character, index) from failure
 
@@ -101,32 +104,27 @@ class X11Desktop(PointerInput):
         if stopped.is_set():
             return
         try:
-            self.press_keysyms(keysyms)
+            self.press_keysyms(keysyms, stopped)
         except KeyUnavailable as failure:
             raise ValueError(f"cannot press {list(keys)!r}: {failure}") from failure
 
-    def press_keysyms(self, keysyms: list[int]) -> None:
-        while True:
+    def press_keysyms(self, keysyms: list[int], stopped: threading.Event) -> None:
+        while not stopped.is_set():
             with self.lock:
                 try:
                     keycodes = [keycode for keysym in keysyms for keycode in self.keycodes_for(keysym)]
                 except MustWait as wait:
                     pause = wait.seconds
                 else:
-                    self.press_keycodes(keycodes)
+                    self.chord.play(keycodes, stopped)
                     return
-            time.sleep(pause)
+            stopped.wait(pause)
 
-    def press_keycodes(self, keycodes: list[int]) -> None:
-        pressed: list[int] = []
-        try:
-            for keycode in keycodes:
-                self.send(X.KeyPress, keycode)
-                with self.held_keys_lock:
-                    self.held_keys.append(keycode)
-                pressed.append(keycode)
-        finally:
-            self.release_keys(pressed)
+    def press(self, key: int) -> None:
+        self.send(X.KeyPress, key)
+
+    def release(self, key: int) -> None:
+        self.send(X.KeyRelease, key)
 
     def keycodes_for(self, keysym: int) -> list[int]:
         keymap = self.read_keymap()
@@ -263,16 +261,3 @@ class X11Desktop(PointerInput):
             self.press_button(BUTTONS[change.button])
         else:
             self.release_button(BUTTONS[change.button])
-
-    def release_keys(self, keycodes: list[int]) -> None:
-        with ExitStack() as releases:
-            for keycode in keycodes:
-                releases.callback(self.release_key, keycode)
-
-    def release_key(self, keycode: int) -> None:
-        try:
-            self.send(X.KeyRelease, keycode)
-        finally:
-            with self.held_keys_lock:
-                if keycode in self.held_keys:
-                    self.held_keys.remove(keycode)

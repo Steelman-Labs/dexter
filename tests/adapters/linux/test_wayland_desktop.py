@@ -226,7 +226,7 @@ def test_a_failure_halfway_through_a_shortcut_releases_the_pressed_keys(rig):
     with pytest.raises(OSError, match="bus gone"):
         desktop.press_keys(["ctrl", "a"], Event())
     assert summary(bus) == [("key", 0xFFE3, 1), ("key", 0xFFE3, 0)]
-    assert desktop.held_keysyms == []
+    assert desktop.chord.held == []
 
 
 def test_a_revoked_session_refuses_input_with_permission_missing(rig):

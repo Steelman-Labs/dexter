@@ -18,6 +18,7 @@ from dexter_client.config import (
     WAIT_POLL_S,
 )
 from dexter_client.errors import PointerFailed
+from dexter_client.keyboard import require_key_names
 from dexter_client.mouse import ButtonName, require_click_count
 from vla_client.screen import Desktop, ScreenPoint
 from vla_client.session import EndRule, PointerEnd, PointerHow, Session, View, require_pointer_tries
@@ -144,12 +145,8 @@ class Key(Action):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if isinstance(self.keys, str):
-            raise TypeError("keys must be a list of key names, not one string")
-        keys = tuple(self.keys)
-        if not keys or not all(isinstance(key, str) and key for key in keys):
-            raise ValueError("keys must be a non-empty list of non-empty key names")
-        object.__setattr__(self, "keys", keys)
+        require_key_names(self.keys)
+        object.__setattr__(self, "keys", tuple(self.keys))
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
         controls.session.send_keys(list(self.keys), stopped)

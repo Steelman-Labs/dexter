@@ -149,7 +149,7 @@ def test_an_empty_shortcut_is_an_error():
 def test_held_keys_are_released_once():
     keys = PressedKeys()
     keyboard = Keyboard(keys, SentKeys())
-    keyboard.held.append(Key.ctrl)
+    keyboard.chord.held.append(Key.ctrl)
     keyboard.release_held()
     keyboard.release_held()
     assert keys.events == [("release", Key.ctrl)]

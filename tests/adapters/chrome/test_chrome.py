@@ -191,3 +191,13 @@ def test_invalid_click_count_does_not_move_the_pointer(site):
         with pytest.raises(ValueError, match="count"):
             desk.click(ScreenPoint(30, 30), "left", 4, threading.Event())
         assert desk.position() == original
+
+
+def test_chrome_rejects_an_empty_chord_before_input(site):
+    adapter = ChromeAdapter(site, (1512, 982))
+    with adapter.permissions():
+        desk = adapter.desktop()
+        with pytest.raises(ValueError, match="no keys"):
+            desk.require_keys([])
+        with pytest.raises(ValueError, match="no keys"):
+            desk.press_keys([], threading.Event())
