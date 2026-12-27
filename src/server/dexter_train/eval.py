@@ -21,12 +21,12 @@ METRIC_NAMES = ("pointer", "gesture", "status")
 
 
 def pointer_correct(pred_xy: torch.Tensor, target_xy: torch.Tensor, threshold: float = POINTER_THRESHOLD) -> bool:
-    distance = (pred_xy.float() - target_xy.float()).norm()
+    distance = (pred_xy.float() - target_xy.float().to(pred_xy.device)).norm()
     return bool(distance <= threshold + FP_TOLERANCE)
 
 
 def expected_calibration(probs: torch.Tensor, labels: torch.Tensor, bins: int = ECE_BINS) -> float:
-    probs = probs.detach().float()
+    probs = probs.detach().float().cpu()
     confidence, prediction = probs.max(dim=-1)
     correct = (prediction == labels).float()
     ece = torch.tensor(0.0)

@@ -18,6 +18,18 @@ def test_pointer_correct_uses_l2_threshold():
     assert not pointer_correct(beyond, inside, 0.05)
 
 
+@pytest.mark.skipif(
+    not torch.backends.mps.is_available(), reason="MPS device unavailable"
+)
+def test_pointer_correct_across_devices():
+    pred = torch.tensor([0.5, 0.5], device="mps")
+    target = torch.tensor([0.5, 0.5])
+    assert pointer_correct(pred, target)
+    assert expected_calibration(
+        torch.tensor([[0.0, 1.0]], device="mps"), torch.tensor([1])
+    ) == 0.0
+
+
 def test_expected_calibration_extremes():
     perfect = torch.tensor([[0.0, 1.0]])
     assert expected_calibration(perfect, torch.tensor([1])) == 0.0
