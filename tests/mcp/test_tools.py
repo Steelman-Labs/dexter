@@ -15,10 +15,11 @@ import pytest
 from mcp.client.stdio import stdio_client
 from PIL import Image
 
+from dexter_adapter_chrome import OpenUrl
 from dexter_client import Ended, KeyRefused, Report, StepResult, StepStatus, TakeoverLost, UserTookControl
 from dexter_client.actions import Click, Step
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
-from dexter_mcp.render import build_content, shown_action
+from dexter_mcp.render import build_content, result_line, shown_action
 from dexter_mcp.tools import TOOL_DEFINITIONS, KeyRefusedError, Pixels, PointerSpec, SessionTools, WaitSpec
 from dexter_setup.settings import Settings
 from mcp import ClientSession, StdioServerParameters
@@ -598,3 +599,9 @@ def test_hidden_chrome_through_stdio(tmp_path):
         finally:
             site.shutdown()
             worker.join()
+
+
+def test_stopped_navigation_never_claims_the_page_opened():
+    step = Step("go", OpenUrl("https://example.org/", id="go"))
+    stopped = StepResult(step, StepStatus.STOPPED, None, None, 0)
+    assert result_line(stopped, None, held=False) == "stopped"

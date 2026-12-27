@@ -166,7 +166,7 @@ def result_line(result: StepResult, frame: Frame | None, *, held: bool) -> str:
     if result.status is StepStatus.STOPPED:
         if result.error is not None:
             return f"stopped, {error_line(result.error, frame)}"
-        return "stopped" if isinstance(action, Wait) else done_line(action, result.value, frame)
+        return "stopped" if isinstance(action, (Wait, OpenUrl)) else done_line(action, result.value, frame)
     line = error_line(result.error, frame)
     return f"{line}; the batch is held at {result.id}" if held else line
 

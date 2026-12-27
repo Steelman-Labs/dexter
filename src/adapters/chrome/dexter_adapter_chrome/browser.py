@@ -84,8 +84,8 @@ class Browser:
         self.cdp.on("Page.windowOpen", self.new_tab)
         self.cdp.on("Page.screencastFrame", self.frame)
         await self.page.mouse.move(self.cursor.x, self.cursor.y)
+        self.painted = asyncio.Event()
         await self.navigate(url, Event())
-        await self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": JPEG_QUALITY})
 
     def new_tab(self, event):
         self.fail("A new tab opened. Background mode supports only one tab.")
@@ -106,10 +106,20 @@ class Browser:
             if not stopped.is_set():
                 raise
         if not stopped.is_set():
-            self.jpeg = await self.page.screenshot(type="jpeg", quality=JPEG_QUALITY, timeout=REQUEST_TIMEOUT_S * 1000)
+            await self.refresh(stopped)
 
+    async def refresh(self, stopped):
+        if self.jpeg is not None:
+            await self.cdp.send("Page.stopScreencast")
+        self.painted.clear()
+        await self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": JPEG_QUALITY})
+        async with asyncio.timeout(REQUEST_TIMEOUT_S):
+            while not self.painted.is_set() and not stopped.is_set():
+                self.check()
+                await asyncio.sleep(WAIT_POLL_S)
     async def frame(self, event):
         self.jpeg = base64.b64decode(event["data"])
+        self.painted.set()
         try:
             await self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
         except Error as error:

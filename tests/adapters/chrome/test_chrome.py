@@ -129,3 +129,34 @@ def test_stop_interrupts_navigation(site):
         finally:
             release.set()
             slow.shutdown()
+
+
+def test_navigation_does_not_wait_for_web_fonts(site):
+    pending = threading.Event()
+    release = threading.Event()
+
+    class SlowFont(Site):
+        def do_GET(self):
+            if self.path == "/font":
+                pending.set()
+                release.wait(10)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<style>@font-face{font-family:slow;src:url('/font')}body{font-family:slow}</style>Text")
+
+    adapter = ChromeAdapter(site, (1512, 982))
+    with (
+        ThreadingHTTPServer(("127.0.0.1", 0), SlowFont) as slow,
+        FakeSessionServer() as model,
+        connect(adapter, ServerAddress(model.url, None)) as session,
+    ):
+        threading.Thread(target=slow.serve_forever, daemon=True).start()
+        try:
+            batch = session.submit([OpenUrl(f"http://127.0.0.1:{slow.server_port}/")])
+            assert pending.wait(5)
+            assert wait_until(lambda: batch.progress().status is BatchStatus.COMPLETE, timeout_s=2)
+        finally:
+            release.set()
+            slow.shutdown()
