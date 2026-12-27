@@ -21,7 +21,7 @@ from dexter_client.errors import PointerFailed
 from dexter_client.keyboard import validate_key_names
 from dexter_client.mouse import ButtonName, require_click_count
 from dexter_client.navigation import require_navigation, require_web_url
-from vla_client.screen import Desktop, ScreenPoint
+from vla_client.screen import InputSurface, ScreenPoint
 from vla_client.session import EndRule, PointerEnd, PointerHow, Session, View, require_pointer_tries
 from vla_client.trace import PointerTrace
 from vla_protocol import Rect
@@ -53,7 +53,7 @@ BUTTONS = ("left", "right")
 @dataclass(frozen=True)
 class Controls:
     session: Session
-    desktop: Desktop
+    surface: InputSurface
     trace_dir: Path | None = None
 
 
@@ -164,7 +164,7 @@ class OpenUrl(Action):
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
         if not stopped.is_set():
-            require_navigation(controls.desktop).open_url(self.url, stopped)
+            require_navigation(controls.surface).open_url(self.url, stopped)
 
 
 @dataclass(frozen=True)
@@ -212,7 +212,7 @@ class Click(Action):
         require_click_count(self.count)
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
-        controls.desktop.click(self.at, self.button, self.count, stopped)
+        controls.surface.click(self.at, self.button, self.count, stopped)
 
 
 @dataclass(frozen=True)
@@ -227,7 +227,7 @@ class Drag(Action):
         require_point("end", self.end)
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
-        controls.desktop.drag(self.start, self.end, stopped)
+        controls.surface.drag(self.start, self.end, stopped)
 
 
 @dataclass(frozen=True)
@@ -240,7 +240,7 @@ class Move(Action):
         require_point("to", self.to)
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
-        controls.desktop.move(self.to, stopped)
+        controls.surface.move(self.to, stopped)
 
 
 @dataclass(frozen=True)

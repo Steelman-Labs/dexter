@@ -13,7 +13,7 @@ from dexter_adapter_mac.permissions import MacPermissions
 from dexter_client.adapter import Adapter
 from dexter_client.file_lock import FileScreenLock
 from dexter_client.permissions import Permissions
-from vla_client.screen import Desktop
+from vla_client.screen import InputSurface
 from vla_protocol import Platform
 
 
@@ -29,7 +29,7 @@ def test_the_mac_adapter_satisfies_the_adapter_contract(mac):
 
 def test_the_desktop_is_one_shared_mac_desktop(mac):
     assert isinstance(mac.desktop(), MacDesktop)
-    assert isinstance(mac.desktop(), Desktop)
+    assert isinstance(mac.desktop(), InputSurface)
     assert mac.desktop() is mac.desktop()
 
 

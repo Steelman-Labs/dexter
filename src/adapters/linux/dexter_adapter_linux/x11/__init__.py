@@ -6,7 +6,7 @@ from dexter_adapter_linux.lock import screen_lock
 from dexter_client.adapter import MouseWatch, UserMouseHandler, WatchFailureHandler
 from dexter_client.file_lock import FileScreenLock
 from dexter_client.permissions import Permissions
-from vla_client.screen import Desktop, FrameSource
+from vla_client.screen import FrameSource, InputSurface
 from vla_protocol import Platform
 
 __all__ = ["X11Adapter"]
@@ -22,7 +22,7 @@ class X11Adapter:
     def name(self) -> Platform:
         return Platform.LINUX
 
-    def desktop(self) -> Desktop:
+    def desktop(self) -> InputSurface:
         return backend("desktop").X11Desktop()
 
     def capture(self) -> FrameSource:

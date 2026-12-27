@@ -54,7 +54,7 @@ from vla_client.screen import (
     CaptureLost,
     CaptureRestart,
     CursorExecutor,
-    Desktop,
+    InputSurface,
     FrameSource,
     MouseButton,
     MouseCommand,
@@ -1320,7 +1320,7 @@ class Play:
         self,
         connection: Connection,
         config: ServerConfigMessage,
-        desktop: Desktop,
+        surface: InputSurface,
         frames: FrameSource,
         rect: Rect,
         instruction: str,
@@ -1335,7 +1335,7 @@ class Play:
     ):
         self.connection = connection
         self.config = config
-        self.desktop = desktop
+        self.surface = surface
         self.frames = frames
         self.instruction = instruction
         self.session_id = session_id
@@ -1347,7 +1347,7 @@ class Play:
         self.first_answer_at: float | None = None
         self.ending: PointerHow | None = None
         self.ending_frame: int | None = None
-        self.player = StepPlayer(config, rect, desktop, end_rule, view=view)
+        self.player = StepPlayer(config, rect, surface, end_rule, view=view)
         self.trace = trace
         self.traced_presses = 0
         self.traced_scrolls = 0
@@ -1464,7 +1464,7 @@ class Play:
             self.player.end_requests()
 
     def capture(self, frame: int, captured_at: float) -> None:
-        sample = self.player.observe(frame, self.desktop.position())
+        sample = self.player.observe(frame, self.surface.position())
         jpeg = self.frames.newest(self.capture_rect)
         restarts = self.frames.restarts()
         if len(restarts) > self.restarts_seen:
@@ -1517,7 +1517,7 @@ class Play:
             try:
                 self.player.release_held()
             finally:
-                self.desktop.release_all()
+                self.surface.release_all()
         except Exception as failed:
             cause = failed
             raise
@@ -1615,7 +1615,7 @@ class ThinSession:
     def __init__(
         self,
         endpoint: EndpointSource,
-        desktop: Desktop,
+        surface: InputSurface,
         frames: FrameSource,
         platform: Platform,
         package_version: str,
@@ -1623,7 +1623,7 @@ class ThinSession:
     ):
         self.link_loss = link_loss
         self.endpoint = endpoint
-        self.desktop = desktop
+        self.surface = surface
         self.frames = frames
         self.platform = platform
         self.package_version = package_version
@@ -1654,7 +1654,7 @@ class ThinSession:
             threading.Thread(target=target, name=name, daemon=True).start()
 
     def main_display(self) -> Rect:
-        displays = self.desktop.display_rects()
+        displays = self.surface.display_rects()
         if not displays:
             raise RuntimeError("no display found")
         return displays[0]
@@ -1675,7 +1675,7 @@ class ThinSession:
             link, self.link = self.link, None
         self.cancelled.set()
         self.cleanup_errors = []
-        for step in (self.frames.stop, self.desktop.release_all, partial(self.close_link, link), self.endpoint.close):
+        for step in (self.frames.stop, self.surface.release_all, partial(self.close_link, link), self.endpoint.close):
             try:
                 step()
             except Exception as error:
@@ -1695,7 +1695,7 @@ class ThinSession:
             playing = self.play is not None and not self.play.ended
         steps = [partial(self.close_link, link), self.endpoint.close]
         if playing:
-            steps.insert(0, self.desktop.release_all)
+            steps.insert(0, self.surface.release_all)
         for step in steps:
             try:
                 step()
@@ -1856,7 +1856,7 @@ class ThinSession:
     def window_rects(self, opened: Rect) -> list[Rect]:
         display = self.require_display()
         rects: list[Rect] = []
-        for window in sizeable(list(self.desktop.list_windows())):
+        for window in sizeable(list(self.surface.list_windows())):
             try:
                 rect = visible_part(window.rect, display)
             except Refused as refused:
@@ -1889,10 +1889,10 @@ class ThinSession:
             return display
         if isinstance(view, Rect):
             return require_inside(view, display)
-        for window in self.desktop.list_windows():
+        for window in self.surface.list_windows():
             if window.id == view:
                 return visible_part(window.rect, display)
-        listed = "; ".join(f"{window.id}: {window.label}" for window in self.desktop.list_windows())
+        listed = "; ".join(f"{window.id}: {window.label}" for window in self.surface.list_windows())
         raise Refused(f"window {view} is not visible; visible windows: {listed}")
 
     def play_pointer(
@@ -2053,7 +2053,7 @@ class ThinSession:
         return Play(
             link.connection,
             served_config(link.connection),
-            self.desktop,
+            self.surface,
             self.frames,
             capture,
             instruction,
@@ -2088,17 +2088,17 @@ class ThinSession:
 
     def send_keys(self, keys: list[str], stopped: threading.Event) -> None:
         self.require_live("press_key")
-        self.desktop.press_keys(keys, stopped)
+        self.surface.press_keys(keys, stopped)
 
     def type_text(self, text: str, stopped: threading.Event) -> None:
         self.require_live("type")
-        self.desktop.type_text(text, stopped)
+        self.surface.type_text(text, stopped)
 
     def scroll(self, x: float, y: float, notches: int, stopped: threading.Event) -> None:
         self.require_live("scroll")
         if stopped.is_set():
             return
-        self.desktop.apply(MouseCommand(ScreenPoint(round(x), round(y)), False, False, notches))
+        self.surface.apply(MouseCommand(ScreenPoint(round(x), round(y)), False, False, notches))
 
     def frame(self, view: View | None) -> bytes:
         phase = self.state().phase

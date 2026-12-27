@@ -4,7 +4,7 @@ import pytest
 
 from dexter_client.permissions import Permissions
 from tests.adapters.linux.x11_support import require_display
-from vla_client.screen import Desktop, PixelFrameSource
+from vla_client.screen import InputSurface, PixelFrameSource
 
 
 @pytest.fixture
@@ -16,7 +16,7 @@ def adapter():
 def test_the_adapter_hands_out_a_working_desktop_and_frame_source(adapter):
     desktop, source = adapter.desktop(), adapter.capture()
 
-    assert isinstance(desktop, Desktop)
+    assert isinstance(desktop, InputSurface)
     assert isinstance(source, PixelFrameSource)
     source.start(desktop.display_rects()[0])
     try:

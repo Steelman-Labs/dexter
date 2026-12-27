@@ -221,9 +221,9 @@ class Player:
     def require_supported_actions(self, actions: Sequence[Action]) -> None:
         for action in actions:
             if isinstance(action, OpenUrl):
-                require_navigation(self.controls.desktop)
+                require_navigation(self.controls.surface)
             elif isinstance(action, Key):
-                self.controls.desktop.require_keys(action.keys)
+                self.controls.surface.require_keys(action.keys)
 
     def edit(self, batch: Batch, change: Change, *, stop: bool, keep_hold: bool = False) -> EditResult:
         self.require_supported_actions(change.set)

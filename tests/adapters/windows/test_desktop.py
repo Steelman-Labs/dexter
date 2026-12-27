@@ -13,7 +13,7 @@ from dexter_adapter_windows import win32
 from dexter_adapter_windows.config import INJECTED_MARKER
 from dexter_adapter_windows.desktop import Layout, Monitor, Pointer, WindowsDesktop, absolute_axis, read_layout
 from dexter_client.mouse import DRAG_STEPS
-from vla_client.screen import Desktop, MouseCommand, ScreenPoint, WindowInfo
+from vla_client.screen import InputSurface, MouseCommand, ScreenPoint, WindowInfo
 from vla_protocol import Rect
 
 SCALES = (1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0)
@@ -188,7 +188,7 @@ def desktop_with(pointer: FakePointer) -> WindowsDesktop:
 
 
 def test_the_windows_desktop_satisfies_the_desktop_contract():
-    assert isinstance(desktop_with(FakePointer()), Desktop)
+    assert isinstance(desktop_with(FakePointer()), InputSurface)
 
 
 def test_a_click_count_out_of_range_sends_nothing():

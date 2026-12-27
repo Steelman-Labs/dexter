@@ -198,7 +198,7 @@ def test_a_play_that_must_end_between_two_clicks_replays_no_second_press(rig, mo
         play = opened.start("double-click")
         opened.arrive([LEFT_DOWN, OPEN, LEFT_DOWN, OPEN], read=0)
         deadline = time.monotonic() + 0.5
-        apply = opened.desktop.mouse.apply
+        apply = opened.surface.mouse.apply
 
         def falls_behind(command) -> None:
             apply(command)
@@ -209,13 +209,13 @@ def test_a_play_that_must_end_between_two_clicks_replays_no_second_press(rig, mo
             else:
                 time.sleep(max(0.0, deadline - time.monotonic()))
 
-        monkeypatch.setattr(opened.desktop.mouse, "apply", falls_behind)
+        monkeypatch.setattr(opened.surface.mouse, "apply", falls_behind)
         opened.now = 2.5 / HZ
         play.run_frames(opened.stopped, deadline if how is PointerHow.TIMED_OUT else None)
         end = opened.finished()
     assert isinstance(end, PointerEnd), end
     assert (end.how, len(end.presses)) == (how, 1)
-    assert [command.left_down for command in opened.desktop.mouse.applied] == [True, False]
+    assert [command.left_down for command in opened.surface.mouse.applied] == [True, False]
 
 
 def test_a_late_release_still_plays_after_a_stop():

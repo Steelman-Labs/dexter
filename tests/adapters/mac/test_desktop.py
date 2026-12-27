@@ -10,7 +10,7 @@ from dexter_adapter_mac.config import TYPE_KEY_GAP_S
 from dexter_client import mouse
 from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
 from tests.adapters.mac.mac_events import Recorder, click_state_of, kind_of, point_of
-from vla_client.screen import ButtonName, Desktop, MouseCommand, ScreenPoint
+from vla_client.screen import ButtonName, InputSurface, MouseCommand, ScreenPoint
 
 LEFT_DOWN, LEFT_UP = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp
 RIGHT_DOWN, RIGHT_UP = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp
@@ -37,7 +37,7 @@ def desktop(monkeypatch, posted):
 
 
 def test_the_mac_desktop_satisfies_the_desktop_contract(desktop):
-    assert isinstance(desktop, Desktop)
+    assert isinstance(desktop, InputSurface)
 
 
 def test_move_posts_one_moved_event_at_the_point(desktop, posted):

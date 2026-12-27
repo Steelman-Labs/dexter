@@ -1,17 +1,23 @@
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from threading import Event, Lock
 from typing import Protocol, runtime_checkable
 
-from dexter_client.errors import ScreenBusy
+from dexter_client.errors import ScreenBusy, SessionError
+from dexter_client.navigation import require_web_url
+from dexter_client.page import PageInput
 from dexter_client.permissions import Permissions
-from vla_client.screen import Desktop, FrameSource
-from vla_protocol import Platform
+from vla_client.screen import FrameSource, InputSurface
+from vla_protocol import Platform, Rect
 
 __all__ = [
     "Holder",
     "MouseWatch",
     "Adapter",
+    "DesktopAdapter",
+    "PageAdapter",
     "ScreenBusy",
     "ScreenLock",
     "UserMouseHandler",
@@ -39,12 +45,12 @@ class ScreenLock(Protocol):
 
 
 @runtime_checkable
-class Adapter(Protocol):
+class DesktopAdapter(Protocol):
 
     @property
     def name(self) -> Platform: ...
 
-    def desktop(self) -> Desktop: ...
+    def desktop(self) -> InputSurface: ...
 
     def capture(self) -> FrameSource: ...
 
@@ -53,3 +59,29 @@ class Adapter(Protocol):
     def screen_lock(self) -> ScreenLock: ...
 
     def permissions(self) -> AbstractContextManager[Permissions]: ...
+
+
+class PageAdapter(ABC):
+    name: Platform
+
+    def __init__(self, start_url: str, size: tuple[int, int]) -> None:
+        self.start_url = require_web_url(start_url)
+        self.display = Rect(0, 0, *size)
+        self.lock = Lock()
+
+    @abstractmethod
+    def launch(self) -> AbstractContextManager[PageInput]: ...
+
+    @contextmanager
+    def open_page(self) -> Iterator[PageInput]:
+        if not self.lock.acquire(blocking=False):
+            raise SessionError("This adapter is already in use. Close its session first.")
+        try:
+            with self.launch() as page:
+                page.open_url(self.start_url, Event())
+                yield page
+        finally:
+            self.lock.release()
+
+
+Adapter = DesktopAdapter | PageAdapter

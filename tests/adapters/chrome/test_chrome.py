@@ -8,7 +8,9 @@ from PIL import Image
 
 from dexter_adapter_chrome import ChromeAdapter
 from dexter_adapter_chrome import browser as browser_module
+from dexter_adapter_chrome.input import CHROME_KEY_NAMES
 from dexter_client import BatchStatus, OpenUrl, ScreenPoint, ServerAddress, connect
+from dexter_client.page import PAGE_KEYS
 from tests.client.fake_helpers import wait_until
 from tests.interfaces.protocol_fakes import FakeSessionServer, release_after_first_image
 from vla_client.screen import CaptureLost, MouseCommand
@@ -42,10 +44,8 @@ def site():
 
 def test_chrome(site):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions() as access:
-        assert not access.missing()
-        desk = adapter.desktop()
-        frames = adapter.capture()
+    with adapter.open_page() as desk:
+        frames = desk.browser
         frames.start(desk.display_rects()[0])
         stopped = threading.Event()
         desk.click(ScreenPoint(30, 30), "left", 1, stopped)
@@ -83,14 +83,12 @@ def test_model_click_and_navigation(site):
         result = session.submit([OpenUrl(site + "next")]).wait()
         assert result.status is BatchStatus.COMPLETE
         assert session.windows()[0].title == "Start"
-    with pytest.raises(RuntimeError, match="permissions"):
-        adapter.desktop()
+    assert not adapter.lock.locked()
 
 
 def test_popup_ends_session(site):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        desk = adapter.desktop()
+    with adapter.open_page() as desk:
         with pytest.raises(CaptureLost, match="new tab"):
             desk.click(ScreenPoint(20, 90), "left", 1, threading.Event())
         before = desk.position()
@@ -101,8 +99,7 @@ def test_popup_ends_session(site):
 
 def test_model_double_click(site):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        desk = adapter.desktop()
+    with adapter.open_page() as desk:
         for down in (True, False, True, False):
             desk.apply(MouseCommand(ScreenPoint(30, 30), down, False, 0))
         assert desk.list_windows()[0].title == "Double"
@@ -168,8 +165,7 @@ def test_navigation_does_not_wait_for_web_fonts(site):
 
 def test_select_by_keyboard_when_the_native_menu_is_missing_from_frames(site):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        desk = adapter.desktop()
+    with adapter.open_page() as desk:
         stopped = threading.Event()
         desk.click(ScreenPoint(30, 170), "left", 1, stopped)
         desk.press_keys(["r"], stopped)
@@ -179,16 +175,15 @@ def test_select_by_keyboard_when_the_native_menu_is_missing_from_frames(site):
 
 def test_full_frame_preserves_chrome_jpeg(site):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        frames = adapter.capture()
+    with adapter.open_page() as desk:
+        frames = desk.browser
         frames.run(frames.cdp.send("Page.stopScreencast"))
         assert frames.newest(adapter.display) == frames.jpeg
 
 
 def test_invalid_click_count_does_not_move_the_pointer(site):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        desk = adapter.desktop()
+    with adapter.open_page() as desk:
         original = desk.position()
         with pytest.raises(ValueError, match="count"):
             desk.click(ScreenPoint(30, 30), "left", 4, threading.Event())
@@ -197,8 +192,7 @@ def test_invalid_click_count_does_not_move_the_pointer(site):
 
 def test_chrome_rejects_an_empty_chord_before_input(site):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        desk = adapter.desktop()
+    with adapter.open_page() as desk:
         with pytest.raises(ValueError, match="no keys"):
             desk.require_keys([])
         with pytest.raises(ValueError, match="no keys"):
@@ -207,22 +201,22 @@ def test_chrome_rejects_an_empty_chord_before_input(site):
 
 def test_typing_a_newline_submits_the_focused_form(site):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        browser = adapter.capture()
+    with adapter.open_page() as desk:
+        browser = desk.browser
         browser.run(
             browser.page.set_content(
                 """<form onsubmit="document.title=this.q.value;return false"><input name=q></form>"""
             )
         )
         browser.run(browser.page.focus("input"))
-        adapter.desktop().type_text("café\r\n", threading.Event())
-        assert adapter.desktop().list_windows()[0].title == "café"
+        desk.type_text("café\r\n", threading.Event())
+        assert desk.list_windows()[0].title == "café"
 
 
 def test_unresponsive_page_fails_the_stream(site, monkeypatch):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        browser = adapter.capture()
+    with adapter.open_page() as desk:
+        browser = desk.browser
         monkeypatch.setattr(browser_module, "REQUEST_TIMEOUT_S", 0.05)
         with pytest.raises(CaptureLost, match="timed out"):
             browser.run(asyncio.sleep(0.5))
@@ -232,8 +226,8 @@ def test_unresponsive_page_fails_the_stream(site, monkeypatch):
 
 def test_navigation_captures_the_new_page_even_without_a_stream_update(site):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        browser = adapter.capture()
+    with adapter.open_page() as desk:
+        browser = desk.browser
         browser.run(browser.page.evaluate("document.body.style.background = 'red'"))
 
         def green_channel():
@@ -247,8 +241,8 @@ def test_navigation_captures_the_new_page_even_without_a_stream_update(site):
 
 def test_a_navigation_timeout_does_not_disable_an_open_browser(site, monkeypatch):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        browser = adapter.capture()
+    with adapter.open_page() as desk:
+        browser = desk.browser
 
         async def late(*args, **kwargs):
             await asyncio.sleep(browser_module.REQUEST_TIMEOUT_S)
@@ -259,13 +253,12 @@ def test_a_navigation_timeout_does_not_disable_an_open_browser(site, monkeypatch
             patch.setattr(browser.page, "goto", late)
             with pytest.raises(RuntimeError, match="navigation deadline"):
                 browser.open_url(site, threading.Event())
-        assert adapter.desktop().list_windows()[0].title == "Start"
+        assert desk.list_windows()[0].title == "Start"
 
 
 def test_a_failed_click_still_records_the_successful_move(site, monkeypatch):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        desk = adapter.desktop()
+    with adapter.open_page() as desk:
 
         async def failed(*args, **kwargs):
             raise browser_module.Error("click failed")
@@ -279,8 +272,7 @@ def test_a_failed_click_still_records_the_successful_move(site, monkeypatch):
 
 def test_stop_after_moving_prevents_the_click(site, monkeypatch):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        desk = adapter.desktop()
+    with adapter.open_page() as desk:
         stopped = threading.Event()
         move = desk.send_motion
 
@@ -295,16 +287,16 @@ def test_stop_after_moving_prevents_the_click(site, monkeypatch):
 
 def test_a_corrupt_stream_update_fails_instead_of_freezing(site):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        browser = adapter.capture()
+    with adapter.open_page() as desk:
+        browser = desk.browser
         with pytest.raises(CaptureLost, match="frame"):
             browser.run(browser.frame({"data": "not base64!", "sessionId": 0}))
 
 
 def test_failed_capture_after_navigation_never_serves_the_old_page(site, monkeypatch):
     adapter = ChromeAdapter(site, (1512, 982))
-    with adapter.permissions():
-        browser = adapter.capture()
+    with adapter.open_page() as desk:
+        browser = desk.browser
         original = browser.cdp.send
 
         async def send(method, params=None):
@@ -323,3 +315,7 @@ def test_failed_capture_after_navigation_never_serves_the_old_page(site, monkeyp
 def test_refuse_malformed_web_address_before_launch(address):
     with pytest.raises(ValueError, match="Port out of range|control characters|hostname"):
         ChromeAdapter(address, (1512, 982))
+
+
+def test_all_advertised_page_keys_have_a_playwright_mapping():
+    assert set(PAGE_KEYS) == set(CHROME_KEY_NAMES)

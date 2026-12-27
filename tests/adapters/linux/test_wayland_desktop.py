@@ -6,7 +6,7 @@ import pytest
 
 from dexter_client.permissions import PermissionMissing
 from tests.adapters.linux.wayland_fakes import FakeBus, MemoryStore, child_command, wl
-from vla_client.screen import Desktop, MouseCommand, ScreenPoint
+from vla_client.screen import InputSurface, MouseCommand, ScreenPoint
 from vla_protocol import Rect
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the Wayland backend needs a POSIX system")
@@ -45,7 +45,7 @@ def summary(bus):
 
 def test_the_desktop_satisfies_the_desktop_protocol(rig):
     desktop, _, _ = rig
-    assert isinstance(desktop, Desktop)
+    assert isinstance(desktop, InputSurface)
     assert desktop.display_rects() == (Rect(100, 50, 1280, 800),)
     assert desktop.list_windows() == ()
 

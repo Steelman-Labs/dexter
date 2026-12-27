@@ -1,7 +1,7 @@
 import sys
 
-from dexter_adapter_chrome import CHROME_KEY_NAMES
 from dexter_client.keyboard import NAMED_KEYS
+from dexter_client.page import PAGE_KEYS
 from dexter_setup.local_server import LOCAL_IDLE_STOP_MIN, ServerStart
 from dexter_setup.settings import DEFAULT_OWN_URL
 
@@ -148,7 +148,7 @@ CANCELLED = "Setup was cancelled. Nothing was saved."
 
 DEFAULT_WAIT_S = 10.0
 BACKGROUND_KEYS = (
-    f'Background keys are printable ASCII characters or {", ".join(CHROME_KEY_NAMES)}.'
+    f'Background keys are printable ASCII characters or {", ".join(PAGE_KEYS)}.'
 )
 INSTRUCTIONS = f"""Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
 model moves the real mouse for pointer actions, and you can also click, drag, move and scroll by pixel yourself.

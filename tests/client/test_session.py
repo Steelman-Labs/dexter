@@ -12,6 +12,7 @@ import dexter_client
 import dexter_client.session as session_module
 from dexter_client import (
     BatchStatus,
+    Change,
     Click,
     Drag,
     Ended,
@@ -1070,3 +1071,10 @@ def test_unsupported_navigation_rejects_the_whole_batch(opened, fake_adapter):
     with pytest.raises(Refused, match='background'):
         opened.submit([Type('must not type'), OpenUrl('https://example.org/')])
     assert not fake_adapter.fake_desktop.events
+
+def test_unsupported_navigation_cannot_stop_a_batch_on_edit(opened):
+    batch = opened.submit([Wait(10)])
+    with pytest.raises(Refused, match='background'):
+        batch.edit(Change(set=(OpenUrl('https://example.org/', id='go'),)), stop=True)
+    assert batch.progress().status is BatchStatus.RUNNING
+    opened.stop()

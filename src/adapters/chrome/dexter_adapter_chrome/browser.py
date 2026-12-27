@@ -28,12 +28,11 @@ class Browser:
         self.closing = False
 
     @contextmanager
-    def running(self, url):
+    def running(self):
         worker = Thread(target=self.loop.run_forever, daemon=True)
         worker.start()
         try:
             self.run(self.launch(), START_TIMEOUT_S + STOP_WITHIN_S)
-            self.open_url(url, Event())
             yield self
         finally:
             self.closing = True
@@ -97,6 +96,9 @@ class Browser:
         self.cdp.on("Page.windowOpen", self.new_tab)
         self.cdp.on("Page.screencastFrame", self.frame)
         await self.page.mouse.move(self.center.x, self.center.y)
+
+    def title(self) -> str:
+        return self.run(self.page.title())
 
     def open_url(self, url: str, stopped: Event) -> None:
         self.run(self.navigate(url, stopped), REQUEST_TIMEOUT_S + START_TIMEOUT_S)

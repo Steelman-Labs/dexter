@@ -21,7 +21,7 @@ from dexter_client.actions import (
     Scroll,
     Type,
 )
-from dexter_client.adapter import Adapter, MouseWatch
+from dexter_client.adapter import Adapter, MouseWatch, PageAdapter
 from dexter_client.address import ServerAddress
 from dexter_client.config import (
     DEFAULT_POINTER_TIMEOUT_S,
@@ -48,7 +48,7 @@ from dexter_client.mouse import ButtonName
 from dexter_client.permissions import Permission, ensure_permissions
 from dexter_client.player import Batch, Player
 from vla_client.config import KEY_REFUSED_STATUSES
-from vla_client.screen import Desktop, FrameSource, ScreenPoint, WindowInfo
+from vla_client.screen import FrameSource, InputSurface, ScreenPoint, WindowInfo
 from vla_client.session import (
     ENDED_PHASES,
     EndRule,
@@ -94,13 +94,13 @@ def package_version() -> str:
 def make_thin_session(
     adapter: Adapter,
     address: ServerAddress | None,
-    desktop: Desktop,
+    surface: InputSurface,
     frames: FrameSource,
     api: HostedApi | None,
     link_loss: LinkLoss,
 ) -> Session:
     endpoint = NoServer() if address is None else address.endpoint(api)
-    return ThinSession(endpoint, desktop, frames, adapter.name, package_version(), link_loss)
+    return ThinSession(endpoint, surface, frames, adapter.name, package_version(), link_loss)
 
 
 @dataclass(frozen=True)
@@ -149,7 +149,7 @@ class DexterSession:
         self.mouse_lock = threading.Lock()
         self.lifecycle = threading.RLock()
         self.teardown_lock = threading.Lock()
-        self.desktop: Desktop | None = None
+        self.surface: InputSurface | None = None
         self.watch: MouseWatch | None = None
         self.thin: Session | None = None
         self.player: Player | None = None
@@ -168,26 +168,40 @@ class DexterSession:
     def start(
         self, address: ServerAddress | None, prompt: Callable[[Permission], bool] | None, link_loss: LinkLoss
     ) -> None:
-        lock = self.adapter.screen_lock()
-        lock.acquire()
-        self.resources.add("screen lock", lambda: self.unlock(lock))
-        access = ExitStack()
-        permissions = access.enter_context(self.adapter.permissions())
-        self.resources.add("permissions", access.close)
-        ensure_permissions(permissions, prompt)
-        self.desktop = self.adapter.desktop()
-        self.resources.add("session access", self.close_thin)
-        self.resources.add("mouse watch", self.stop_watch)
-        self.resources.add("held input", self.release_input)
-        self.watch = self.adapter.watch_mouse(self.user_mouse, self.watch_failed)
+        frames = self.open_surface(prompt)
         self.require_not_ending()
         hosted = address is not None and address.hosted
         api = KeyWatchingApi(address.url, address.key, self.note_refusal) if hosted else None
-        self.thin = make_thin_session(self.adapter, address, self.desktop, self.adapter.capture(), api, link_loss)
+        self.thin = make_thin_session(self.adapter, address, self.surface, frames, api, link_loss)
         self.require_not_ending()
         self.thin.open()
         self.require_not_ending()
-        self.player = Player(Controls(self.thin, self.desktop), self.error_for, self.end_by, trace_dir=self.trace_dir)
+        self.player = Player(Controls(self.thin, self.surface), self.error_for, self.end_by, trace_dir=self.trace_dir)
+
+    def open_surface(self, prompt: Callable[[Permission], bool] | None) -> FrameSource:
+        access = ExitStack()
+        if isinstance(self.adapter, PageAdapter):
+            page = access.enter_context(self.adapter.open_page())
+            self.resources.add("page", access.close)
+            self.bind_surface(page)
+            return page.browser
+
+        lock = self.adapter.screen_lock()
+        lock.acquire()
+        self.resources.add("screen lock", lambda: self.unlock(lock))
+        permissions = access.enter_context(self.adapter.permissions())
+        self.resources.add("permissions", access.close)
+        ensure_permissions(permissions, prompt)
+        self.bind_surface(self.adapter.desktop())
+        self.watch = self.adapter.watch_mouse(self.user_mouse, self.watch_failed)
+        self.require_not_ending()
+        return self.adapter.capture()
+
+    def bind_surface(self, surface: InputSurface) -> None:
+        self.surface = surface
+        self.resources.add("session access", self.close_thin)
+        self.resources.add("mouse watch", self.stop_watch)
+        self.resources.add("held input", surface.release_all)
 
     def require_not_ending(self) -> None:
         with self.guard:
@@ -208,11 +222,8 @@ class DexterSession:
         if self.watch is not None:
             self.watch.stop()
 
-    def release_input(self) -> None:
-        self.desktop.release_all()
-
     def require_started(self) -> "DexterSession":
-        if self.desktop is None or self.thin is None or self.player is None:
+        if self.surface is None or self.thin is None or self.player is None:
             raise RuntimeError("the session is not open")
         return self
 
@@ -329,11 +340,11 @@ class DexterSession:
 
     def displays(self) -> tuple[Rect, ...]:
         self.require_live()
-        return self.require_started().desktop.display_rects()
+        return self.require_started().surface.display_rects()
 
     def windows(self) -> tuple[WindowInfo, ...]:
         self.require_live()
-        return self.require_started().desktop.list_windows()
+        return self.require_started().surface.list_windows()
 
     def view_rect(self, view: View) -> Rect:
         if isinstance(view, Rect):
@@ -366,9 +377,9 @@ class DexterSession:
 
     def require_keys(self, keys: Sequence[str]) -> None:
         self.require_live()
-        if self.desktop is None:
-            raise RuntimeError("the session has no desktop yet")
-        self.desktop.require_keys(keys)
+        if self.surface is None:
+            raise RuntimeError("the session has no input surface yet")
+        self.surface.require_keys(keys)
 
     def pause(self, reason: str) -> None:
         self.require_started().player.pause(reason)
