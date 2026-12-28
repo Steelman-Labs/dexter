@@ -7,7 +7,7 @@ from dexter_client.adapter import Adapter, MouseWatch, ScreenLock
 from dexter_client.permissions import Permission, Permissions
 from dexter_client.session import open_session
 from tests.client.fake_desktop import DISPLAY, FakeDesktop
-from vla_client.screen import Desktop, ScreenPoint
+from vla_client.screen import InputSurface, ScreenPoint
 from vla_protocol import Platform
 
 
@@ -38,7 +38,7 @@ class FakeAdapter:
     def __init__(self) -> None:
         self.fake_desktop = FakeDesktop()
 
-    def desktop(self) -> Desktop:
+    def desktop(self) -> InputSurface:
         return self.fake_desktop
 
     def capture(self):
@@ -58,7 +58,7 @@ class FakeAdapter:
 def test_fake_adapter_satisfies_the_contract():
     adapter = FakeAdapter()
     assert isinstance(adapter, Adapter)
-    assert isinstance(adapter.fake_desktop, Desktop)
+    assert isinstance(adapter.fake_desktop, InputSurface)
     with adapter.permissions() as permissions:
         assert isinstance(permissions, Permissions)
         assert permissions.missing() == []

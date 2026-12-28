@@ -16,6 +16,7 @@ dev = [
     "dexter-client",
     "dexter-interfaces",
     "dexter-adapter-linux",
+    "dexter-adapter-chrome",
     "dexter-adapter-mac",
     "dexter-mcp",
     "dexter-setup",
@@ -26,13 +27,14 @@ dev = [
 dexter-client = { workspace = true }
 dexter-interfaces = { workspace = true }
 dexter-adapter-linux = { workspace = true }
+dexter-adapter-chrome = { workspace = true }
 dexter-adapter-mac = { workspace = true }
 dexter-mcp = { workspace = true }
 dexter-setup = { workspace = true }
 dexter-adapter-windows = { workspace = true }
 
 [tool.uv.workspace]
-members = ["src/interfaces", "src/client", "src/adapters/mac", "src/adapters/windows", "src/adapters/linux", "src/setup", "src/mcp"]
+members = ["src/interfaces", "src/client", "src/adapters/chrome", "src/adapters/mac", "src/adapters/windows", "src/adapters/linux", "src/setup", "src/mcp"]
 
 [tool.pytest.ini_options]
 testpaths = [
@@ -79,6 +81,7 @@ known-first-party = [
     "vla_protocol",
     "vla_client",
     "dexter_client",
+    "dexter_adapter_chrome",
     "dexter_adapter_mac",
     "dexter_adapter_windows",
     "dexter_adapter_linux",
@@ -93,6 +96,7 @@ root_packages = [
     "vla_protocol",
     "vla_client",
     "dexter_client",
+    "dexter_adapter_chrome",
     "dexter_adapter_mac",
     "dexter_adapter_windows",
     "dexter_adapter_linux",
@@ -108,6 +112,7 @@ source_modules = ["vla_protocol"]
 forbidden_modules = [
     "vla_client",
     "dexter_client",
+    "dexter_adapter_chrome",
     "dexter_adapter_mac",
     "dexter_adapter_windows",
     "dexter_adapter_linux",
@@ -125,6 +130,7 @@ source_modules = [
     "vla_protocol",
     "vla_client",
     "dexter_client",
+    "dexter_adapter_chrome",
     "dexter_adapter_mac",
     "dexter_adapter_windows",
     "dexter_adapter_linux",
@@ -138,13 +144,13 @@ allow_indirect_imports = true
 name = "The client imports no adapter, setup or plugin package"
 type = "forbidden"
 source_modules = ["vla_client", "dexter_client"]
-forbidden_modules = ["dexter_adapter_mac", "dexter_adapter_windows", "dexter_adapter_linux", "dexter_setup", "dexter_mcp", "mcp"]
+forbidden_modules = ["dexter_adapter_chrome", "dexter_adapter_mac", "dexter_adapter_windows", "dexter_adapter_linux", "dexter_setup", "dexter_mcp", "mcp"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "An adapter imports neither setup nor the plugin"
 type = "forbidden"
-source_modules = ["dexter_adapter_mac", "dexter_adapter_windows", "dexter_adapter_linux"]
+source_modules = ["dexter_adapter_chrome", "dexter_adapter_mac", "dexter_adapter_windows", "dexter_adapter_linux"]
 forbidden_modules = ["dexter_setup", "dexter_mcp"]
 allow_indirect_imports = true
 

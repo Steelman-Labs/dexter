@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from dexter_adapter_linux.keysyms import keysym_for_character, keysym_for_key
+from dexter_client.keyboard import resolve_chord
 
 NO_SYMBOL = 0
 BASE_LEVEL = 0
@@ -44,9 +45,7 @@ class KeyMap:
 
 
 def resolve_keys(names: Sequence[str]) -> list[int]:
-    if not names:
-        raise ValueError("no keys given")
-    return [keysym_for_key(name) for name in names]
+    return resolve_chord(names, keysym_for_key)
 
 
 def character_keysym(character: str, index: int) -> int:

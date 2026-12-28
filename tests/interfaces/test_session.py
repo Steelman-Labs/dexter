@@ -482,18 +482,18 @@ def test_a_status_play_whose_step_ends_with_the_button_down_hands_back_with_the_
         play.frames(0, 1, 2)
         assert started.ended
         assert play.finished().how is PointerHow.COMPLETE
-        commands = play.desktop.mouse.applied
+        commands = play.surface.mouse.applied
         assert [command.left_down for command in commands] == [True, True, True, False]
         assert commands[-2].position == commands[-1].position
 
 
 def test_a_capture_that_raises_ends_the_play_and_releases_the_inputs(rig, monkeypatch):
     with rig(parked=False) as play:
-        released = play.desktop.released
+        released = play.surface.released
         monkeypatch.setattr(Play, "capture", lambda *args: (_ for _ in ()).throw(RuntimeError("capture failed")))
         with pytest.raises(RuntimeError, match="capture failed"):
             play.session.play_pointer("click", None, 10.0, threading.Event())
-        assert play.desktop.released > released
+        assert play.surface.released > released
 
 
 def _row(x: float, left: float = 0, right: float = 0, scroll: float = 0, y: float = 0.5) -> list[float]:

@@ -6,7 +6,7 @@ import pytest
 
 from dexter_client.permissions import PermissionMissing
 from tests.adapters.linux.wayland_fakes import FakeBus, MemoryStore, child_command, wl
-from vla_client.screen import Desktop, MouseCommand, ScreenPoint
+from vla_client.screen import InputSurface, MouseCommand, ScreenPoint
 from vla_protocol import Rect
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the Wayland backend needs a POSIX system")
@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the Wayland bac
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
     config = wl("config")
-    for name in ("CLICK_HOLD_S", "CLICK_GAP_S", "DRAG_HOLD_S", "DRAG_STEP_S"):
+    for name in ("CLICK_HOLD_S", "CLICK_GAP_S", "DRAG_HOLD_S"):
         monkeypatch.setattr(config, name, 0.0)
 
 
@@ -45,7 +45,7 @@ def summary(bus):
 
 def test_the_desktop_satisfies_the_desktop_protocol(rig):
     desktop, _, _ = rig
-    assert isinstance(desktop, Desktop)
+    assert isinstance(desktop, InputSurface)
     assert desktop.display_rects() == (Rect(100, 50, 1280, 800),)
     assert desktop.list_windows() == ()
 
@@ -147,7 +147,7 @@ def test_apply_tracks_button_edges_and_release_all_lifts_them(rig):
     desktop.apply(MouseCommand(ScreenPoint(141, 90), True, True, 0))
     desktop.release_all()
     buttons = [event for event in summary(bus) if event[0] == "button"]
-    assert buttons == [("button", 272, 1), ("button", 273, 1), ("button", 272, 0), ("button", 273, 0)]
+    assert buttons == [("button", 272, 1), ("button", 273, 1), ("button", 273, 0), ("button", 272, 0)]
 
 
 def test_typing_sends_a_keysym_press_and_release_per_character(rig):
@@ -225,8 +225,8 @@ def test_a_failure_halfway_through_a_shortcut_releases_the_pressed_keys(rig):
     link.notify = flaky
     with pytest.raises(OSError, match="bus gone"):
         desktop.press_keys(["ctrl", "a"], Event())
-    assert summary(bus) == [("key", 0xFFE3, 1), ("key", 0xFFE3, 0)]
-    assert desktop.held_keysyms == []
+    assert summary(bus) == [("key", 0xFFE3, 1), ("key", ord("a"), 0), ("key", 0xFFE3, 0)]
+    assert desktop.chord.held == []
 
 
 def test_a_revoked_session_refuses_input_with_permission_missing(rig):

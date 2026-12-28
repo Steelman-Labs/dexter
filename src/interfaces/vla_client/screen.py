@@ -152,7 +152,7 @@ ButtonName = Literal["left", "right"]
 
 
 @runtime_checkable
-class Desktop(Protocol):
+class InputSurface(Protocol):
     def display_rects(self) -> tuple[Rect, ...]: ...
 
     def list_windows(self) -> tuple[WindowInfo, ...]: ...

@@ -118,6 +118,10 @@ class System:
     refusal_text: Callable[[PermissionMissing, str | None], str]
     local: Callable[[], LocalRuntime] | None
     change_display: Callable[[], None] | None
+    importer: Importer = importlib.import_module
+
+    def page_adapter(self, url: str, viewport: tuple[int, int]) -> Adapter:
+        return self.importer("dexter_adapter_chrome").ChromeAdapter(url, viewport)
 
 
 def local_runtime_factory(
@@ -162,7 +166,7 @@ def mac_system(importer: Importer, adapter, local, change_display) -> System:
     def refusal_text(error: PermissionMissing, app: str | None) -> str:
         return mac_refusal(error, permissions.STALE_TRUST_TEXT, app)
 
-    return System(adapter, launcher_app, mac_prompt, refusal_text, local, change_display)
+    return System(adapter, launcher_app, mac_prompt, refusal_text, local, change_display, importer)
 
 
 def select_system(
@@ -188,4 +192,4 @@ def select_system(
     change_display = display_changer(system, environ, token_store)
     if system == "darwin":
         return mac_system(importer, adapter, local, change_display)
-    return System(adapter, lambda: None, generic_prompt, lambda error, _app: str(error), local, change_display)
+    return System(adapter, lambda: None, generic_prompt, lambda error, _app: str(error), local, change_display, importer)

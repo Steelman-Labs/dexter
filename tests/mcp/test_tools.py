@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import threading
+from http.server import ThreadingHTTPServer
 from importlib.metadata import version
 from pathlib import Path
 
@@ -14,14 +15,26 @@ import pytest
 from mcp.client.stdio import stdio_client
 from PIL import Image
 
-from dexter_client import Ended, KeyRefused, Report, StepResult, StepStatus, TakeoverLost, UserTookControl
+from dexter_client import Ended, KeyRefused, OpenUrl, Report, StepResult, StepStatus, TakeoverLost, UserTookControl
 from dexter_client.actions import Click, Step
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
-from dexter_mcp.render import build_content, shown_action
-from dexter_mcp.tools import TOOL_DEFINITIONS, KeyRefusedError, Pixels, PointerSpec, SessionTools, WaitSpec
+from dexter_mcp.render import build_content, result_line, shown_action
+from dexter_mcp.tools import (
+    TOOL_DEFINITIONS,
+    ActArgs,
+    KeyRefusedError,
+    NoArgs,
+    Pixels,
+    PointerSpec,
+    SessionTools,
+    WaitSpec,
+)
 from dexter_setup.settings import Settings
 from mcp import ClientSession, StdioServerParameters
+from tests.adapters.chrome.test_chrome import Site
 from tests.client.fake_helpers import wait_until
+from tests.interfaces.protocol_fakes import FakeSessionServer
+from tests.mcp.conftest import play_act
 from vla_client.screen import CaptureRestart, ScreenPoint
 from vla_client.session import ActionFailed, EndRule, Phase, Refused, SessionState
 from vla_protocol import Rect
@@ -39,7 +52,10 @@ SKILL = Path(__file__).parents[2] / "plugins" / "dexter" / "skills" / "plan-with
 
 
 def call(tools: SessionTools, name: str, arguments: dict | None = None):
-    return anyio.run(tools.call, name, arguments or {})
+    if name == "close":
+        NoArgs.model_validate(arguments or {})
+        return anyio.run(tools.close_session)
+    return anyio.run(play_act, tools, ActArgs.model_validate(arguments or {}))
 
 
 def act(tools: SessionTools, **arguments):
@@ -547,3 +563,56 @@ def test_a_wait_spec_passes_still_s_to_the_action_and_shows_it():
         WaitSpec(**spec, still_s=0)
     with pytest.raises(ValueError, match="still_s"):
         WaitSpec(**spec, still_s=11).action(Pixels(None), DISPLAY)
+
+
+def test_navigation_never_runs_on_the_desktop(tools, thin_factory):
+    ready_session(tools, thin_factory)
+    with pytest.raises(Refused, match="background"):
+        act(tools, actions=[{"id": "go", "tool": "open_url", "url": "https://example.org"}])
+
+
+def test_background_arguments_are_advertised():
+    schema = TOOL_DEFINITIONS[0].inputSchema
+    assert "background_url" in schema["properties"]
+    assert "open_url" in schema["properties"]["actions"]["items"]["discriminator"]["mapping"]
+
+
+def test_hidden_chrome_through_stdio(tmp_path):
+    async def run(model, url):
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "dexter_mcp"],
+            env={**home_env(tmp_path), "DEXTER_SERVER_URL": model.url},
+        )
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
+            await client.initialize()
+            opened = await client.call_tool("act", {"background_url": url, "wait_s": 1})
+            assert not opened.isError, text_of(opened.content)
+            assert images_of(opened.content)
+            assert "Chrome" in text_of(opened.content)
+            change = {"id": "go", "tool": "open_url", "url": url + "next"}
+            changed = await client.call_tool("act", {"actions": [change]})
+            assert not changed.isError, text_of(changed.content)
+            assert "opened page" in text_of(changed.content)
+            closed = await client.call_tool("close", {})
+            assert "session closed" in text_of(closed.content)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site, FakeSessionServer() as model:
+        worker = threading.Thread(target=site.serve_forever)
+        worker.start()
+        try:
+            anyio.run(run, model, f"http://127.0.0.1:{site.server_port}/")
+        finally:
+            site.shutdown()
+            worker.join()
+
+
+def test_stopped_navigation_never_claims_the_page_opened():
+    step = Step("go", OpenUrl("https://example.org/", id="go"))
+    stopped = StepResult(step, StepStatus.STOPPED, None, None, 0)
+    assert result_line(stopped, None, held=False) == "stopped"
+
+
+def test_background_instructions_explain_hidden_select_options():
+    assert "native dropdown" in INSTRUCTIONS
+    assert "arrow keys" in INSTRUCTIONS

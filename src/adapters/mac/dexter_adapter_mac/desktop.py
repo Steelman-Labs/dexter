@@ -1,8 +1,7 @@
 import logging
 import threading
 import time
-from collections.abc import Iterator, Sequence
-from contextlib import ExitStack, contextmanager
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import mss
@@ -11,10 +10,12 @@ from pynput import keyboard
 from pynput._util.darwin import get_unicode_to_keycode_map
 from pynput.keyboard import Controller as KeyboardController
 
-from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, MAX_CLICK_COUNT, TYPE_KEY_GAP_S
-from dexter_client.mouse import drag_path
-from vla_client.config import DOUBLE_CLICK_PX, DOUBLE_CLICK_S, NORMAL_WINDOW_LAYER
-from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo, sizeable
+from dexter_adapter_mac.config import TYPE_KEY_GAP_S
+from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S
+from dexter_client.keyboard import HeldKeys, KeyboardInput, resolve_chord, resolve_pynput_key
+from dexter_client.mouse import ButtonChange, DeviceInput
+from vla_client.config import NORMAL_WINDOW_LAYER
+from vla_client.screen import ScreenPoint, WindowInfo, sizeable
 from vla_protocol import Rect
 from vla_protocol.config import SCROLL_PX_PER_NOTCH
 
@@ -31,18 +32,6 @@ class LeftPress:
     started_s: float
     at: ScreenPoint
     drag_events: int = 0
-
-
-@dataclass(frozen=True)
-class ClickRun:
-    button: ButtonName
-    pressed_s: float
-    at: ScreenPoint
-    count: int
-
-    def continues(self, button: ButtonName, at: ScreenPoint, now_s: float) -> bool:
-        near = max(abs(at.x - self.at.x), abs(at.y - self.at.y)) <= DOUBLE_CLICK_PX
-        return button == self.button and near and now_s - self.pressed_s <= DOUBLE_CLICK_S
 
 
 SHIFT_KEYS = (keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r)
@@ -103,13 +92,7 @@ BUTTON_EVENTS = {
 
 
 def resolve_key(name: str) -> PynputKey:
-    if len(name) == 1 and name.lower() in US_KEYS:
-        return keyboard.KeyCode.from_vk(US_KEYS[name.lower()])
-    if name in keyboard.Key.__members__:
-        return keyboard.Key[name]
-    if len(name) == 1:
-        return keyboard.KeyCode.from_char(name)
-    raise ValueError(f"unknown key {name!r}; use a pynput Key name or one character")
+    return resolve_pynput_key(name, keyboard.Key.__members__, keyboard.KeyCode, US_KEYS)
 
 
 def keypad_characters() -> frozenset[str]:
@@ -118,9 +101,7 @@ def keypad_characters() -> frozenset[str]:
 
 
 def resolve_keys(names: Sequence[str]) -> list[PynputKey]:
-    if not names:
-        raise ValueError("no keys given")
-    keys = [resolve_key(name) for name in names]
+    keys = resolve_chord(names, resolve_key)
     first_capital = next((index for index, name in enumerate(names) if is_capital(name)), None)
     if first_capital is not None:
         place_shift_before(keys, first_capital)
@@ -154,17 +135,15 @@ def window_info(window: dict) -> WindowInfo:
     )
 
 
-class MacDesktop:
+class MacDesktop(KeyboardInput[PynputKey], DeviceInput):
+    resolve = staticmethod(resolve_keys)
+
     def __init__(self) -> None:
+        super().__init__(drag_hold_s=DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
         self.keys = KeyboardController()
         self.keypad_characters = keypad_characters()
-        self.held_keys: list[PynputKey] = []
-        self.held_keys_lock = threading.Lock()
-        self.left_down = False
-        self.right_down = False
+        self.chord = HeldKeys(self.keys)
         self.left_press: LeftPress | None = None
-        self.click_run: ClickRun | None = None
-        self.last_commanded_point: ScreenPoint | None = None
 
     def display_rects(self) -> tuple[Rect, ...]:
         with mss.MSS() as source:
@@ -180,71 +159,11 @@ class MacDesktop:
         location = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
         return ScreenPoint(int(location.x), int(location.y))
 
-    def apply(self, command: MouseCommand) -> None:
-        self.move_pointer(command.position)
-        if command.left_down != self.left_down:
-            self.play_button("left", down=command.left_down)
-        if command.right_down != self.right_down:
-            self.play_button("right", down=command.right_down)
-        if command.scroll_ticks:
-            self.scroll(command.scroll_ticks)
-
-    def play_button(self, button: ButtonName, *, down: bool) -> None:
-        if down:
-            self.click_run = self.next_click_run(button)
-        run = self.click_run
-        if run is None or run.button != button:
-            self.set_button(button, down=down, click_state=1)
-            return
-        self.set_button(button, down=down, click_state=run.count)
-
-    def next_click_run(self, button: ButtonName) -> ClickRun:
-        now_s = time.monotonic()
-        at = self.commanded_point()
-        run = self.click_run
-        count = run.count + 1 if run is not None and run.continues(button, at, now_s) else 1
-        return ClickRun(button, now_s, at, count)
-
-    def move(self, to: ScreenPoint, stopped: threading.Event) -> None:
-        if stopped.is_set():
-            return
-        self.move_pointer(to)
-
-    def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: threading.Event) -> None:
-        if not 1 <= count <= MAX_CLICK_COUNT:
-            raise ValueError(f"count must be between 1 and {MAX_CLICK_COUNT}")
-        self.move(at, stopped)
-        for click_state in range(1, count + 1):
-            if stopped.is_set():
-                return
-            self.set_button(button, down=True, click_state=click_state)
-            self.set_button(button, down=False, click_state=click_state)
-
-    def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: threading.Event) -> None:
-        self.move(start, stopped)
-        if stopped.is_set():
-            return
-        self.set_button("left", down=True, click_state=1)
-        try:
-            if stopped.wait(DRAG_HOLD_S):
-                return
-            for point in drag_path(start, end):
-                if stopped.is_set():
-                    return
-                self.move_pointer(point)
-                if stopped.wait(DRAG_STEP_S):
-                    return
-        finally:
-            self.set_button("left", down=False, click_state=1)
-
-    def set_button(self, button: ButtonName, *, down: bool, click_state: int = 0) -> None:
-        down_event, up_event, number = BUTTON_EVENTS[button]
-        self.post_mouse(down_event if down else up_event, self.commanded_point(), number, click_state)
-        if button == "left":
-            self.trace_left_edge(down=down)
-            self.left_down = down
-        else:
-            self.right_down = down
+    def send_button(self, change: ButtonChange) -> None:
+        down_event, up_event, number = BUTTON_EVENTS[change.button]
+        self.post_mouse(down_event if change.down else up_event, self.commanded_point(), number, change.count)
+        if change.button == "left":
+            self.trace_left_edge(down=change.down)
 
     def trace_left_edge(self, *, down: bool) -> None:
         point = self.commanded_point()
@@ -265,8 +184,7 @@ class MacDesktop:
             press.drag_events,
         )
 
-    def move_pointer(self, point: ScreenPoint) -> None:
-        self.last_commanded_point = point
+    def send_motion(self, point: ScreenPoint) -> None:
         if self.left_down:
             if self.left_press is not None:
                 self.left_press.drag_events += 1
@@ -275,11 +193,6 @@ class MacDesktop:
             self.post_mouse(Quartz.kCGEventRightMouseDragged, point, Quartz.kCGMouseButtonRight)
         else:
             self.post_mouse(Quartz.kCGEventMouseMoved, point, Quartz.kCGMouseButtonLeft)
-
-    def commanded_point(self) -> ScreenPoint:
-        if self.last_commanded_point is None:
-            raise RuntimeError("a button edge or scroll needs a commanded point first")
-        return self.last_commanded_point
 
     def post_mouse(self, event_type: int, point: ScreenPoint, button: int, click_state: int = 0) -> None:
         event = Quartz.CGEventCreateMouseEvent(None, event_type, (point.x, point.y), button)
@@ -292,15 +205,6 @@ class MacDesktop:
         event = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, ticks * LINES_PER_NOTCH)
         Quartz.CGEventSetLocation(event, (point.x, point.y))
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-
-    def release_all(self) -> None:
-        if self.left_down:
-            self.set_button("left", down=False)
-        if self.right_down:
-            self.set_button("right", down=False)
-        with self.held_keys_lock:
-            held = list(self.held_keys)
-        self.release_keys(held)
 
     def type_text(self, text: str, stopped: threading.Event) -> None:
         for index, character in enumerate(text):
@@ -324,36 +228,3 @@ class MacDesktop:
             Quartz.CGEventSetFlags(event, 0)
             Quartz.CGEventKeyboardSetUnicodeString(event, len(character), character)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-
-    def require_keys(self, keys: Sequence[str]) -> None:
-        resolve_keys(keys)
-
-    def press_keys(self, keys: Sequence[str], stopped: threading.Event) -> None:
-        if stopped.is_set():
-            return
-        with self.pressed(keys):
-            pass
-
-    @contextmanager
-    def pressed(self, keys: Sequence[str]) -> Iterator[None]:
-        pressed: list[PynputKey] = []
-        try:
-            for key in resolve_keys(keys):
-                self.keys.press(key)
-                with self.held_keys_lock:
-                    self.held_keys.append(key)
-                pressed.append(key)
-            yield
-        finally:
-            self.release_keys(pressed)
-
-    def release_keys(self, keys: list[PynputKey]) -> None:
-        with ExitStack() as releases:
-            for key in keys:
-                releases.callback(self.release_key, key)
-
-    def release_key(self, key: PynputKey) -> None:
-        self.keys.release(key)
-        with self.held_keys_lock:
-            if key in self.held_keys:
-                self.held_keys.remove(key)

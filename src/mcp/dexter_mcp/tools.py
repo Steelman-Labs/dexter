@@ -3,7 +3,7 @@ from collections.abc import Callable
 from typing import Annotated, Literal
 
 import anyio
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from dexter_client import (
     Action,
@@ -18,6 +18,7 @@ from dexter_client import (
     Key,
     KeyRefused,
     Move,
+    OpenUrl,
     Pointer,
     Refusal,
     RefusalReason,
@@ -33,6 +34,7 @@ from dexter_client.actions import (
     MAX_POINTER_TIMEOUT_S,
     MAX_WAIT_S,
 )
+from dexter_client.navigation import require_web_url
 from dexter_mcp.config import (
     DEFAULT_WAIT_S,
     ID_PATTERN,
@@ -175,7 +177,7 @@ class ScrollSpec(StepSpec):
 
 class TypeSpec(StepSpec):
     tool: Literal["type"] = Field(
-        description="Type text into the app in front. On Linux under Wayland, only ASCII, newline and tab can be typed."
+        description="Type text into the hidden page or the foreground app. On Linux under Wayland, only ASCII, newline and tab can be typed."
     )
     text: str
 
@@ -184,11 +186,22 @@ class TypeSpec(StepSpec):
 
 
 class KeySpec(StepSpec):
-    tool: Literal["key"] = Field(description="Press keys together into the app in front.")
+    tool: Literal["key"] = Field(description="Press keys together into the hidden page or the foreground app.")
     keys: list[str] = Field(description=KEYS_DESCRIPTION)
 
     def action(self, pixels: Pixels, main_display: Rect) -> Action:
         return Key(self.keys, id=self.id)
+
+
+WebAddress = Annotated[str, AfterValidator(require_web_url)]
+
+
+class OpenUrlSpec(StepSpec):
+    tool: Literal["open_url"] = Field(description="Navigate the single hidden Chrome page in background mode.")
+    url: WebAddress
+
+    def action(self, pixels: Pixels, main_display: Rect) -> OpenUrl:
+        return OpenUrl(self.url, id=self.id)
 
 
 class WaitSpec(StepSpec):
@@ -206,12 +219,16 @@ class WaitSpec(StepSpec):
 
 
 ActionSpec = Annotated[
-    PointerSpec | ClickSpec | DragSpec | MoveSpec | ScrollSpec | TypeSpec | KeySpec | WaitSpec,
+    PointerSpec | ClickSpec | DragSpec | MoveSpec | ScrollSpec | TypeSpec | KeySpec | OpenUrlSpec | WaitSpec,
     Field(discriminator="tool"),
 ]
 
 
 class ActArgs(BaseModel):
+    background_url: WebAddress | None = Field(
+        default=None,
+        description="First act only. Open this HTTP or HTTPS address in hidden Chrome instead of controlling the real desktop.",
+    )
     actions: list[ActionSpec] = Field(
         default_factory=list,
         description="Play in the order listed, from the place of the first queued id among them, or after the queue.",
@@ -306,13 +323,6 @@ class SessionTools:
         error = None if session is None else session.ended_error()
         return None if error is None else ended_shown(error, session.state())
 
-    async def call(self, name: str, arguments: dict) -> list[types.ContentBlock]:
-        if name == "close":
-            return await self.close_session(arguments)
-        await self.refuse_ended()
-        await anyio.to_thread.run_sync(self.holder.touch)
-        return await self.act(arguments)
-
     async def refuse_ended(self) -> None:
         session = self.holder.current()
         if session is None:
@@ -330,8 +340,9 @@ class SessionTools:
             f"the session ended ({ended_shown(error, session.state())}). Call close, then act to start a new session{news}"
         )
 
-    async def act(self, arguments: dict) -> list[types.ContentBlock]:
-        args = ActArgs.model_validate(arguments)
+    async def prepare(self, args: ActArgs) -> tuple[Run, bool]:
+        await self.refuse_ended()
+        await anyio.to_thread.run_sync(self.holder.touch)
         log.info(
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
@@ -340,7 +351,10 @@ class SessionTools:
         session, opened = await anyio.to_thread.run_sync(self.holder.ensure)
         if opened or self.run is None or self.run.session is not session:
             self.run = await anyio.to_thread.run_sync(Run, session)
-        run = self.run
+        return self.run, opened
+
+    async def act(self, args: ActArgs, run: Run, *, opened: bool) -> list[types.ContentBlock]:
+        session = run.session
         main_display = run.main_display()
         pixels = Pixels(run.frame)
         actions = [spec.action(pixels, main_display) for spec in args.actions]
@@ -403,8 +417,7 @@ class SessionTools:
             log.exception("the frame failed")
             return None, f"{type(error).__name__}: {error}"
 
-    async def close_session(self, arguments: dict) -> list[types.ContentBlock]:
-        NoArgs.model_validate(arguments)
+    async def close_session(self) -> list[types.ContentBlock]:
         ended = self.ended_text()
         result = await anyio.to_thread.run_sync(self.holder.close)
         if result is None:

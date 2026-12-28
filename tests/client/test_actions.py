@@ -126,11 +126,11 @@ def test_raw_actions_play_through_the_desktop_with_the_stop_signal(controls):
     Click(ScreenPoint(10, 20), "right", 2).run(controls, stopped)
     Move(ScreenPoint(5, 6)).run(controls, stopped)
     Drag(ScreenPoint(0, 0), ScreenPoint(10, 0)).run(controls, stopped)
-    events = controls.desktop.events
+    events = controls.surface.events
     assert ("down", "right", 2) in events
     assert ("move", ScreenPoint(5, 6)) in events
     assert events[-1] == ("up", "left", ScreenPoint(10, 0))
-    assert controls.desktop.held_buttons == []
+    assert controls.surface.held_buttons == []
 
 
 def test_keys_text_and_scroll_play_through_the_session(controls):
@@ -242,3 +242,7 @@ def test_noise_below_the_thresholds_is_not_a_change():
 def test_a_visible_change_is_a_change():
     assert screen_changed(jpeg("white"), jpeg("black"))
     assert screen_changed(jpeg("white"), jpeg("white", (30, "black")))
+
+
+def test_a_key_preserves_a_one_shot_sequence_after_validation():
+    assert Key(iter(['ctrl','a'])).keys == ('ctrl','a')

@@ -48,6 +48,10 @@ Add `--env DEXTER_API_KEY=<key>` when a key is required.
 
 For the hosted API, set `DEXTER_MODEL` to a model name that `GET /api/vla/models` lists, or leave it unset for the API default.
 
+#### Background mode
+
+Background mode requires Google Chrome and the source version of `dexter-mcp`. The released plugin does not include it. Run `uv run dexter-mcp` from this checkout as your client’s server command. Start with `act` and `{"background_url":"https://example.org/"}`. Dexter returns a frame of one hidden page. The fixed 1512 by 982 viewport matches a supported model resolution and keeps page coordinates stable. Use the usual actions there. To navigate, call `act` with `{"actions":[{"id":"next","tool":"open_url","url":"https://example.org/next"}]}`. Use pages that need no login. Chrome starts with an empty profile. It can reach local services. Only navigate to trusted addresses, since the model receives page images. If a dropdown hides its options, focus it and use the arrow keys, then Enter. New tabs end the session. File pickers and downloads are not supported. Call `close` to discard the profile. Omit `background_url` on the next session to use the real desktop.
+
 #### What the launchers need
 
 - macOS: the launcher installs the plugin with `uv` from this repository. Grant Screen Recording and Accessibility when macOS asks.
@@ -180,7 +184,8 @@ Send `screenshot` to your planner, turn its answer into actions, and repeat. A f
 - Only one session holds the screen at a time. A second one raises `ScreenBusy`.
 - A missing system permission raises `PermissionMissing` with what is missing and how to grant it.
 - Every error the client raises is a `SessionError`, so `except SessionError` catches `ScreenBusy`, `PermissionMissing`, `KeyRefused`, `UserTookControl`, `TakeoverLost` and `PointerFailed`.
-- One adapter instance serves one session at a time. `connect` drives it in order: it takes the screen lock, enters `permissions()`, then asks for `desktop()`, `capture()` and `watch_mouse()`. A custom caller that skips `permissions()` gets a `RuntimeError`.
+- One adapter instance serves one session at a time. For a desktop, `connect` acquires the screen lock, enters `permissions()`, gets `desktop()`, starts `watch_mouse()` and gets `capture()`.
+- To keep the desktop free, pass `ChromeAdapter("https://example.org/", (1512, 982))` from `dexter_adapter_chrome` to `connect` in a source checkout. Use `session.submit([OpenUrl("https://example.org/next")])` with `OpenUrl` from `dexter_client`. A desktop session rejects the whole batch or edit before it plays any action if it contains `OpenUrl`.
 
 ## Development
 

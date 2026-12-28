@@ -18,8 +18,10 @@ from dexter_client.config import (
     WAIT_POLL_S,
 )
 from dexter_client.errors import PointerFailed
-from dexter_client.mouse import ButtonName
-from vla_client.screen import Desktop, ScreenPoint
+from dexter_client.keyboard import validate_key_names
+from dexter_client.mouse import ButtonName, require_button, require_click_count
+from dexter_client.navigation import require_navigation, require_web_url
+from vla_client.screen import InputSurface, ScreenPoint
 from vla_client.session import EndRule, PointerEnd, PointerHow, Session, View, require_pointer_tries
 from vla_client.trace import PointerTrace
 from vla_protocol import Rect
@@ -36,6 +38,7 @@ __all__ = [
     "Drag",
     "Key",
     "Move",
+    "OpenUrl",
     "Pointer",
     "Scroll",
     "Step",
@@ -44,13 +47,11 @@ __all__ = [
     "screen_changed",
 ]
 
-BUTTONS = ("left", "right")
-
 
 @dataclass(frozen=True)
 class Controls:
     session: Session
-    desktop: Desktop
+    surface: InputSurface
     trace_dir: Path | None = None
 
 
@@ -144,15 +145,25 @@ class Key(Action):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if isinstance(self.keys, str):
-            raise TypeError("keys must be a list of key names, not one string")
-        keys = tuple(self.keys)
-        if not keys or not all(isinstance(key, str) and key for key in keys):
-            raise ValueError("keys must be a non-empty list of non-empty key names")
-        object.__setattr__(self, "keys", keys)
+        object.__setattr__(self, "keys", validate_key_names(self.keys))
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
         controls.session.send_keys(list(self.keys), stopped)
+
+
+@dataclass(frozen=True)
+class OpenUrl(Action):
+    url: str
+    tool: ClassVar[str] = "open_url"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        require_web_url(self.url)
+
+    def run(self, controls: Controls, stopped: threading.Event) -> None:
+        if not stopped.is_set():
+            controls.session.require_live(self.tool)
+            require_navigation(controls.surface).open_url(self.url, stopped)
 
 
 @dataclass(frozen=True)
@@ -195,13 +206,11 @@ class Click(Action):
     def __post_init__(self) -> None:
         super().__post_init__()
         require_point("at", self.at)
-        if self.button not in BUTTONS:
-            raise ValueError(f"button must be one of {', '.join(BUTTONS)}")
-        if isinstance(self.count, bool) or not isinstance(self.count, int) or not 1 <= self.count <= MAX_CLICK_COUNT:
-            raise ValueError(f"count must be an integer between 1 and {MAX_CLICK_COUNT}")
+        require_button(self.button)
+        require_click_count(self.count)
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
-        controls.desktop.click(self.at, self.button, self.count, stopped)
+        controls.surface.click(self.at, self.button, self.count, stopped)
 
 
 @dataclass(frozen=True)
@@ -216,7 +225,7 @@ class Drag(Action):
         require_point("end", self.end)
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
-        controls.desktop.drag(self.start, self.end, stopped)
+        controls.surface.drag(self.start, self.end, stopped)
 
 
 @dataclass(frozen=True)
@@ -229,7 +238,7 @@ class Move(Action):
         require_point("to", self.to)
 
     def run(self, controls: Controls, stopped: threading.Event) -> None:
-        controls.desktop.move(self.to, stopped)
+        controls.surface.move(self.to, stopped)
 
 
 @dataclass(frozen=True)

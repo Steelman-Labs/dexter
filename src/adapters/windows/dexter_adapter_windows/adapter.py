@@ -6,7 +6,7 @@ from dexter_adapter_windows.config import lock_directory
 from dexter_adapter_windows.permissions import WindowsPermissions
 from dexter_client.adapter import MouseWatch, ScreenLock, UserMouseHandler, WatchFailureHandler
 from dexter_client.permissions import Permissions
-from vla_client.screen import Desktop, FrameSource
+from vla_client.screen import FrameSource, InputSurface
 from vla_protocol import Platform
 
 if sys.platform == "win32":
@@ -19,7 +19,7 @@ if sys.platform == "win32":
 class WindowsAdapter:
     name = Platform.WINDOWS
 
-    def desktop(self) -> Desktop:
+    def desktop(self) -> InputSurface:
         return WindowsDesktop()
 
     def capture(self) -> FrameSource:

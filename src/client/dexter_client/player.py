@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from dexter_client.actions import Action, Change, Controls, Key, Pointer, Step, Wait
+from dexter_client.actions import Action, Change, Controls, Key, OpenUrl, Pointer, Step, Wait
 from dexter_client.config import MAX_WAIT_S, PLAYER_POLL_S, UI_SETTLE_S
 from dexter_client.errors import BatchEnded, BatchHeld, PointerFailed, SessionBusy
 from dexter_client.events import (
@@ -26,6 +26,7 @@ from dexter_client.events import (
     StepsNotPlayed,
     StepStatus,
 )
+from dexter_client.navigation import require_navigation
 from dexter_client.permissions import PermissionMissing
 from vla_client.session import ENDED_PHASES, Phase, PointerEnd, PointerHow, SessionState
 
@@ -175,7 +176,7 @@ class Player:
         given = [action.id for action in actions if action.id is not None]
         if len(given) != len(set(given)):
             raise ValueError("two actions of one batch have the same id")
-        self.require_known_keys(actions)
+        self.require_supported_actions(actions)
         self.require_trace_ids(given)
         with self.cond:
             if self.halt_error is not None:
@@ -217,13 +218,15 @@ class Player:
                     f"id {step_id!r} cannot name a trace folder. Use letters, digits, '_', '-' and '.', starting with a letter or digit"
                 )
 
-    def require_known_keys(self, actions: Sequence[Action]) -> None:
+    def require_supported_actions(self, actions: Sequence[Action]) -> None:
         for action in actions:
-            if isinstance(action, Key):
-                self.controls.desktop.require_keys(action.keys)
+            if isinstance(action, OpenUrl):
+                require_navigation(self.controls.surface)
+            elif isinstance(action, Key):
+                self.controls.surface.require_keys(action.keys)
 
     def edit(self, batch: Batch, change: Change, *, stop: bool, keep_hold: bool = False) -> EditResult:
-        self.require_known_keys(change.set)
+        self.require_supported_actions(change.set)
         self.require_trace_ids([action.id for action in change.set])
         with self.cond:
             if self.halt_error is not None:

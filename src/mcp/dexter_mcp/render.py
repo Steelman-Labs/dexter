@@ -11,6 +11,7 @@ from dexter_client import (
     ImageLimits,
     Key,
     Move,
+    OpenUrl,
     PermissionMissing,
     Pointer,
     PointerFailed,
@@ -112,6 +113,7 @@ SHOWN = {
     ),
     Move: lambda action: f"move to screen point ({action.to.x}, {action.to.y})",
     Wait: shown_wait,
+    OpenUrl: lambda action: f"open_url url={action.url!r}",
 }
 
 
@@ -142,6 +144,8 @@ def done_line(action: Action, value: object, frame: Frame | None) -> str:
         return "dragged"
     if isinstance(action, Move):
         return "moved"
+    if isinstance(action, OpenUrl):
+        return "opened page"
     if isinstance(action, Wait):
         return f"waited {action.seconds:g} s"
     raise TypeError(f"no text for the action {action!r}")
@@ -162,7 +166,7 @@ def result_line(result: StepResult, frame: Frame | None, *, held: bool) -> str:
     if result.status is StepStatus.STOPPED:
         if result.error is not None:
             return f"stopped, {error_line(result.error, frame)}"
-        return "stopped" if isinstance(action, Wait) else done_line(action, result.value, frame)
+        return "stopped" if isinstance(action, (Wait, OpenUrl)) else done_line(action, result.value, frame)
     line = error_line(result.error, frame)
     return f"{line}; the batch is held at {result.id}" if held else line
 

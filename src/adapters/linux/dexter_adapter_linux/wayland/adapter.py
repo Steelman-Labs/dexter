@@ -13,7 +13,7 @@ from dexter_adapter_linux.wayland.portal import Bus, PortalDenied, open_portal
 from dexter_adapter_linux.wayland.tokens import MemoryTokenStore, RestoreTokenStore
 from dexter_adapter_linux.wayland.watch import WaylandWatch
 from dexter_client.adapter import MouseWatch, ScreenLock, UserMouseHandler, WatchFailureHandler
-from vla_client.screen import Desktop, FrameSource
+from vla_client.screen import FrameSource, InputSurface
 from vla_protocol import Platform
 
 
@@ -60,7 +60,7 @@ class WaylandAdapter:
             return RECOVERY
         return f"{self.denial}. {RECOVERY} Tick \"Allow Remote Interaction\" in the prompt."
 
-    def desktop(self) -> Desktop:
+    def desktop(self) -> InputSurface:
         return WaylandDesktop(self.require_link("input"))
 
     def capture(self) -> FrameSource:

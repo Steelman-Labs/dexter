@@ -310,7 +310,7 @@ class Rig:
     def __init__(self, server: FakeSessionServer, session: ThinSession, desktop: FakeDesktop):
         self.server = server
         self.session = session
-        self.desktop = desktop
+        self.surface = desktop
         self.now = 0.0
         self.play: Play
         self.thread: threading.Thread | None = None

@@ -24,6 +24,7 @@ from dexter_client import (
 from dexter_client.discovery import CheckHostedKey, ListModels, Probe
 from dexter_mcp.adapters import System
 from dexter_mcp.config import (
+    BACKGROUND_VIEWPORT,
     DISPLAY_CHANGED,
     DISTRIBUTION,
     INSTRUCTIONS,
@@ -45,6 +46,8 @@ from dexter_mcp.tools import (
     SESSION_TOOL_NAMES,
     SETUP_TOOL,
     TOOL_DEFINITIONS,
+    ActArgs,
+    NoArgs,
     SessionTools,
 )
 from dexter_mcp.waitlist import JoinWaitlist, Usage, join_waitlist, offer_waitlist
@@ -107,13 +110,13 @@ class App:
         self.hosted = False
         self.local: LocalRuntime | None = None
         self.local_notice: str | None = None
-        self.adapter = None
+        self.opening = anyio.Lock()
+        self.desktop_adapter = None
         self.holder: SessionHolder | None = None
         self.tools: SessionTools | None = None
         self.ask: Ask | None = None
         self.counted: CloseResult | None = None
         self.setup_lock = anyio.Lock()
-        self.local_start_lock = anyio.Lock()
         if configuration.address is not None:
             self.configure(configuration.address, runs_here=configuration.runs_here)
 
@@ -128,14 +131,21 @@ class App:
         self.holder = None
         self.tools = None
 
-    def session_tools(self) -> SessionTools:
-        if self.tools is None:
-            if self.adapter is None:
-                self.adapter = self.system.adapter()
-            self.holder = SessionHolder(
-                self.adapter, self.configuration.address, prompt=self.prompt_user, takeover_s=self.takeover_s
-            )
-            self.tools = SessionTools(self.holder, self.count_closed)
+    def session_tools(self, background_url: str | None) -> SessionTools:
+        if self.session_held():
+            if background_url is not None and self.tools.ended_text() is None:
+                raise Refused("Only the first act accepts background_url. Use open_url to navigate.")
+            return self.tools
+        if background_url is None:
+            if self.desktop_adapter is None:
+                self.desktop_adapter = self.system.adapter()
+            adapter = self.desktop_adapter
+        else:
+            adapter = self.system.page_adapter(background_url, BACKGROUND_VIEWPORT)
+        self.holder = SessionHolder(
+            adapter, self.configuration.address, prompt=self.prompt_user, takeover_s=self.takeover_s
+        )
+        self.tools = SessionTools(self.holder, self.count_closed)
         return self.tools
 
     def prompt_user(self, permission: Permission) -> bool:
@@ -190,26 +200,45 @@ class App:
                 return [text_block("no session was open")]
             async with self.setup_lock:
                 done = None if self.configured() else await self.set_up(ask)
-        tools = self.session_tools()
-        if name == "act" and self.local is not None and not tools.held():
-            if self.local_start_lock.locked():
-                raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
-            async with self.local_start_lock:
-                start = await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
-            self.local_notice = LOCAL_SERVER_NOTICES.get(start, self.local_notice)
-        self.ask = ask
-        deliberate_close = name == "close" and tools.held() and tools.ended_text() is None
+        if name == "close":
+            NoArgs.model_validate(arguments)
+            return await self.close_tool(ask)
+        request = ActArgs.model_validate(arguments)
         try:
-            result = await tools.call(name, arguments)
+            if self.opening.locked() and self.local is not None and not await anyio.to_thread.run_sync(self.session_held):
+                raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
+            async with self.opening:
+                tools = self.session_tools(request.background_url)
+                if self.local is not None and not tools.held():
+                    start = await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
+                    self.local_notice = LOCAL_SERVER_NOTICES.get(start, self.local_notice)
+                self.ask = ask
+                run, opened = await tools.prepare(request)
+            result = await tools.act(request, run, opened=opened)
         except PermissionMissing as error:
             app = await anyio.to_thread.run_sync(self.system.launcher_app)
             raise Refused(self.system.refusal_text(error, app)) from error
-        if deliberate_close and ask is not None:
-            result = [*result, *await self.offer_waitlist(ask)]
-        notice = None
-        if name == "act":
-            notice, self.local_notice = self.local_notice, None
+        notice, self.local_notice = self.local_notice, None
         return [*(text_block(text) for text in (done, notice) if text is not None), *result]
+
+    def session_held(self) -> bool:
+        return self.tools is not None and self.tools.held()
+
+    async def close_tool(self, ask: Ask | None) -> list[types.ContentBlock]:
+        if self.holder is not None:
+            self.holder.cancel_opening()
+        if await anyio.to_thread.run_sync(self.session_held):
+            tools = self.tools
+        else:
+            async with self.opening:
+                tools = self.tools
+                if tools is None or not tools.held():
+                    return [text_block("no session was open")]
+        deliberate = tools.ended_text() is None
+        result = await tools.close_session()
+        if deliberate and ask is not None:
+            result = [*result, *await self.offer_waitlist(ask)]
+        return result
 
     async def offer_waitlist(self, ask: Ask) -> list[types.ContentBlock]:
         if self.hosted or await anyio.to_thread.run_sync(self.usage.waitlist_settled):

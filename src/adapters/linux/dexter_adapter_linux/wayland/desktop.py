@@ -1,4 +1,3 @@
-import threading
 import time
 from collections.abc import Sequence
 from threading import Event
@@ -6,8 +5,10 @@ from threading import Event
 from dexter_adapter_linux.wayland import config
 from dexter_adapter_linux.wayland.keysyms import keysym_for_character, keysym_for_key
 from dexter_adapter_linux.wayland.link import Link
-from dexter_client.mouse import drag_path
-from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo
+from dexter_client.config import DRAG_STEP_S
+from dexter_client.keyboard import HeldKeys, KeyboardInput, resolve_chord
+from dexter_client.mouse import ButtonChange, DeviceInput
+from vla_client.screen import ScreenPoint, WindowInfo
 from vla_protocol import Rect
 
 TYPEABLE_NAMED = "\n\t"
@@ -26,13 +27,19 @@ def keysym_for_typed_character(character: str, index: int) -> int:
     )
 
 
-class WaylandDesktop:
+def resolve_keys(keys: Sequence[str]) -> list[int]:
+    return resolve_chord(keys, keysym_for_key)
+
+
+class WaylandDesktop(KeyboardInput[int], DeviceInput):
+    resolve = staticmethod(resolve_keys)
+    click_hold_s = config.CLICK_HOLD_S
+    click_gap_s = config.CLICK_GAP_S
+
     def __init__(self, link: Link) -> None:
+        super().__init__(drag_hold_s=config.DRAG_HOLD_S, drag_step_s=DRAG_STEP_S)
         self.link = link
-        self.left_down = False
-        self.right_down = False
-        self.held_keysyms: list[int] = []
-        self.held_lock = threading.Lock()
+        self.chord = HeldKeys[int](self)
 
     def display_rects(self) -> tuple[Rect, ...]:
         return (self.link.display,)
@@ -46,107 +53,21 @@ class WaylandDesktop:
             raise CursorUnavailable("the stream reports no cursor position")
         return ScreenPoint(round(observation.x), round(observation.y))
 
-    def apply(self, command: MouseCommand) -> None:
-        self.send_motion(command.position)
-        if command.left_down != self.left_down:
-            self.send_button("left", config.BUTTON_PRESSED if command.left_down else config.BUTTON_RELEASED)
-        if command.right_down != self.right_down:
-            self.send_button("right", config.BUTTON_PRESSED if command.right_down else config.BUTTON_RELEASED)
-        if command.scroll_ticks:
-            self.link.notify("NotifyPointerAxisDiscrete", "ui", (config.AXIS_VERTICAL, -command.scroll_ticks))
-
-    def move(self, to: ScreenPoint, stopped: Event) -> None:
-        if stopped.is_set():
-            return
-        self.send_motion(to)
-
-    def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
-        if not 1 <= count <= config.MAX_CLICK_COUNT:
-            raise ValueError(f"count must be between 1 and {config.MAX_CLICK_COUNT}")
-        self.move(at, stopped)
-        for index in range(count):
-            if stopped.is_set():
-                return
-            self.send_button(button, config.BUTTON_PRESSED)
-            try:
-                stopped.wait(config.CLICK_HOLD_S)
-            finally:
-                self.send_button(button, config.BUTTON_RELEASED, releasing=True)
-            if index + 1 < count:
-                stopped.wait(config.CLICK_GAP_S)
-
-    def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: Event) -> None:
-        self.move(start, stopped)
-        if stopped.is_set():
-            return
-        self.send_button("left", config.BUTTON_PRESSED)
-        try:
-            stopped.wait(config.DRAG_HOLD_S)
-            for point in drag_path(start, end):
-                if stopped.is_set():
-                    return
-                self.send_motion(point)
-                stopped.wait(config.DRAG_STEP_S)
-        finally:
-            self.send_button("left", config.BUTTON_RELEASED, releasing=True)
-
-    def release_all(self) -> None:
-        try:
-            if self.left_down:
-                self.send_button("left", config.BUTTON_RELEASED, releasing=True)
-        finally:
-            try:
-                if self.right_down:
-                    self.send_button("right", config.BUTTON_RELEASED, releasing=True)
-            finally:
-                with self.held_lock:
-                    held = list(reversed(self.held_keysyms))
-                self.release_keysyms(held)
+    def scroll(self, ticks: int) -> None:
+        self.link.notify("NotifyPointerAxisDiscrete", "ui", (config.AXIS_VERTICAL, -ticks))
 
     def type_text(self, text: str, stopped: Event) -> None:
         keysyms = [keysym_for_typed_character(character, index) for index, character in enumerate(text)]
         for keysym in keysyms:
             if stopped.is_set():
                 return
-            self.press_keysyms([keysym])
+            self.chord.play([keysym], stopped)
 
-    def require_keys(self, keys: Sequence[str]) -> None:
-        if not keys:
-            raise ValueError("no keys given")
-        for name in keys:
-            keysym_for_key(name)
+    def press(self, key: int) -> None:
+        self.link.notify("NotifyKeyboardKeysym", "iu", (key, config.KEY_PRESSED))
 
-    def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
-        if not keys:
-            raise ValueError("no keys given")
-        keysyms = [keysym_for_key(name) for name in keys]
-        if stopped.is_set():
-            return
-        self.press_keysyms(keysyms)
-
-    def press_keysyms(self, keysyms: list[int]) -> None:
-        pressed: list[int] = []
-        try:
-            for keysym in keysyms:
-                self.link.notify("NotifyKeyboardKeysym", "iu", (keysym, config.KEY_PRESSED))
-                with self.held_lock:
-                    self.held_keysyms.append(keysym)
-                pressed.append(keysym)
-        finally:
-            self.release_keysyms(list(reversed(pressed)))
-
-    def release_keysyms(self, keysyms: list[int]) -> None:
-        failure: BaseException | None = None
-        for keysym in keysyms:
-            try:
-                self.link.notify("NotifyKeyboardKeysym", "iu", (keysym, config.KEY_RELEASED), releasing=True)
-            except BaseException as error:  # noqa: BLE001
-                failure = failure or error
-            with self.held_lock:
-                if keysym in self.held_keysyms:
-                    self.held_keysyms.remove(keysym)
-        if failure is not None:
-            raise failure
+    def release(self, key: int) -> None:
+        self.link.notify("NotifyKeyboardKeysym", "iu", (key, config.KEY_RELEASED), releasing=True)
 
     def send_motion(self, point: ScreenPoint) -> None:
         display = self.link.display
@@ -160,10 +81,8 @@ class WaylandDesktop:
             (self.link.portal.node, float(point.x - display.x), float(point.y - display.y)),
         )
 
-    def send_button(self, button: ButtonName, state: int, *, releasing: bool = False) -> None:
-        self.link.notify("NotifyPointerButton", "iu", (config.BUTTON_CODES[button], state), releasing=releasing)
-        down = state == config.BUTTON_PRESSED
-        if button == "left":
-            self.left_down = down
-        else:
-            self.right_down = down
+    def send_button(self, change: ButtonChange) -> None:
+        state = config.BUTTON_PRESSED if change.down else config.BUTTON_RELEASED
+        self.link.notify(
+            "NotifyPointerButton", "iu", (config.BUTTON_CODES[change.button], state), releasing=change.releasing
+        )

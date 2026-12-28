@@ -10,7 +10,7 @@ from dexter_adapter_mac.permissions import MacPermissions
 from dexter_client.adapter import MouseWatch, ScreenLock, UserMouseHandler, WatchFailureHandler
 from dexter_client.file_lock import FileScreenLock
 from dexter_client.permissions import Permissions
-from vla_client.screen import Desktop, FrameSource
+from vla_client.screen import FrameSource, InputSurface
 from vla_protocol import Platform
 
 
@@ -21,7 +21,7 @@ class MacAdapter:
         self.mac_desktop = MacDesktop()
         self.hidden_app_pid = hidden_app_pid
 
-    def desktop(self) -> Desktop:
+    def desktop(self) -> InputSurface:
         return self.mac_desktop
 
     def capture(self) -> FrameSource:

@@ -21,6 +21,7 @@ PYPROJECTS = (
     "pyproject.toml",
     "src/interfaces/pyproject.toml",
     "src/client/pyproject.toml",
+    "src/adapters/chrome/pyproject.toml",
     "src/adapters/mac/pyproject.toml",
     "src/adapters/windows/pyproject.toml",
     "src/adapters/linux/pyproject.toml",
@@ -71,6 +72,7 @@ def test_iv1_every_module_imports_in_an_empty_environment_without_model_dependen
             str(python),
             str(MCP_DIR),
             str(SRC_DIR / "client"),
+            str(SRC_DIR / "adapters" / "chrome"),
             str(SRC_DIR / "adapters" / "mac"),
             str(SRC_DIR / "setup"),
             str(SRC_DIR / "interfaces"),
@@ -92,7 +94,7 @@ DIRECT_URLS = textwrap.dedent(
     """
     import importlib.metadata, json
 
-    print(json.dumps({name: json.loads(importlib.metadata.distribution(name).read_text("direct_url.json")) for name in ("dexter-client", "dexter-interfaces", "dexter-adapter-mac", "dexter-setup")}))
+    print(json.dumps({name: json.loads(importlib.metadata.distribution(name).read_text("direct_url.json")) for name in ("dexter-client", "dexter-interfaces", "dexter-adapter-chrome", "dexter-adapter-mac", "dexter-setup")}))
     """
 )
 
@@ -123,6 +125,7 @@ def test_installing_the_mcp_from_a_git_subdirectory_takes_its_siblings_from_the_
     assert {name: (source["vcs_info"]["commit_id"], source["subdirectory"]) for name, source in sources.items()} == {
         "dexter-client": (commit, "src/client"),
         "dexter-interfaces": (commit, "src/interfaces"),
+        "dexter-adapter-chrome": (commit, "src/adapters/chrome"),
         "dexter-adapter-mac": (commit, "src/adapters/mac"),
         "dexter-setup": (commit, "src/setup"),
     }

@@ -21,7 +21,7 @@ from dexter_client.actions import (
     Scroll,
     Type,
 )
-from dexter_client.adapter import Adapter, MouseWatch
+from dexter_client.adapter import Adapter, MouseWatch, PageAdapter
 from dexter_client.address import ServerAddress
 from dexter_client.config import (
     DEFAULT_POINTER_TIMEOUT_S,
@@ -48,7 +48,7 @@ from dexter_client.mouse import ButtonName
 from dexter_client.permissions import Permission, ensure_permissions
 from dexter_client.player import Batch, Player
 from vla_client.config import KEY_REFUSED_STATUSES
-from vla_client.screen import Desktop, FrameSource, ScreenPoint, WindowInfo
+from vla_client.screen import FrameSource, InputSurface, ScreenPoint, WindowInfo
 from vla_client.session import (
     ENDED_PHASES,
     EndRule,
@@ -94,13 +94,13 @@ def package_version() -> str:
 def make_thin_session(
     adapter: Adapter,
     address: ServerAddress | None,
-    desktop: Desktop,
+    surface: InputSurface,
     frames: FrameSource,
     api: HostedApi | None,
     link_loss: LinkLoss,
 ) -> Session:
     endpoint = NoServer() if address is None else address.endpoint(api)
-    return ThinSession(endpoint, desktop, frames, adapter.name, package_version(), link_loss)
+    return ThinSession(endpoint, surface, frames, adapter.name, package_version(), link_loss)
 
 
 @dataclass(frozen=True)
@@ -149,7 +149,7 @@ class DexterSession:
         self.mouse_lock = threading.Lock()
         self.lifecycle = threading.RLock()
         self.teardown_lock = threading.Lock()
-        self.desktop: Desktop | None = None
+        self.surface: InputSurface | None = None
         self.watch: MouseWatch | None = None
         self.thin: Session | None = None
         self.player: Player | None = None
@@ -166,28 +166,45 @@ class DexterSession:
         self.last_user_mouse = 0.0
 
     def start(
-        self, address: ServerAddress | None, prompt: Callable[[Permission], bool] | None, link_loss: LinkLoss
+        self, address: ServerAddress | None, prompt: Callable[[Permission], bool] | None, link_loss: LinkLoss,
+        stopped: threading.Event | None = None,
     ) -> None:
-        lock = self.adapter.screen_lock()
-        lock.acquire()
-        self.resources.add("screen lock", lambda: self.unlock(lock))
-        access = ExitStack()
-        permissions = access.enter_context(self.adapter.permissions())
-        self.resources.add("permissions", access.close)
-        ensure_permissions(permissions, prompt)
-        self.desktop = self.adapter.desktop()
-        self.resources.add("session access", self.close_thin)
-        self.resources.add("mouse watch", self.stop_watch)
-        self.resources.add("held input", self.release_input)
-        self.watch = self.adapter.watch_mouse(self.user_mouse, self.watch_failed)
+        frames = self.open_surface(prompt, stopped)
         self.require_not_ending()
         hosted = address is not None and address.hosted
         api = KeyWatchingApi(address.url, address.key, self.note_refusal) if hosted else None
-        self.thin = make_thin_session(self.adapter, address, self.desktop, self.adapter.capture(), api, link_loss)
+        self.thin = make_thin_session(self.adapter, address, self.surface, frames, api, link_loss)
         self.require_not_ending()
         self.thin.open()
         self.require_not_ending()
-        self.player = Player(Controls(self.thin, self.desktop), self.error_for, self.end_by, trace_dir=self.trace_dir)
+        self.player = Player(Controls(self.thin, self.surface), self.error_for, self.end_by, trace_dir=self.trace_dir)
+
+    def open_surface(
+        self, prompt: Callable[[Permission], bool] | None, stopped: threading.Event | None
+    ) -> FrameSource:
+        access = ExitStack()
+        if isinstance(self.adapter, PageAdapter):
+            page = access.enter_context(self.adapter.open_page(stopped))
+            self.resources.add("page", access.close)
+            self.bind_surface(page)
+            return page.browser
+
+        lock = self.adapter.screen_lock()
+        lock.acquire()
+        self.resources.add("screen lock", lambda: self.unlock(lock))
+        permissions = access.enter_context(self.adapter.permissions())
+        self.resources.add("permissions", access.close)
+        ensure_permissions(permissions, prompt)
+        self.bind_surface(self.adapter.desktop())
+        self.watch = self.adapter.watch_mouse(self.user_mouse, self.watch_failed)
+        self.require_not_ending()
+        return self.adapter.capture()
+
+    def bind_surface(self, surface: InputSurface) -> None:
+        self.surface = surface
+        self.resources.add("session access", self.close_thin)
+        self.resources.add("mouse watch", self.stop_watch)
+        self.resources.add("held input", surface.release_all)
 
     def require_not_ending(self) -> None:
         with self.guard:
@@ -208,11 +225,8 @@ class DexterSession:
         if self.watch is not None:
             self.watch.stop()
 
-    def release_input(self) -> None:
-        self.desktop.release_all()
-
     def require_started(self) -> "DexterSession":
-        if self.desktop is None or self.thin is None or self.player is None:
+        if self.surface is None or self.thin is None or self.player is None:
             raise RuntimeError("the session is not open")
         return self
 
@@ -329,11 +343,11 @@ class DexterSession:
 
     def displays(self) -> tuple[Rect, ...]:
         self.require_live()
-        return self.require_started().desktop.display_rects()
+        return self.require_started().surface.display_rects()
 
     def windows(self) -> tuple[WindowInfo, ...]:
         self.require_live()
-        return self.require_started().desktop.list_windows()
+        return self.require_started().surface.list_windows()
 
     def view_rect(self, view: View) -> Rect:
         if isinstance(view, Rect):
@@ -366,9 +380,9 @@ class DexterSession:
 
     def require_keys(self, keys: Sequence[str]) -> None:
         self.require_live()
-        if self.desktop is None:
-            raise RuntimeError("the session has no desktop yet")
-        self.desktop.require_keys(keys)
+        if self.surface is None:
+            raise RuntimeError("the session has no input surface yet")
+        self.surface.require_keys(keys)
 
     def pause(self, reason: str) -> None:
         self.require_started().player.pause(reason)
@@ -451,13 +465,14 @@ def open_session(
     takeover_s: float = DEFAULT_TAKEOVER_S,
     link_loss: LinkLoss = LinkLoss.END_SESSION,
     trace_dir: Path | None = None,
+    stopped: threading.Event | None = None,
 ) -> DexterSession:
     if address is None and link_loss is LinkLoss.END_SESSION:
         raise ValueError("a session with no server ends at once, so it needs LinkLoss.KEEP_LOCAL")
     session = DexterSession(adapter, takeover_s, trace_dir)
     try:
         with session.teardown_lock:
-            session.start(address, prompt, link_loss)
+            session.start(address, prompt, link_loss, stopped)
     except BaseException:
         session.tear_down()
         raise
@@ -531,6 +546,7 @@ class SessionHolder:
         self.takeover_s = takeover_s
         self.lifecycle = threading.RLock()
         self.session: DexterSession | None = None
+        self.opening_stop: threading.Event | None = None
 
     def current(self) -> DexterSession | None:
         with self.lifecycle:
@@ -539,9 +555,13 @@ class SessionHolder:
     def ensure(self) -> tuple[DexterSession, bool]:
         with self.lifecycle:
             if self.session is None:
-                self.session = open_session(
-                    self.adapter, self.address, prompt=self.prompt, takeover_s=self.takeover_s
-                )
+                self.opening_stop = threading.Event()
+                try:
+                    self.session = open_session(
+                        self.adapter, self.address, prompt=self.prompt, takeover_s=self.takeover_s, stopped=self.opening_stop
+                    )
+                finally:
+                    self.opening_stop = None
                 return self.session, True
             error = self.session.ended_error()
             if error is not None:
@@ -553,7 +573,13 @@ class SessionHolder:
         if session is not None:
             session.keepalive()
 
+    def cancel_opening(self) -> None:
+        stopped = self.opening_stop
+        if stopped is not None:
+            stopped.set()
+
     def close(self) -> CloseResult | None:
+        self.cancel_opening()
         with self.lifecycle:
             session, self.session = self.session, None
             return None if session is None else session.close()

@@ -1,6 +1,4 @@
-import threading
 from collections.abc import Callable, Sequence
-from contextlib import ExitStack
 from threading import Event
 
 from pynput import keyboard
@@ -8,6 +6,7 @@ from pynput.keyboard import Controller as KeyboardController
 
 from dexter_adapter_windows import win32
 from dexter_adapter_windows.config import INJECTED_MARKER
+from dexter_client.keyboard import HeldKeys, KeyboardInput, resolve_chord, resolve_pynput_key, text_characters
 
 PynputKey = keyboard.Key | keyboard.KeyCode
 
@@ -30,24 +29,12 @@ US_KEYS = {
 KEYED_CHARACTERS = {"\n": win32.VK_RETURN, "\t": win32.VK_TAB}
 
 
-def resolve_pynput_key(name: str) -> PynputKey:
-    if name in keyboard.Key.__members__:
-        return keyboard.Key[name]
-    if len(name) == 1:
-        return keyboard.KeyCode.from_char(name)
-    raise ValueError(f"unknown key {name!r}; use a pynput Key name or one character")
-
-
 def resolve_key(name: str) -> PynputKey:
-    if len(name) == 1 and name.lower() in US_KEYS:
-        return keyboard.KeyCode.from_vk(US_KEYS[name.lower()])
-    return resolve_pynput_key(name)
+    return resolve_pynput_key(name, keyboard.Key.__members__, keyboard.KeyCode, US_KEYS)
 
 
 def resolve_keys(names: Sequence[str]) -> list[PynputKey]:
-    if not names:
-        raise ValueError("no keys given")
-    return [resolve_key(name) for name in names]
+    return resolve_chord(names, resolve_key)
 
 
 def key_input(vk: int, scan: int, flags: int) -> win32.INPUT:
@@ -69,11 +56,9 @@ def character_inputs(character: str) -> list[win32.INPUT]:
     ]
 
 
-def text_characters(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+class Keyboard(KeyboardInput[PynputKey]):
+    resolve = staticmethod(resolve_keys)
 
-
-class Keyboard:
     def __init__(
         self,
         controller: KeyboardController | None = None,
@@ -81,8 +66,7 @@ class Keyboard:
     ) -> None:
         self.keys = KeyboardController() if controller is None else controller
         self.send = send
-        self.held: list[PynputKey] = []
-        self.held_lock = threading.Lock()
+        self.chord = HeldKeys(self.keys)
 
     def type_text(self, text: str, stopped: Event) -> None:
         for index, character in enumerate(text_characters(text)):
@@ -94,35 +78,3 @@ class Keyboard:
                 raise OSError(
                     f"cannot type {character!r} at position {index}; the {index} characters before it were typed: {error}"
                 ) from error
-
-    def require_keys(self, keys: Sequence[str]) -> None:
-        resolve_keys(keys)
-
-    def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
-        pressed: list[PynputKey] = []
-        try:
-            for key in resolve_keys(keys):
-                if stopped.is_set():
-                    break
-                self.keys.press(key)
-                with self.held_lock:
-                    self.held.append(key)
-                pressed.append(key)
-        finally:
-            self.release_keys(pressed)
-
-    def release_held(self) -> None:
-        with self.held_lock:
-            held = list(self.held)
-        self.release_keys(held)
-
-    def release_keys(self, keys: list[PynputKey]) -> None:
-        with ExitStack() as releases:
-            for key in keys:
-                releases.callback(self.release_key, key)
-
-    def release_key(self, key: PynputKey) -> None:
-        self.keys.release(key)
-        with self.held_lock:
-            if key in self.held:
-                self.held.remove(key)

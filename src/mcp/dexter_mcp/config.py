@@ -1,5 +1,7 @@
 import sys
 
+from dexter_client.keyboard import NAMED_KEYS
+from dexter_client.page import PAGE_KEYS
 from dexter_setup.local_server import LOCAL_IDLE_STOP_MIN, ServerStart
 from dexter_setup.settings import DEFAULT_OWN_URL
 
@@ -32,6 +34,7 @@ LOCAL_SERVER_NOTICES = {
 }
 LOGGER_NAMES = (
     "dexter_client",
+    "dexter_adapter_chrome",
     "dexter_adapter_mac",
     "dexter_adapter_windows",
     "dexter_adapter_linux",
@@ -144,8 +147,22 @@ EMPTY_KEY = "The key is empty."
 CANCELLED = "Setup was cancelled. Nothing was saved."
 
 DEFAULT_WAIT_S = 10.0
-INSTRUCTIONS = """Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
+PAGE_MODIFIER = "cmd" if sys.platform == "darwin" else "ctrl"
+BACKGROUND_KEYS = (
+    f'Background keys are printable ASCII characters or {", ".join(PAGE_KEYS)}. '
+    f'Use {PAGE_MODIFIER} for page shortcuts.'
+)
+INSTRUCTIONS = f"""Use the act tool to click, drag, type and scroll on this Mac's real screen. You plan and watch. A GUI VLA
 model moves the real mouse for pointer actions, and you can also click, drag, move and scroll by pixel yourself.
+
+For a web page that needs no login, set background_url to its HTTP or HTTPS address on the first act.
+This mode uses one hidden Chrome page with an empty profile. Input goes only to that page. The user can keep working.
+In background mode, type inserts text without key events except for Enter and Tab. Use key actions for shortcuts.
+Use an open_url action with id and url to navigate in the same tab. New tabs end the session. Close before changing modes.
+A native dropdown can hide its options in a background frame. Focus it with the pointer. Use separate key actions
+for the first letter or arrow keys, then Enter. Verify the selected value in the next frame.
+{BACKGROUND_KEYS}
+Without background_url, actions use the real desktop.
 
 The first act opens the session. Send it with no actions, because it refuses them: no frame came yet. It returns at
 the first news, or after wait_s, with the displays, the visible windows with their numbers and a frame. Plan the first
@@ -167,7 +184,7 @@ its target, so check the frame.
 - click, drag, move, scroll: raw mouse input at x and y, which are pixels of the frame in the last result you got. Use
 the pointer first. Use raw actions only for a target where a pointer action failed. click takes button left or right
 and count 1 to 3. scroll takes notches, and negative notches scroll down.
-- type: types text into the app in front.
+- type: types text into the hidden page or the foreground app.
 - key: presses keys together, such as ["cmd", "a"] for a shortcut or ["enter"] for one key. An unknown key name
 refuses the whole act, and none of it plays.
 - wait: holds the batch for some seconds, such as while a page loads. With still_s it ends early once the screen has
@@ -190,6 +207,7 @@ and no remove keeps the hold. The next act with actions or remove lets the batch
 the failed action again by its id to retry or rewrite it, or remove it to skip it. A new action you add then plays after
 the failed one.
 
+On the real desktop only:
 macOS can end the screen capture when another app stops its own screen recording. The news then says "screen capture
 restarted", and the session goes on. A pointer action that played then fails with "screen capture restarted" and holds
 the batch: send it again by its id. If it fails that way on every try, tell the user that another app keeps
@@ -197,11 +215,12 @@ recording the screen. When the capture cannot come back, the session fails with 
 Call close, then act to start a new session. If the text says Screen Recording is off, ask the user to switch it on
 first.
 
-type and key go to the app in front. Check the app name in the menu bar of the last frame before them. A click on the
-target window gives it focus first.
+In background mode, type and key go to the page.
+On the real desktop, type and key go to the app in front. Check the app name in the menu bar of the last frame before them.
+A click on the target window gives it focus first.
 
 Call close when done. A session that ends, for example at the server's idle time, stays until you call close. Then the
-next act opens a new session. When the user moves the mouse for a second while a batch plays, the session ends and
+next act opens a new session. Only on the real desktop: when the user moves the mouse for a second while a batch plays, the session ends and
 the news says the user took control. Ask the user before you close it and act again.
 
 The first call opens setup forms when none is set up. They ask where the model runs. A user who picks the hosted API
@@ -222,9 +241,7 @@ OPENING_TAKES_NO_ACTIONS = (
 NO_FRAME = "click, drag, move and scroll take pixels of the last frame, and no frame came yet. Send act without them first"
 PIXEL_X = "x in pixels of the last frame."
 PIXEL_Y = "y in pixels of the last frame."
-NAMED_KEYS = ("enter", "esc", "tab", "backspace", "delete", "space", "up", "down", "left", "right", "cmd", "shift", "ctrl", "alt")
-KEYS_DESCRIPTION = f'Such as ["cmd", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}.'
-
+BACKGROUND_VIEWPORT = (1512, 982)
 ON_WINDOWS = sys.platform == "win32"
 ON_LINUX = sys.platform.startswith("linux")
 WINDOWS_INSTRUCTION_CHANGES = (
@@ -288,11 +305,6 @@ if ON_WINDOWS:
     HOSTED_KEY_TEXT = (
         "Paste your Steelman API key. It goes to the Dexter-1 MCP and the Windows Credential Manager, not to Claude."
     )
-    KEYS_DESCRIPTION = (
-        f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
-        "cmd is the Windows key. A letter, digit or unshifted punctuation mark names its key on a US keyboard, "
-        "whatever the keyboard layout."
-    )
 elif ON_LINUX:
     INSTRUCTIONS = with_changes(MAC_INSTRUCTIONS, LINUX_INSTRUCTION_CHANGES)
     THIS_MAC_CHOICE = "This computer"
@@ -302,7 +314,19 @@ elif ON_LINUX:
         "model, about 6 GB. That can take several minutes. Later starts take about half a minute."
     )
     HOSTED_KEY_TEXT = "Paste your Steelman API key. It goes to the Dexter-1 MCP and the system keyring, not to Claude."
-    KEYS_DESCRIPTION = (
-        f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
-        "cmd is the Super key."
-    )
+
+
+def describe_keys() -> str:
+    modifier = "ctrl" if ON_WINDOWS or ON_LINUX else "cmd"
+    desktop = f'On the desktop: Such as ["{modifier}", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}.'
+    if ON_WINDOWS:
+        desktop += (
+            " cmd is the Windows key. A letter, digit or unshifted punctuation mark names its key on a US keyboard, "
+            "whatever the keyboard layout."
+        )
+    elif ON_LINUX:
+        desktop += " cmd is the Super key."
+    return f"{desktop} {BACKGROUND_KEYS}"
+
+
+KEYS_DESCRIPTION = describe_keys()

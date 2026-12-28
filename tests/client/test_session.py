@@ -12,6 +12,7 @@ import dexter_client
 import dexter_client.session as session_module
 from dexter_client import (
     BatchStatus,
+    Change,
     Click,
     Drag,
     Ended,
@@ -19,6 +20,7 @@ from dexter_client import (
     KeyRefused,
     Move,
     NotReady,
+    OpenUrl,
     Permission,
     PermissionMissing,
     Pointer,
@@ -957,7 +959,7 @@ def test_the_production_factory_builds_a_thin_session_for_the_adapter_and_addres
     assert isinstance(thin.endpoint, FixedEndpoint)
     assert thin.endpoint.endpoint() == Address(local_address.url, None)
     assert thin.platform is fake_adapter.name
-    assert thin.desktop is desktop
+    assert thin.surface is desktop
     assert thin.frames is frames
     assert thin.package_version == importlib.metadata.version("dexter-client")
 
@@ -1062,3 +1064,17 @@ def test_a_server_key_refusal_reaches_the_caller_as_a_session_error(fake_adapter
         connect(fake_adapter, local_address, ready_within_s=5)
     assert isinstance(error.value, KeyRefused)
     assert error.value.status_code == 401
+
+
+def test_unsupported_navigation_rejects_the_whole_batch(opened, fake_adapter):
+
+    with pytest.raises(Refused, match='background'):
+        opened.submit([Type('must not type'), OpenUrl('https://example.org/')])
+    assert not fake_adapter.fake_desktop.events
+
+def test_unsupported_navigation_cannot_stop_a_batch_on_edit(opened):
+    batch = opened.submit([Wait(10)])
+    with pytest.raises(Refused, match='background'):
+        batch.edit(Change(set=(OpenUrl('https://example.org/', id='go'),)), stop=True)
+    assert batch.progress().status is BatchStatus.RUNNING
+    opened.stop()

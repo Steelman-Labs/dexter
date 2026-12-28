@@ -8,7 +8,7 @@ import httpx
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from dexter_client import CloseResult, KeyRefused, Permission, PermissionMissing, ServerAddress
+from dexter_client import CloseResult, DexterSession, KeyRefused, Permission, PermissionMissing, ServerAddress
 from dexter_mcp.adapters import System, mac_prompt, mac_refusal
 from dexter_mcp.config import (
     HAVE_KEY_CHOICE,
@@ -840,3 +840,73 @@ def test_setup_still_shows_the_form_and_the_remote_choices_when_uv_is_unset(rig,
     (result,) = built.call(user, ("setup", {}))
     assert text_of(result.content) == f"Dexter-1 is set up with your own server at {DEFAULT_OWN_URL}."
     assert "Local inference is not ready" in user.messages[0]
+
+
+def test_close_is_available_while_the_first_local_act_waits_for_news(rig, tmp_path):
+    async def run():
+        built = Built(
+            rig,
+            tmp_path,
+            Servers({}),
+            HostedApi(),
+            address=ServerAddress(DEFAULT_OWN_URL, None),
+            local=FakeLocalServer(ServerStart.STARTED),
+            runs_here=True,
+        )
+        await built.app.call_tool("act", {"wait_s": 0}, None)
+        async with built.app.opening:
+            reply = await built.app.call_tool("close", {}, None)
+        assert "session closed" in text_of(reply)
+
+    anyio.run(run)
+
+
+def test_invalid_background_url_refused_before_adapter_creation(rig, tmp_path):
+    built = own_server(rig, tmp_path)
+    (result,) = built.call(None, ("act", {"background_url": 5}))
+    assert result.isError
+    assert "valid string" in text_of(result.content)
+
+
+def test_close_during_open_waits_and_closes_the_new_session(rig, tmp_path):
+    async def run():
+        built = own_server(rig, tmp_path)
+        app = built.app
+        replies = []
+
+        async def close():
+            replies.append(await app.call_tool("close", {}, None))
+
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as tasks:
+                async with app.opening:
+                    tasks.start_soon(close)
+                    await anyio.wait_all_tasks_blocked()
+                    assert not replies
+                    tools = app.session_tools(None)
+                    await anyio.to_thread.run_sync(tools.holder.ensure)
+            assert "session closed" in text_of(replies[0])
+            assert not app.tools.held()
+
+    anyio.run(run)
+
+
+def test_first_act_releases_opening_lock_before_waiting_for_news(rig, tmp_path, monkeypatch):
+    built = own_server(rig, tmp_path)
+    observed = []
+    original = DexterSession.report
+
+    def report(session, wait_s):
+        observed.append(built.app.opening.locked())
+        return original(session, wait_s)
+
+    monkeypatch.setattr(DexterSession, 'report', report)
+    built.call(None, ('act', {'wait_s': 0}))
+    assert observed == [False]
+
+
+def test_refuse_background_url_after_opening(rig, tmp_path):
+    built = own_server(rig, tmp_path)
+    _, result = built.call(None, ("act", {"wait_s": 0}), ("act", {"background_url": "https://example.org"}))
+    assert result.isError
+    assert "first act" in text_of(result.content)
