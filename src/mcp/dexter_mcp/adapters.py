@@ -15,6 +15,7 @@ from dexter_mcp.config import (
 )
 from dexter_mcp.local import InstalledRuntime, LocalRuntime, SourceRuntime
 from dexter_setup.local_server import LocalServerError, LocalServerHooks
+from vla_client.session import Refused
 
 Importer = Callable[[str], ModuleType]
 
@@ -121,7 +122,16 @@ class System:
     importer: Importer = importlib.import_module
 
     def page_adapter(self, url: str, viewport: tuple[int, int]) -> Adapter:
-        return self.importer("dexter_adapter_chrome").ChromeAdapter(url, viewport)
+        try:
+            module = self.importer("dexter_adapter_chrome")
+        except ModuleNotFoundError as error:
+            if error.name != "dexter_adapter_chrome":
+                raise
+            raise Refused(
+                "Background mode needs Google Chrome and dexter-mcp[chrome]. "
+                "For the plugin, set DEXTER_CHROME=1 and restart the MCP server."
+            ) from error
+        return module.ChromeAdapter(url, viewport)
 
 
 def local_runtime_factory(

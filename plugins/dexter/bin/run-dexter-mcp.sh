@@ -4,7 +4,11 @@ set -eu
 UV_VERSION=0.13.13
 PYTHON_VERSION=3.13
 DEXTER_VERSION=0.1.7
-DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@v$DEXTER_VERSION#subdirectory=src/mcp"
+mcp_package=dexter-mcp
+if [ "${DEXTER_CHROME:-0}" = 1 ]; then
+    mcp_package='dexter-mcp[chrome]'
+fi
+DEXTER_SOURCE="$mcp_package @ git+https://github.com/Steelman-Labs/dexter@v$DEXTER_VERSION#subdirectory=src/mcp"
 RELEASE_URL="https://github.com/Steelman-Labs/dexter/releases/download/v$DEXTER_VERSION"
 LINUX_GLIBC_TAG=manylinux_2_39
 
@@ -33,16 +37,20 @@ check_sha256() {
     fi
 }
 
-add_override() {
-    wheel="$wheel_dir/$2"
+download_wheel() {
+    wheel="$wheel_dir/$1"
     if [ ! -f "$wheel" ]; then
-        echo "dexter: downloading $2 into $wheel_dir, once" >&2
+        echo "dexter: downloading $1 into $wheel_dir, once" >&2
         partial=$(mktemp "$wheel_dir/download.XXXXXX")
-        download "$RELEASE_URL/$2" "$partial" || fail "could not download $RELEASE_URL/$2"
+        download "$RELEASE_URL/$1" "$partial" || fail "could not download $RELEASE_URL/$1"
         mv -f "$partial" "$wheel"
         partial=""
     fi
     override_url="file://$(printf %s "$wheel" | sed 's/ /%20/g')"
+}
+
+add_override() {
+    download_wheel "$2"
     printf '%s @ %s\n' "$1" "$override_url" >> "$overrides_partial"
 }
 
@@ -114,12 +122,14 @@ if [ "$linux" -eq 1 ]; then
     version_tag="$DEXTER_VERSION-py3-none-any.whl"
     add_override dexter-interfaces "dexter_interfaces-$version_tag"
     add_override dexter-client "dexter_client-$version_tag"
-    add_override dexter-adapter-chrome "dexter_adapter_chrome-$version_tag"
+    if [ "$mcp_package" = 'dexter-mcp[chrome]' ]; then
+        add_override dexter-adapter-chrome "dexter_adapter_chrome-$version_tag"
+    fi
     add_override dexter-adapter-mac "dexter_adapter_mac-$version_tag"
     add_override dexter-adapter-windows "dexter_adapter_windows-$version_tag"
     add_override dexter-adapter-linux "dexter_adapter_linux-$DEXTER_VERSION-py3-none-${LINUX_GLIBC_TAG}_$(uname -m).whl"
     add_override dexter-setup "dexter_setup-$version_tag"
-    add_override dexter-mcp "dexter_mcp-$version_tag"
+    download_wheel "dexter_mcp-$version_tag"
     overrides="$data_dir/linux-overrides.txt"
     mv -f "$overrides_partial" "$overrides"
     trap - EXIT
@@ -140,6 +150,6 @@ fi
 
 export UV_PYTHON_PREFERENCE=only-managed
 if [ "$linux" -eq 1 ]; then
-    exec "$uv" tool run --isolated --python "$PYTHON_VERSION" --from "dexter-mcp @ $override_url" --overrides "$overrides" dexter-mcp
+    exec "$uv" tool run --isolated --python "$PYTHON_VERSION" --from "$mcp_package @ $override_url" --overrides "$overrides" dexter-mcp
 fi
 exec "$uv" tool run --python "$PYTHON_VERSION" --from "$DEXTER_SOURCE" dexter-mcp

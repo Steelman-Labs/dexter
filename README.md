@@ -50,7 +50,9 @@ For the hosted API, set `DEXTER_MODEL` to a model name that `GET /api/vla/models
 
 #### Background mode
 
-Background mode requires Google Chrome and Dexter 0.1.7 or later. Start with `act` and `{"background_url":"https://example.org/"}`. Dexter returns a frame of one hidden page. The fixed 1512 by 982 viewport matches a supported model resolution and keeps page coordinates stable. Use the usual actions there. To navigate, call `act` with `{"actions":[{"id":"next","tool":"open_url","url":"https://example.org/next"}]}`. Use pages that need no login. Chrome starts with an empty profile. It can reach local services. Only navigate to trusted addresses, since the model receives page images. If a dropdown hides its options, focus it and use the arrow keys, then Enter. New tabs end the session. File pickers and downloads are not supported. Call `close` to discard the profile. Omit `background_url` on the next session to use the real desktop.
+Desktop installs omit the Chrome adapter and Playwright. For background mode, install Google Chrome and use Dexter 0.1.7 or later. Set `DEXTER_CHROME=1` in the plugin launcher environment and restart the plugin. For a direct install, request `dexter-mcp[chrome]` instead of `dexter-mcp`.
+
+Start with `act` and `{"background_url":"https://example.org/"}`. Dexter returns a frame of one hidden page. The fixed 1512 by 982 viewport matches a supported model resolution and keeps page coordinates stable. Use the usual actions there. To navigate, call `act` with `{"actions":[{"id":"next","tool":"open_url","url":"https://example.org/next"}]}`. Use pages that need no login. Chrome starts with an empty profile. It can reach local services. Only navigate to trusted addresses, since the model receives page images. If a dropdown hides its options, focus it and use the arrow keys, then Enter. New tabs end the session. File pickers and downloads are not supported. Call `close` to discard the profile. Omit `background_url` on the next session to use the real desktop.
 
 #### What the launchers need
 

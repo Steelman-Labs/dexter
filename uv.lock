@@ -407,7 +407,6 @@ name = "dexter-mcp"
 version = "0.1.7"
 source = { editable = "src/mcp" }
 dependencies = [
-    { name = "dexter-adapter-chrome" },
     { name = "dexter-adapter-linux", marker = "sys_platform == 'linux'" },
     { name = "dexter-adapter-mac", marker = "sys_platform == 'darwin'" },
     { name = "dexter-adapter-windows", marker = "sys_platform == 'win32'" },
@@ -416,9 +415,14 @@ dependencies = [
     { name = "mcp" },
 ]
 
+[package.optional-dependencies]
+chrome = [
+    { name = "dexter-adapter-chrome" },
+]
+
 [package.metadata]
 requires-dist = [
-    { name = "dexter-adapter-chrome", editable = "src/adapters/chrome" },
+    { name = "dexter-adapter-chrome", marker = "extra == 'chrome'", editable = "src/adapters/chrome" },
     { name = "dexter-adapter-linux", marker = "sys_platform == 'linux'", editable = "src/adapters/linux" },
     { name = "dexter-adapter-mac", marker = "sys_platform == 'darwin'", editable = "src/adapters/mac" },
     { name = "dexter-adapter-windows", marker = "sys_platform == 'win32'", editable = "src/adapters/windows" },
@@ -426,6 +430,7 @@ requires-dist = [
     { name = "dexter-setup", editable = "src/setup" },
     { name = "mcp", specifier = ">=1.26,<2" },
 ]
+provides-extras = ["chrome"]
 
 [[package]]
 name = "dexter-setup"

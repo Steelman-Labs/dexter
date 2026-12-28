@@ -16,7 +16,12 @@ $UvVersion = '0.13.13'
 $PythonVersion = '3.13'
 $DexterVersion = '0.1.7'
 $ReleaseUrl = "https://github.com/Steelman-Labs/dexter/releases/download/v$DexterVersion"
-$Packages = @('dexter-interfaces', 'dexter-client', 'dexter-adapter-chrome', 'dexter-adapter-mac', 'dexter-adapter-windows', 'dexter-setup', 'dexter-mcp')
+$Packages = @('dexter-interfaces', 'dexter-client', 'dexter-adapter-mac', 'dexter-adapter-windows', 'dexter-setup', 'dexter-mcp')
+$McpPackage = 'dexter-mcp'
+if ($env:DEXTER_CHROME -eq '1') {
+    $Packages += 'dexter-adapter-chrome'
+    $McpPackage = 'dexter-mcp[chrome]'
+}
 $UvBuilds = @{
     'AMD64' = @{ Target = 'x86_64-pc-windows-msvc'; Sha256 = 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a' }
 }
@@ -92,8 +97,8 @@ function Install-Wheels {
             }
         }
         $url = [Uri]::new($wheel, [UriKind]::Absolute).AbsoluteUri
-        $lines += "$package @ $url"
-        if ($package -eq 'dexter-mcp') { $mcpRequirement = "dexter-mcp @ $url" }
+        if ($package -eq 'dexter-mcp') { $mcpRequirement = "$McpPackage @ $url" }
+        else { $lines += "$package @ $url" }
     }
     $overrides = Join-Path $DataDir 'windows-overrides.txt'
     $partialOverrides = "$overrides.$([Guid]::NewGuid().ToString('N'))"
