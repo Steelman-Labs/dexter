@@ -14,10 +14,9 @@ if (-not $env:ProgramFiles) {
 
 $UvVersion = '0.13.13'
 $PythonVersion = '3.13'
-$DexterVersion = '0.1.6'
+$DexterVersion = '0.1.7'
 $ReleaseUrl = "https://github.com/Steelman-Labs/dexter/releases/download/v$DexterVersion"
-$Packages = @('dexter-interfaces', 'dexter-client', 'dexter-adapter-mac', 'dexter-adapter-windows', 'dexter-setup', 'dexter-mcp')
-if ([version]$DexterVersion -gt [version]'0.1.5') { $Packages += 'dexter-adapter-chrome' }
+$Packages = @('dexter-interfaces', 'dexter-client', 'dexter-adapter-chrome', 'dexter-adapter-mac', 'dexter-adapter-windows', 'dexter-setup', 'dexter-mcp')
 $UvBuilds = @{
     'AMD64' = @{ Target = 'x86_64-pc-windows-msvc'; Sha256 = 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a' }
 }

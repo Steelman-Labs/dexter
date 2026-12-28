@@ -3,7 +3,7 @@ set -eu
 
 UV_VERSION=0.13.13
 PYTHON_VERSION=3.13
-DEXTER_VERSION=0.1.6
+DEXTER_VERSION=0.1.7
 DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@v$DEXTER_VERSION#subdirectory=src/mcp"
 RELEASE_URL="https://github.com/Steelman-Labs/dexter/releases/download/v$DEXTER_VERSION"
 LINUX_GLIBC_TAG=manylinux_2_39
@@ -114,10 +114,7 @@ if [ "$linux" -eq 1 ]; then
     version_tag="$DEXTER_VERSION-py3-none-any.whl"
     add_override dexter-interfaces "dexter_interfaces-$version_tag"
     add_override dexter-client "dexter_client-$version_tag"
-    case "$DEXTER_VERSION" in
-        0.0.*|0.1.[0-5]) ;;
-        *) add_override dexter-adapter-chrome "dexter_adapter_chrome-$version_tag" ;;
-    esac
+    add_override dexter-adapter-chrome "dexter_adapter_chrome-$version_tag"
     add_override dexter-adapter-mac "dexter_adapter_mac-$version_tag"
     add_override dexter-adapter-windows "dexter_adapter_windows-$version_tag"
     add_override dexter-adapter-linux "dexter_adapter_linux-$DEXTER_VERSION-py3-none-${LINUX_GLIBC_TAG}_$(uname -m).whl"

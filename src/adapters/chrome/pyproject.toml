@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dexter-adapter-chrome"
-version = "0.1.5"
+version = "0.1.7"
 description = "Drive a hidden Chrome page with Dexter-1"
 requires-python = ">=3.11"
 license = "Apache-2.0"
