@@ -93,6 +93,8 @@ Keep the target window visible and in front. Use a `pointer` action's `view` to 
 
 Use `watch` to choose the frame returned to you. Both `watch` and `view` accept a returned window number or an area in screen points. Changing `view` does not change `watch`.
 
+The frame comes back as an inline image. To save tokens, pass `save_frame` with a file path or an existing directory: the frame JPEG is written there (a directory gets `frame-<UTC>.jpg`), the image is not attached, and the text names the saved path. The frame keeps its full resolution, and its pixels still address your next `click` or `move`.
+
 Do not send mouse or keyboard input outside the batch while it plays. Call `act` with `{"stop": true}` to stop the playing action and clear the queue.
 
 ## Verification
