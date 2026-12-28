@@ -50,7 +50,9 @@ For the hosted API, set `DEXTER_MODEL` to a model name that `GET /api/vla/models
 
 #### Background mode
 
-Background mode requires Google Chrome and the source version of `dexter-mcp`. The released plugin does not include it. Run `uv run dexter-mcp` from this checkout as your client’s server command. Start with `act` and `{"background_url":"https://example.org/"}`. Dexter returns a frame of one hidden page. The fixed 1512 by 982 viewport matches a supported model resolution and keeps page coordinates stable. Use the usual actions there. To navigate, call `act` with `{"actions":[{"id":"next","tool":"open_url","url":"https://example.org/next"}]}`. Use pages that need no login. Chrome starts with an empty profile. It can reach local services. Only navigate to trusted addresses, since the model receives page images. If a dropdown hides its options, focus it and use the arrow keys, then Enter. New tabs end the session. File pickers and downloads are not supported. Call `close` to discard the profile. Omit `background_url` on the next session to use the real desktop.
+Desktop installs omit the Chrome adapter and Playwright. For background mode, install Google Chrome and use Dexter 0.1.7 or later. Set `DEXTER_CHROME=1` in the plugin launcher environment and restart the plugin. For a direct install, request `dexter-mcp[chrome]` instead of `dexter-mcp`.
+
+Start with `act` and `{"background_url":"https://example.org/"}`. Dexter returns a frame of one hidden page. The fixed 1512 by 982 viewport matches a supported model resolution and keeps page coordinates stable. Use the usual actions there. To navigate, call `act` with `{"actions":[{"id":"next","tool":"open_url","url":"https://example.org/next"}]}`. Use pages that need no login. Chrome starts with an empty profile. It can reach local services. Only navigate to trusted addresses, since the model receives page images. If a dropdown hides its options, focus it and use the arrow keys, then Enter. New tabs end the session. File pickers and downloads are not supported. Call `close` to discard the profile. Omit `background_url` on the next session to use the real desktop.
 
 #### What the launchers need
 
@@ -137,7 +139,7 @@ Skip the MCP and drive Dexter from your own agent loop with the `dexter-client` 
 
 Install `dexter-client` with the package for your system: `dexter-adapter-mac`, `dexter-adapter-windows` or `dexter-adapter-linux`. The release attaches all of them as wheels:
 ```
-V=0.1.6
+V=0.1.7
 R=https://github.com/Steelman-Labs/dexter/releases/download/v$V
 uv pip install "$R/dexter_interfaces-$V-py3-none-any.whl" "$R/dexter_client-$V-py3-none-any.whl" "$R/dexter_adapter_mac-$V-py3-none-any.whl"
 ```
@@ -185,7 +187,7 @@ Send `screenshot` to your planner, turn its answer into actions, and repeat. A f
 - A missing system permission raises `PermissionMissing` with what is missing and how to grant it.
 - Every error the client raises is a `SessionError`, so `except SessionError` catches `ScreenBusy`, `PermissionMissing`, `KeyRefused`, `UserTookControl`, `TakeoverLost` and `PointerFailed`.
 - One adapter instance serves one session at a time. For a desktop, `connect` acquires the screen lock, enters `permissions()`, gets `desktop()`, starts `watch_mouse()` and gets `capture()`.
-- To keep the desktop free, pass `ChromeAdapter("https://example.org/", (1512, 982))` from `dexter_adapter_chrome` to `connect` in a source checkout. Use `session.submit([OpenUrl("https://example.org/next")])` with `OpenUrl` from `dexter_client`. A desktop session rejects the whole batch or edit before it plays any action if it contains `OpenUrl`.
+- To keep the desktop free, pass `ChromeAdapter("https://example.org/", (1512, 982))` from `dexter_adapter_chrome` to `connect`. Install the `dexter-adapter-chrome` wheel alongside `dexter-client`. Use `session.submit([OpenUrl("https://example.org/next")])` with `OpenUrl` from `dexter_client`. A desktop session rejects the whole batch or edit before it plays any action if it contains `OpenUrl`.
 
 ## Development
 

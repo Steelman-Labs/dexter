@@ -4,19 +4,21 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dexter-mcp"
-version = "0.1.6"
+version = "0.1.7"
 description = "An MCP server that lets Claude click, type and scroll on this computer with Dexter-1"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
     "dexter-client",
-    "dexter-adapter-chrome",
     "dexter-setup",
     "dexter-adapter-mac; sys_platform == 'darwin'",
     "dexter-adapter-windows; sys_platform == 'win32'",
     "dexter-adapter-linux; sys_platform == 'linux'",
     "mcp>=1.26,<2",
 ]
+
+[project.optional-dependencies]
+chrome = ["dexter-adapter-chrome"]
 
 [project.scripts]
 dexter-mcp = "dexter_mcp.__main__:main"

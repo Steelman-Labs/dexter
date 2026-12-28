@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import anyio
@@ -910,3 +911,17 @@ def test_refuse_background_url_after_opening(rig, tmp_path):
     _, result = built.call(None, ("act", {"wait_s": 0}), ("act", {"background_url": "https://example.org"}))
     assert result.isError
     assert "first act" in text_of(result.content)
+
+
+def test_missing_chrome_extra_explains_installation_and_keeps_desktop_available(rig, tmp_path):
+    built = own_server(rig, tmp_path)
+
+    def missing(name):
+        raise ModuleNotFoundError(name, name=name)
+
+    built.app.system = replace(built.app.system, importer=missing)
+    refused, desktop = built.call(None, ('act', {'background_url': 'https://example.org/'}), ('act', {'wait_s': 0}))
+    assert refused.isError
+    assert 'dexter-mcp[chrome]' in text_of(refused.content)
+    assert 'DEXTER_CHROME=1' in text_of(refused.content)
+    assert not desktop.isError

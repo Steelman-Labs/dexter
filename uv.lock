@@ -279,7 +279,7 @@ wheels = [
 
 [[package]]
 name = "dexter-adapter-chrome"
-version = "0.1.5"
+version = "0.1.7"
 source = { editable = "src/adapters/chrome" }
 dependencies = [
     { name = "dexter-client" },
@@ -296,7 +296,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-adapter-linux"
-version = "0.1.6"
+version = "0.1.7"
 source = { editable = "src/adapters/linux" }
 dependencies = [
     { name = "dexter-client" },
@@ -317,7 +317,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-adapter-mac"
-version = "0.1.6"
+version = "0.1.7"
 source = { editable = "src/adapters/mac" }
 dependencies = [
     { name = "dexter-client" },
@@ -346,7 +346,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-adapter-windows"
-version = "0.1.6"
+version = "0.1.7"
 source = { editable = "src/adapters/windows" }
 dependencies = [
     { name = "dexter-client" },
@@ -367,7 +367,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-client"
-version = "0.1.6"
+version = "0.1.7"
 source = { editable = "src/client" }
 dependencies = [
     { name = "dexter-interfaces" },
@@ -382,7 +382,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-interfaces"
-version = "0.1.6"
+version = "0.1.7"
 source = { editable = "src/interfaces" }
 dependencies = [
     { name = "httpx" },
@@ -404,10 +404,9 @@ requires-dist = [
 
 [[package]]
 name = "dexter-mcp"
-version = "0.1.6"
+version = "0.1.7"
 source = { editable = "src/mcp" }
 dependencies = [
-    { name = "dexter-adapter-chrome" },
     { name = "dexter-adapter-linux", marker = "sys_platform == 'linux'" },
     { name = "dexter-adapter-mac", marker = "sys_platform == 'darwin'" },
     { name = "dexter-adapter-windows", marker = "sys_platform == 'win32'" },
@@ -416,9 +415,14 @@ dependencies = [
     { name = "mcp" },
 ]
 
+[package.optional-dependencies]
+chrome = [
+    { name = "dexter-adapter-chrome" },
+]
+
 [package.metadata]
 requires-dist = [
-    { name = "dexter-adapter-chrome", editable = "src/adapters/chrome" },
+    { name = "dexter-adapter-chrome", marker = "extra == 'chrome'", editable = "src/adapters/chrome" },
     { name = "dexter-adapter-linux", marker = "sys_platform == 'linux'", editable = "src/adapters/linux" },
     { name = "dexter-adapter-mac", marker = "sys_platform == 'darwin'", editable = "src/adapters/mac" },
     { name = "dexter-adapter-windows", marker = "sys_platform == 'win32'", editable = "src/adapters/windows" },
@@ -426,10 +430,11 @@ requires-dist = [
     { name = "dexter-setup", editable = "src/setup" },
     { name = "mcp", specifier = ">=1.26,<2" },
 ]
+provides-extras = ["chrome"]
 
 [[package]]
 name = "dexter-setup"
-version = "0.1.6"
+version = "0.1.7"
 source = { editable = "src/setup" }
 dependencies = [
     { name = "dexter-client" },
@@ -448,7 +453,7 @@ requires-dist = [
 
 [[package]]
 name = "dexter-workspace"
-version = "0.1.6"
+version = "0.1.7"
 source = { virtual = "." }
 
 [package.dev-dependencies]

@@ -72,13 +72,13 @@ def test_iv1_every_module_imports_in_an_empty_environment_without_model_dependen
             str(python),
             str(MCP_DIR),
             str(SRC_DIR / "client"),
-            str(SRC_DIR / "adapters" / "chrome"),
             str(SRC_DIR / "adapters" / "mac"),
             str(SRC_DIR / "setup"),
             str(SRC_DIR / "interfaces"),
         ]
     )
     answer = json.loads(run([str(python), "-I", "-c", IMPORT_ALL], cwd=tmp_path).stdout)
+    assert {"dexter-adapter-chrome", "playwright"}.isdisjoint(answer["distributions"])
     assert "dexter_mcp.server" in answer["modules"]
     assert "dexter_setup.local_server" in answer["modules"]
     assert "dexter_mcp.adapters" in answer["modules"]
@@ -120,7 +120,8 @@ def test_installing_the_mcp_from_a_git_subdirectory_takes_its_siblings_from_the_
     env_dir = tmp_path / "empty-env"
     run(["uv", "venv", "--python", PYTHON_VERSION, str(env_dir)])
     python = env_dir / "bin" / "python"
-    run(["uv", "pip", "install", "--python", str(python), f"dexter-mcp @ git+file://{repo}@{commit}#subdirectory=src/mcp"])
+    run(["uv", "pip", "install", "--python", str(python), f"dexter-mcp[chrome] @ git+file://{repo}@{commit}#subdirectory=src/mcp"])
+    run([str(python), "-I", "-c", "import dexter_adapter_chrome, playwright"], cwd=tmp_path)
     sources = json.loads(run([str(python), "-I", "-c", DIRECT_URLS], cwd=tmp_path).stdout)
     assert {name: (source["vcs_info"]["commit_id"], source["subdirectory"]) for name, source in sources.items()} == {
         "dexter-client": (commit, "src/client"),
@@ -222,3 +223,9 @@ def test_a_clean_install_of_the_client_and_the_mac_package_runs_both_examples_ag
     assert answer["batch"] == "complete"
     assert answer["batch_pointers"] == ["released", "released"]
     assert answer["recorded_input"][1] > answer["recorded_input"][0] > 0
+
+
+def test_chrome_is_an_optional_plugin_dependency():
+    project = tomllib.loads((MCP_DIR / 'pyproject.toml').read_text())['project']
+    assert 'dexter-adapter-chrome' not in project['dependencies']
+    assert project['optional-dependencies']['chrome'] == ['dexter-adapter-chrome']
