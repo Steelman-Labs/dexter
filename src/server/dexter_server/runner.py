@@ -177,6 +177,8 @@ def bind_thread(device: torch.device) -> None:
     torch.set_num_threads(1)
     if device.type == "cuda":
         torch.cuda.set_device(device)
+    elif device.type == "xpu" and device.index is not None:
+        torch.xpu.set_device(device)
 
 
 def require_fire_shapes(fire: Fire, config: GuiVLAConfig) -> None:

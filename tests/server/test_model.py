@@ -5,6 +5,7 @@ import json
 import shutil
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import huggingface_hub.constants as hub
 import numpy as np
@@ -29,6 +30,7 @@ from dexter_server.runner import (
     Fire,
     ModelDirError,
     ModelRunner,
+    bind_thread,
     download_model_dir,
     loadable_checkpoint,
     require_dexter_config,
@@ -246,7 +248,32 @@ def test_loading_draws_no_random_weights(tiny_model, monkeypatch):
     assert drawn == []
 
 
+@pytest.mark.parametrize("device", ["xpu:0", "xpu:1"])
+def test_bind_thread_selects_an_indexed_xpu_device(monkeypatch, device):
+    select = Mock()
+    threads = Mock()
+    monkeypatch.setattr(torch.xpu, "set_device", select)
+    monkeypatch.setattr(torch, "set_num_threads", threads)
+    bind_thread(torch.device(device))
+    threads.assert_called_once_with(1)
+    select.assert_called_once_with(torch.device(device))
+
+
+@pytest.mark.parametrize("device", ["xpu", "cpu"])
+def test_bind_thread_skips_xpu_selection_without_an_index(monkeypatch, device):
+    select = Mock()
+    threads = Mock()
+    monkeypatch.setattr(torch.xpu, "set_device", select)
+    monkeypatch.setattr(torch, "set_num_threads", threads)
+    bind_thread(torch.device(device))
+    threads.assert_called_once_with(1)
+    select.assert_not_called()
+
+
 MAC = pytest.mark.skipif(sys.platform != "darwin", reason="MLX runs on Apple Silicon")
+XPU = pytest.mark.skipif(
+    not torch.xpu.is_available(), reason="XPU runs on an Intel GPU with XPU wheels"
+)
 
 
 @pytest.fixture(scope="module")
@@ -337,17 +364,22 @@ def published_mlx():
     return MlxRunner.load(download_model_dir(), mx.float16, CAPTURE_SIZES)
 
 
-@pytest.mark.slow
-@MAC
-@pytest.mark.parametrize(
-    "index", range(len(EXPECTED)), ids=[want["instruction"] for want in EXPECTED]
-)
-def test_an_mlx_fp16_fire_of_the_published_model_acts_as_its_recorded_run(
-    published_mlx, index
-):
+@pytest.fixture(scope="module")
+def published_xpu():
+    previous = hub.HF_HUB_OFFLINE
+    hub.HF_HUB_OFFLINE = False
+    try:
+        model = ModelRunner.load(download_model_dir(), "xpu:0", CAPTURE_SIZES)
+    finally:
+        hub.HF_HUB_OFFLINE = previous
+    yield model
+    model.executor.shutdown(wait=True)
+
+
+def assert_recorded_run(model, index):
     want = EXPECTED[index]
     fire = load_parity_fire(index)
-    got = asyncio.run(published_mlx.fire(fire))
+    got = asyncio.run(model.fire(fire))
     _, height, width = decode_jpeg_chw(fire.jpegs[-1]).shape
     gap = np.abs(np.asarray(got.pointer_xy) - np.asarray(want["pointer_xy"])) * (
         width,
@@ -358,6 +390,36 @@ def test_an_mlx_fp16_fire_of_the_published_model_acts_as_its_recorded_run(
     np.testing.assert_array_equal(
         np.asarray(got.actions)[:, 2:], np.asarray(want["actions"])[:, 2:]
     )
+
+
+@pytest.mark.slow
+@MAC
+@pytest.mark.parametrize(
+    "index", range(len(EXPECTED)), ids=[want["instruction"] for want in EXPECTED]
+)
+def test_an_mlx_fp16_fire_of_the_published_model_acts_as_its_recorded_run(
+    published_mlx, index
+):
+    assert_recorded_run(published_mlx, index)
+
+
+@pytest.mark.slow
+@XPU
+def test_the_published_model_loads_onto_xpu(published_xpu):
+    assert {p.device for p in published_xpu.backend.policy.parameters()} == {
+        torch.device("xpu:0")
+    }
+
+
+@pytest.mark.slow
+@XPU
+@pytest.mark.parametrize(
+    "index", range(len(EXPECTED)), ids=[want["instruction"] for want in EXPECTED]
+)
+def test_an_xpu_fire_of_the_published_model_acts_as_its_recorded_run(
+    published_xpu, index
+):
+    assert_recorded_run(published_xpu, index)
 
 
 @pytest.mark.slow
