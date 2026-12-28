@@ -176,7 +176,11 @@ def describe_checkpoint(config: GuiVLAConfig) -> ServerConfig:
 def bind_thread(device: torch.device) -> None:
     torch.set_num_threads(1)
     if device.type == "cuda":
-        torch.cuda.set_device(device)
+        # torch.cuda.set_device() rejects torch.device("cuda") with index=None;
+        # resolve it to the current device so bare "cuda" matches "cuda:0".
+        torch.cuda.set_device(
+            device.index if device.index is not None else torch.cuda.current_device()
+        )
 
 
 def require_fire_shapes(fire: Fire, config: GuiVLAConfig) -> None:
